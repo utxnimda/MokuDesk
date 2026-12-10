@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "companion-studio",
+  "label": "桌宠工坊",
+  "version": "0.1.2",
+  "hostApi": 1,
+  "target": "windows-x64",
+  "frontend": "frontend/index.html",
+  "worker": "worker/module-worker.exe",
+  "methods": [
+    "studio.bootstrap",
+    "studio.models.shared",
+    "studio.free.save",
+    "studio.free.clear",
+    "studio.upload.begin",
+    "studio.upload.chunk",
+    "studio.upload.finish",
+    "studio.project.create",
+    "studio.project.update",
+    "studio.project.delete",
+    "studio.plan.prompt",
+    "studio.job.start",
+    "studio.job.poll",
+    "studio.job.cancel",
+    "studio.action.rematte",
+    "studio.action.delete",
+    "studio.action.preview",
+    "studio.pet.export"
+  ],
+  "dataSchema": 1,
+  "source": {
+    "commit": null,
+    "dirty": true
+  }
+}

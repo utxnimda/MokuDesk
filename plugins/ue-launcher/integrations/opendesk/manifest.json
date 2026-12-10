@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "ue-launcher",
+  "label": "UE 启动器",
+  "version": "0.1.0",
+  "hostApi": 2,
+  "webApp": true,
+  "target": "windows-x64",
+  "frontend": "frontend/index.html",
+  "worker": "worker/module-worker.exe",
+  "methods": [
+    "ue.state", "ue.monitor", "ue.discover", "ue.add", "ue.configure", "ue.refresh",
+    "ue.select", "ue.remove", "ue.preference", "ue.preset", "ue.start", "ue.cancel", "ue.limit"
+  ],
+  "dataSchema": 1,
+  "source": { "commit": null, "dirty": true }
+}

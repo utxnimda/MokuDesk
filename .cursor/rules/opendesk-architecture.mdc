@@ -1,0 +1,14 @@
+---
+description: Core OpenDesk 3-layer architecture, security boundaries, and delivery rules
+alwaysApply: true
+---
+
+# OpenDesk Architecture Boundaries
+
+- **Dependency direction**: `apps/composition/` wires framework + features. `apps/framework/` MUST NEVER import from `apps/features/` or `plugins/`. Modules depend only on `apps/framework/module-sdk/`.
+- **Three-layer ownership**:
+  - **Vue/TS**: UI, interaction, draft state only. Never import `@tauri-apps/*` outside `apps/framework/frontend/src/core/host.ts`.
+  - **Rust/Tauri**: Desktop windows, settings authority, package verification/lifecycle, IPC boundary, process ownership. Stay thin; do not duplicate Python business logic.
+  - **Python worker**: Business logic, AI/HTTP adapters, media/data processing. Never control desktop windows or touch frontend DOM.
+- **No hidden globals or generic exec**: Never attach registries to `window`/`globalThis`, never expose shell/generic `exec` IPC commands, and enforce least-privilege Tauri window capabilities per window (`main`, `companion`, `companion-menu`, `module-surface`).
+- **Verification & Git safety**: Always verify with `npm run check` (`test:architecture` + `typecheck` + tests). Never run `git commit`, `git push`, tagging, or public Release creation without explicit user authorization.

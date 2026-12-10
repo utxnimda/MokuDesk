@@ -1,0 +1,13 @@
+---
+description: Data schema versioning, SQLite migration safety, and companion asset standards
+globs: apps/framework/desktop/src-tauri/src/**,apps/features/**/backend/**
+alwaysApply: false
+---
+
+# Data Persistence & Resource Standards
+
+- **Paths**: Resolve all files from explicit `data_root` or `OPENDESK_MODULE_DATA_DIR`, never from process `cwd`. Reject symlinks/reparse points and path traversal.
+- **Versioned persistence**: Every JSON store carries `schemaVersion`; every SQLite DB carries `user_version` + `application_id`. Reject unknown future schemas while preserving original bytes.
+- **Atomic writes**: Write JSON via temp file + `fsync` + atomic replace (`write_json` / `atomic_json`).
+- **SQLite table rebuilds**: When altering `CHECK` constraints via `CREATE TABLE ..._v2` + `DROP` + `ALTER TABLE RENAME`, ALWAYS wrap with `PRAGMA foreign_keys = OFF` AND `PRAGMA legacy_alter_table = ON` (then restore both and test `PRAGMA foreign_key_check == []`).
+- **Companion transparent APNGs**: Encode with Pillow `save_all=True, disposal=1, blend=0, loop=0` (`1` = `APNG_DISPOSE_OP_BACKGROUND`, NOT `2`), align all actions to a shared union bounding box, and inspect edges on checkerboard, light, and dark backgrounds.

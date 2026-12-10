@@ -1,0 +1,12 @@
+import { createApp } from 'vue';
+import { createModuleBridge } from '@opendesk/module-sdk';
+import App from './App.vue';
+import './style.css';
+
+const bridge = createModuleBridge();
+const app = createApp(App, { bridge });
+app.mount('#app');
+window.addEventListener('pagehide', () => {
+  app.unmount();
+  bridge.dispose();
+}, { once: true });

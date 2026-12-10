@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "theme": "system",
+  "uiStyle": "simple",
+  "closeToTray": true,
+  "personalization": {
+    "pet": {
+      "enabled": false,
+      "mode": "desktop",
+      "modelId": null,
+      "size": 160,
+      "alwaysOnTop": true,
+      "animated": true,
+      "actionMode": "idle"
+    }
+  },
+  "packageUpdates": {
+    "autoPrompt": true,
+    "scanDirectories": []
+  }
+}

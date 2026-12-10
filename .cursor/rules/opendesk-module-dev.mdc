@@ -1,0 +1,16 @@
+---
+description: Rules for building versioned OpenDesk plugins and independent .ndpkg modules
+globs: apps/features/**,plugins/**/integrations/opendesk/**
+alwaysApply: false
+---
+
+# OpenDesk Module Plugin Rules
+
+- **Manifest contract**: Every module owns `manifest.json` (`schemaVersion: 1`, `id`, `label`, 3-part semver `version`, `hostApi: 1 | 2`, `target: "windows-x64"`, `frontend`, `worker`, `methods`, `dataSchema`, `source`). Never list `runtime.*` or `module.*` in `methods`.
+- **Frontend bridge**: Boot from `frontend/index.html` + `frontend/main.ts` using `createModuleBridge(...)` from `apps/framework/module-sdk/src/index`, import `surface.css` + host `styles.css` to inherit all 9 OpenDesk themes and UI styles.
+- **RPC limits (`runtime.rs`)**:
+  - Single request payload <= **64 KiB** — use chunked upload (`upload.begin/chunk/finish`) for images/videos.
+  - Single response payload <= **2 MiB**.
+  - Short RPC timeout is **8 seconds** — run AI calls, network crawls, or media encoding in background threads with `job.start` / `job.poll` / `job.cancel`.
+- **Shared AI & Secrets**: Reuse `opendesk_worker.ai.SharedAI` via `OPENDESK_AI_CONFIG_DIR`. Store any module-specific keys/cookies strictly in `WindowsSecretStore` under a module-unique namespace (never plaintext JSON or logs).
+- **Immutable versions**: Never overwrite an already used or staged `(id, version)` with different bytes; bump `manifest.json` version before rebuilding.

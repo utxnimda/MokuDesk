@@ -1,0 +1,2 @@
+# Shared local image-processing tools; the framework worker remains standard-library only.
+Pillow==13.0.0

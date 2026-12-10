@@ -1,0 +1,62 @@
+{
+  "name": "opendesk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A local desktop workbench framework; business modules are added explicitly.",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "node scripts/desktop.mjs dev",
+    "dev:web": "vite --config vite.config.ts",
+    "dev:example": "node scripts/web-example.mjs",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test:frontend": "vitest run",
+    "test:worker": "node scripts/python.mjs test",
+    "test:partner": "node scripts/python.mjs test-partner",
+    "test:companion-studio": "node scripts/python.mjs test-companion-studio",
+    "test:versioning": "node --test tests/versioning/*.test.mjs",
+    "version:check": "node scripts/version.mjs check",
+    "version:sync": "node scripts/version.mjs sync",
+    "version:prepare": "node scripts/version.mjs prepare",
+    "version:tags": "node scripts/version.mjs tags",
+    "test:architecture": "node scripts/check-boundaries.mjs",
+    "check": "node scripts/check.mjs",
+    "test:media-manager": "powershell -NoProfile -ExecutionPolicy Bypass -File plugins/media-manager/scripts/test.ps1",
+    "check:all": "npm run check && npm run test:media-manager",
+    "build:web": "npm run version:check && vite build --config vite.config.ts",
+    "build:worker": "node scripts/python.mjs bundle",
+    "build:modules": "node scripts/module-pack.mjs bundled",
+    "build:module": "node scripts/module-pack.mjs module",
+    "build:edition": "node scripts/build-edition.mjs",
+    "build:edition:minimal": "node scripts/build-edition.mjs --profile minimal",
+    "build:edition:minimal-dsh": "node scripts/build-edition.mjs --profile minimal-dsh",
+    "build:edition:full": "node scripts/build-edition.mjs --profile full",
+    "plugin:new": "node scripts/new-plugin.mjs",
+    "release:stage": "node scripts/release-artifacts.mjs",
+    "build:module-fixtures": "node scripts/module-pack.mjs fixtures",
+    "build": "node scripts/desktop.mjs build",
+    "desktop:check": "node scripts/desktop.mjs check",
+    "desktop:test": "node scripts/desktop.mjs test",
+    "doctor": "node scripts/doctor.mjs",
+    "test:dsh": "node plugins/deepseek-harness/check.mjs",
+    "test:ue-launcher": "node plugins/ue-launcher/check.mjs"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.57.0",
+    "@tauri-apps/api": "2.12.4",
+    "highlight.js": "11.12.0",
+    "markdown-it": "15.0.3",
+    "vue": "3.5.44"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.3",
+    "@types/node": "24.10.1",
+    "@vitejs/plugin-vue": "6.0.10",
+    "typescript": "5.9.3",
+    "vite": "8.3.4",
+    "vitest": "5.0.4",
+    "vue-tsc": "3.3.13"
+  }
+}

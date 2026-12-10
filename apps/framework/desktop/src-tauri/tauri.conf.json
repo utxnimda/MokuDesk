@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MokuDesk",
+  "version": "1.0.0",
+  "identifier": "net.nimda.opendesk",
+  "build": {
+    "beforeDevCommand": {
+      "script": "npm run dev:web",
+      "cwd": "../../.."
+    },
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": {
+      "script": "npm run build:modules && npm run build:web && npm run build:worker",
+      "cwd": "../../.."
+    },
+    "frontendDist": "../../../../dist/frontend"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MokuDesk",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 860,
+        "minHeight": 620,
+        "backgroundColor": "#101827"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost http://127.0.0.1:* data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' http://127.0.0.1:* blob:; font-src 'self' data:; frame-src http://127.0.0.1:*"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "externalBin": [
+      "binaries/opendesk-worker"
+    ],
+    "resources": {
+      "../../../../dist/worker/opendesk-worker/_internal/": "_internal/",
+      "../../../../dist/bundled-modules/": "bundled-modules/"
+    },
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

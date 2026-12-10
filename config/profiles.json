@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "defaultProfile": "minimal",
+  "profiles": {
+    "minimal": {
+      "label": "MokuDesk 独立最小版",
+      "description": "核心桌面工作台 + 内置桌宠（阿沐）+ 虚拟伙伴 + 桌宠工坊。",
+      "modules": [
+        "virtual-partner",
+        "companion-studio"
+      ]
+    },
+    "minimal-dsh": {
+      "label": "MokuDesk 自定义插件版（最小 + DSH）",
+      "description": "在独立最小版基础上附带 DeepSeek Harness（DSH）插件，支持跨页签协同与独立窗口交接。",
+      "modules": [
+        "virtual-partner",
+        "companion-studio",
+        "deepseek-harness"
+      ]
+    },
+    "full": {
+      "label": "MokuDesk 完整公开版",
+      "description": "包含全部已登记的公开独立页签模块。",
+      "modules": [
+        "virtual-partner",
+        "companion-studio",
+        "deepseek-harness",
+        "ai-workbench",
+        "program-index",
+        "nimda-workspace",
+        "ue-launcher"
+      ]
+    }
+  }
+}
