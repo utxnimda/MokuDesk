@@ -7,7 +7,7 @@ import { MODULE_DEFINITIONS, assertBundleDirectory, assertOutputDirectory, asser
 import { externalBuildArguments, externalPython, validateCachedPackage, validateManifest, workerDataArguments } from '../../scripts/module-pack.mjs';
 import { parseBuildArgs } from '../../plugins/media-manager/integrations/opendesk/build.mjs';
 
-const config = () => ({ schemaVersion: 1, bundledModules: ['program-index'], publicModules: ['program-index'] });
+const config = () => ({ schemaVersion: 1, bundledModules: ['companion-studio'], publicModules: ['companion-studio'] });
 const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
 
 function fixture(t) {
@@ -55,8 +55,8 @@ function bundle(t) {
   const root = fixture(t);
   const directory = join(root, 'bundled');
   mkdirSync(directory);
-  const bytes = Buffer.from('synthetic program package bytes');
-  const entry = { id: 'program-index', version: '0.1.7', file: 'program-index-0.1.7.ndpkg', sha256: sha256(bytes), defaultEnabled: true };
+  const bytes = Buffer.from('synthetic studio package bytes');
+  const entry = { id: 'companion-studio', version: '0.1.7', file: 'companion-studio-0.1.7.ndpkg', sha256: sha256(bytes), defaultEnabled: true };
   const catalog = { schemaVersion: 1, hostVersion: '0.12.0', modules: [entry] };
   writeFileSync(join(directory, entry.file), bytes);
   const save = () => writeFileSync(join(directory, 'app-manifest.json'), serialize(catalog));
@@ -71,34 +71,34 @@ test('distribution accepts explicit known public modules and an empty framework'
   const input = config();
   const validated = validateDistribution(input);
   input.publicModules.push('not-owned');
-  assert.deepEqual(validated.publicModules, ['program-index']);
+  assert.deepEqual(validated.publicModules, ['companion-studio']);
 });
 
 test('distribution rejects unknown schemas, extra fields, duplicate lists and unregistered imports', () => {
   for (const invalid of [null, {}, { ...config(), schemaVersion: 2 }, { ...config(), extra: true },
-    { ...config(), bundledModules: 'program-index' }, { ...config(), publicModules: [null] },
-    { ...config(), bundledModules: ['program-index', 'program-index'] },
-    { ...config(), publicModules: ['program-index', 'program-index'] },
+    { ...config(), bundledModules: 'companion-studio' }, { ...config(), publicModules: [null] },
+    { ...config(), bundledModules: ['companion-studio', 'companion-studio'] },
+    { ...config(), publicModules: ['companion-studio', 'companion-studio'] },
     { ...config(), publicModules: ['third-party-import'] }, { ...config(), publicModules: ['__proto__'] }]) {
     assert.throws(() => validateDistribution(invalid));
   }
 });
 
 test('test fixtures cannot enter either distribution list, even if explicitly listed', () => {
-  assert.throws(() => validateDistribution({ ...config(), publicModules: ['program-index', 'test-lab'] }), /Test fixture/);
+  assert.throws(() => validateDistribution({ ...config(), publicModules: ['companion-studio', 'test-lab'] }), /Test fixture/);
   assert.throws(() => validateDistribution({ ...config(), bundledModules: ['test-lab'] }), /Test fixture/);
   assert.throws(() => validateDistribution({ ...config(), publicModules: [] }), /subset/);
 });
 
 test('single-module CLI only accepts an allowlisted public module', () => {
   const distribution = validateDistribution(config());
-  assert.equal(assertPublicModule(distribution, 'program-index').folder, 'program_index');
-  assert.deepEqual(parseModulePackArgs(['module', 'program-index'], distribution), { mode: 'module', moduleId: 'program-index' });
+  assert.equal(assertPublicModule(distribution, 'companion-studio').folder, 'companion_studio');
+  assert.deepEqual(parseModulePackArgs(['module', 'companion-studio'], distribution), { mode: 'module', moduleId: 'companion-studio' });
   assert.deepEqual(parseModulePackArgs(['fixtures'], distribution), { mode: 'fixtures' });
   assert.throws(() => parseModulePackArgs(['module', 'test-lab'], distribution), /allowlist/);
   assert.throws(() => parseModulePackArgs(['module', '../private'], distribution), /allowlist/);
   assert.throws(() => parseModulePackArgs(['module'], distribution), /Usage/);
-  assert.throws(() => parseModulePackArgs(['module', 'program-index', '--force'], distribution), /Usage/);
+  assert.throws(() => parseModulePackArgs(['module', 'companion-studio', '--force'], distribution), /Usage/);
   assert.throws(() => parseModulePackArgs(['bundled', 'test-lab'], distribution), /Usage/);
 });
 
@@ -108,7 +108,7 @@ test('media manager is an explicit standalone source module and does not enter t
   assert.ok(current.publicModules.includes('nimda-workspace'));
   assert.deepEqual(parseModulePackArgs(['module', 'nimda-workspace'], current), { mode: 'module', moduleId: 'nimda-workspace' });
   assert.equal(moduleSourceDirectory('project', 'nimda-workspace'), join('project', 'plugins/media-manager/integrations/opendesk'));
-  assert.equal(moduleSourceDirectory('project', 'program-index'), join('project', 'apps/features/program_index'));
+  assert.equal(moduleSourceDirectory('project', 'companion-studio'), join('project', 'apps/features/companion_studio'));
   assert.throws(() => moduleSourceDirectory('project', 'not-registered'));
   const args = externalBuildArguments('project', 'nimda-workspace', 'python', 'output');
   assert.deepEqual(args, [join('project', 'plugins/media-manager/integrations/opendesk/build.mjs'), '--opendesk', 'project', '--project', join('project', 'plugins/media-manager'), '--python', 'python', '--output', 'output', '--work', join('project', '.cache/media-manager-build')]);
@@ -118,7 +118,7 @@ test('module build aliases preserve identity and cannot bypass the public allowl
   const current = readDistribution(resolve(import.meta.dirname, '../..'));
   assert.deepEqual(parseModulePackArgs(['module', 'media-manager'], current), { mode: 'module', moduleId: 'nimda-workspace' });
   assert.throws(() => parseModulePackArgs(['module', 'media-manager'], config()), /allowlist/);
-  assert.throws(() => validateDistribution({ ...config(), publicModules: ['program-index', 'media-manager'] }), /Unknown distribution module/);
+  assert.throws(() => validateDistribution({ ...config(), publicModules: ['companion-studio', 'media-manager'] }), /Unknown distribution module/);
   for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
     assert.throws(() => parseModulePackArgs(['module', name], current), /allowlist/);
     assert.throws(() => moduleSourceDirectory('project', name), /Unknown build source module/);
@@ -232,7 +232,7 @@ test('bundled catalog rejects missing, repeated, private, traversing and wrong-v
   const built = bundle(t);
   assert.throws(() => assertBundleDirectory(built.root, built.directory, '0.13.0'), /host version/);
   for (const entries of [[], [built.entry, built.entry], [{ ...built.entry, id: 'test-lab' }], [{ ...built.entry, id: 'third-party-import' }],
-    [{ ...built.entry, file: '../program-index-0.1.7.ndpkg' }], [{ ...built.entry, purpose: 'baseline' }], [{ ...built.entry, sha256: 'bad' }]]) {
+    [{ ...built.entry, file: '../companion-studio-0.1.7.ndpkg' }], [{ ...built.entry, purpose: 'baseline' }], [{ ...built.entry, sha256: 'bad' }]]) {
     built.catalog.modules = entries;
     built.save();
     assert.throws(() => assertBundleDirectory(built.root, built.directory, '0.12.0'));
@@ -242,12 +242,12 @@ test('bundled catalog rejects missing, repeated, private, traversing and wrong-v
 test('immutable outputs reuse identical bytes but never replace an existing package or sidecar', (t) => {
   const root = fixture(t);
   const output = join(root, 'module');
-  writeImmutableFiles(output, { 'program-index-0.1.7.ndpkg': 'original bytes', 'manifest.json': 'original source identity' });
-  writeImmutableFiles(output, { 'program-index-0.1.7.ndpkg': 'original bytes', 'manifest.json': 'original source identity' });
-  assert.throws(() => writeImmutableFiles(output, { 'program-index-0.1.7.ndpkg': 'different bytes' }), /Immutable artifact conflict/);
+  writeImmutableFiles(output, { 'companion-studio-0.1.7.ndpkg': 'original bytes', 'manifest.json': 'original source identity' });
+  writeImmutableFiles(output, { 'companion-studio-0.1.7.ndpkg': 'original bytes', 'manifest.json': 'original source identity' });
+  assert.throws(() => writeImmutableFiles(output, { 'companion-studio-0.1.7.ndpkg': 'different bytes' }), /Immutable artifact conflict/);
   assert.throws(() => writeImmutableFiles(output, { 'new.ndpkg': 'new file', 'manifest.json': 'rewritten provenance' }), /Immutable artifact conflict/);
   assert.equal(existsSync(join(output, 'new.ndpkg')), false, 'preflight rejects the whole set before any writes');
-  assert.equal(readFileSync(join(output, 'program-index-0.1.7.ndpkg'), 'utf8'), 'original bytes');
+  assert.equal(readFileSync(join(output, 'companion-studio-0.1.7.ndpkg'), 'utf8'), 'original bytes');
   assert.equal(readFileSync(join(output, 'manifest.json'), 'utf8'), 'original source identity');
   assert.throws(() => writeImmutableFiles(output, { '../outside.ndpkg': 'bad' }), /basenames/);
   assert.throws(() => writeImmutableFiles(output, { 'C:escape.ndpkg': 'bad' }), /basenames/);
@@ -267,7 +267,7 @@ test('linked output directories are refused rather than followed', (t) => {
 });
 
 test('matching cached inputs preserve original provenance, and corruption or identity mismatch fails', () => {
-  const manifest = { schemaVersion: 1, id: 'program-index', label: 'Program fixture', version: '0.1.6', hostApi: 1, target: 'windows-x64', frontend: 'frontend/index.html', worker: null, methods: [], dataSchema: 1,
+  const manifest = { schemaVersion: 1, id: 'companion-studio', label: 'Studio fixture', version: '0.1.6', hostApi: 1, target: 'windows-x64', frontend: 'frontend/index.html', worker: null, methods: [], dataSchema: 1,
     source: { commit: 'a'.repeat(40), dirty: false, repository: 'https://github.com/example/repo' } };
   const bytes = Buffer.from('immutable cached fixture');
   const saved = { fingerprint: 'fingerprint', sha256: sha256(bytes), manifest };

@@ -41,7 +41,6 @@
 
 | 模块 | 说明 | 构建命令 |
 |---|---|---|
-| `program-index`（程序索引） | 本地程序与便携工具索引检索 | `npm run build:module -- program-index` |
 | `ue-launcher`（UE 启动器） | 标准通用 Unreal Engine 工程发现、启动与 `BuildCookRun` 打包 | `npm run build:module -- ue-launcher` |
 | `nimda-workspace`（作品管理器） | 独立作品目录与章节资料管理页签 | `npm run build:module -- nimda-workspace` |
 

@@ -4,8 +4,6 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { dirname, join, resolve } from 'node:path';
 
 export const MODULE_DEFINITIONS = Object.freeze({
-  'ai-workbench': Object.freeze({ folder: 'ai_workbench', backend: 'apps.features.ai_workbench.backend.service', marker: 'ai-workbench', testFixture: false }),
-  'program-index': Object.freeze({ folder: 'program_index', backend: 'apps.features.program_index.backend.service', marker: 'program-index', testFixture: false }),
   'ue-launcher': Object.freeze({ sourcePath: 'plugins/ue-launcher/integrations/opendesk', pythonPath: 'plugins/ue-launcher/backend',
     backend: 'ue_launcher.service', marker: 'ue-launcher', testFixture: false }),
   'virtual-partner': Object.freeze({ folder: 'virtual_partner', backend: 'apps.features.virtual_partner.backend.service',

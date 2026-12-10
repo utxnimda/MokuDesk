@@ -113,26 +113,24 @@ SDK 保留 0.8.0 引入的可选 `surfaceEffects` 以兼容已有包。当前宿
 
 ## 分发范围与构建
 
-`config/distribution.json` 决定正式分发范围。当前 `bundledModules` 为空；`publicModules` 包含 AI 工作台 `ai-workbench`、作品管理器 `nimda-workspace`、虚拟伙伴 `virtual-partner`、桌宠工坊 `companion-studio`、DeepSeek Harness `deepseek-harness`、UE 启动器 `ue-launcher` 和程序索引 `program-index`。测试台 `test-lab` 标记为 `testFixture`，其二进制仅用于本地验证。
+`config/distribution.json` 决定正式分发范围。当前 `bundledModules` 为空；`publicModules` 包含作品管理器 `nimda-workspace`、虚拟伙伴 `virtual-partner`、桌宠工坊 `companion-studio`、DeepSeek Harness `deepseek-harness` 和 UE 启动器 `ue-launcher`。测试台 `test-lab` 标记为 `testFixture`，其二进制仅用于本地验证。
 
 先按 README 配置 Python venv 和锁定依赖；以下命令只构建本地文件，不提交、打标签或上传：
 
 ```powershell
 npm run build:modules
-npm run build:module -- program-index
+npm run build:module -- companion-studio
 npm run build:module -- deepseek-harness
 npm run build:module -- virtual-partner
-npm run build:module -- ai-workbench
 npm run build:module-fixtures
 ```
 
 | 命令 | 输出 | 范围 |
 |---|---|---|
 | `build:modules` | `dist/bundled-modules/app-manifest.json` | 当前生成空随附清单 |
-| `build:module -- program-index` | `dist/modules/program-index/<版本>/` 下的包、manifest 与 SHA256SUMS | 独立分发，由用户导入、选择并启用 |
+| `build:module -- companion-studio` | `dist/modules/companion-studio/<版本>/` 下的包、manifest 与 SHA256SUMS | 独立分发，由用户导入、选择并启用 |
 | `build:module -- deepseek-harness` | `dist/modules/deepseek-harness/0.5.2/` 下的包、manifest 与 SHA256SUMS | 独立分发，复用既有 Web App 契约 |
 | `build:module -- virtual-partner` | `dist/modules/virtual-partner/0.12.1/` 下的包、manifest 与 SHA256SUMS | 独立分发，由用户在功能管理中导入、选择并启用 |
-| `build:module -- ai-workbench` | `dist/modules/ai-workbench/0.6.1/` 下的包、manifest 与 SHA256SUMS | 使用通用 AI 的独立聊天页签 |
 | `build:module-fixtures` | `dist/module-fixtures/fixtures.json`、测试台 baseline 及四个变体 | 仅本机开发验证，不进入 App 或独立 Release |
 
 构建与便携复制检查实际目录，只允许清单中的文件，不从本机导入/已安装目录或缓存推导范围。旧目录中的额外包会被拒绝，须核对后移出或按用户明确清理范围删除，不能默默混入 App。现有版本不同摘要拒绝覆盖。常规 App 升级不卸载、覆盖或擅自切换用户此前导入的包；0.24.0 的两项功能退役及数据清理是用户明确指定的一次性操作，不改变该通用契约。
@@ -169,7 +167,7 @@ ZIP文件按路径排序并固定时间，PyInstaller使用固定SOURCE_DATE_EPO
 
 ```powershell
 npm run release:stage -- app
-npm run release:stage -- module program-index
+npm run release:stage -- module companion-studio
 ```
 
 暂存目录由实际版本决定（如 `dist/releases/app/<App版本>/` 和 `dist/releases/modules/<模块ID>/<模块版本>/`），包含版本清单与 `SHA256SUMS.txt`。暂存命令本身只操作本地：要求当前源码已提交且干净；App 构建收据 `dist/app-build.json` 必须对应当前提交、版本和实际文件摘要，模块内部 manifest 与独立 manifest 相同，来源必须是本仓库干净提交且属于当前开发历史。目录或同版本附件已经存在时拒绝覆盖，后续结果文档提交不移动此次构建标签。

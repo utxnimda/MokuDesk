@@ -2,12 +2,10 @@
   "schemaVersion": 1,
   "bundledModules": [],
   "publicModules": [
-    "ai-workbench",
     "nimda-workspace",
     "virtual-partner",
     "deepseek-harness",
     "ue-launcher",
-    "program-index",
     "companion-studio"
   ]
 }

@@ -1,6 +1,6 @@
 # MokuDesk 通用 AI
 
-在 MokuDesk 0.25.0 的「功能管理 → 导入 .ndpkg」中，按需导入 `virtual-partner-0.12.1.ndpkg` 或 `ai-workbench-0.6.1.ndpkg`，选择「使用此版本」并启用。两个页签可以单独使用。在「设置 → 通用 AI」选择连接并保存，AI 工作台会直接使用它，伙伴可在模型连接页切换来源。
+在 MokuDesk 的「设置 → 通用 AI」选择连接并保存。要让虚拟伙伴使用该连接，请在「功能管理」中导入并启用兼容的 `virtual-partner` 页签包，再到伙伴的模型连接页切换来源。
 
 | 连接 | 配置 |
 |---|---|
@@ -11,8 +11,6 @@
 点击保存后，新请求使用选定的连接。ACP 的检测结果表示找到了本地启动文件；登录、额度、协议兼容性在发起对话时核对。模型计算和会话保留方式取决于相应的代理或 API 服务商。
 
 **虚拟伙伴。** 在「伙伴设置 → 模型连接 → 连接来源」选「跟随 MokuDesk 通用 AI」。私聊使用本轮的人格、历史与相关记忆，外出拟稿继续只用选中的公开资料和来评。已有的伙伴专用 API 和 DSH 可以随时切回。更新页签后保留原来的连接选择。
-
-**AI 工作台。** 打开独立的「AI 工作台」页签可直接使用同一连接聊天、停止生成、查看或接续历史对话。原 0.5.x 工作台的对话可从历史列表打开；续写时建立使用通用 AI 的对话。工作台的对话和伙伴记忆分别保存在各自的模块数据目录。
 
 **数据与执行。** 配置位于当前宿主数据根的 `config/ai/settings.json`，密钥由当前 Windows 用户的 DPAPI 保护。模块调用共享的 Python 推理接口，界面只读取提供方、就绪状态等显示信息。ACP 每轮启动独立进程，在临时目录中创建新会话，使用 Cursor 的 ask 或 Codex 的 read-only 模式；MokuDesk 客户端拒绝文件、终端和权限请求。代理自身沿用它的账号和保留策略。[ACP v1 协议](https://agentclientprotocol.com/protocol/v1/initialization)
 
@@ -28,4 +26,4 @@ def answer(text, on_delta, cancelled):
     return SharedAI().reply(messages, on_delta, cancelled)
 ```
 
-`on_delta` 接收新增文本，`cancelled` 是本轮的 `threading.Event`，返回值为完整答复。工作台和伙伴分别组装自己的历史上下文。需要在用户确认或排队时固定连接的操作，可用 `target()` 记录提供方与配置修订号，在调用时传入 `expected_target`。配置已变更时会返回 `CONNECTION_CHANGED`。
+`on_delta` 接收新增文本，`cancelled` 是本轮的 `threading.Event`，返回值为完整答复。各页签自行组装历史上下文。需要在用户确认或排队时固定连接的操作，可用 `target()` 记录提供方与配置修订号，在调用时传入 `expected_target`。配置已变更时会返回 `CONNECTION_CHANGED`。

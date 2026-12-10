@@ -13,7 +13,10 @@ test('edition profiles match public distribution allowlist and define minimal & 
   assert.equal(profiles.defaultProfile, 'minimal');
   assert.deepEqual(profiles.profiles.minimal.modules, ['virtual-partner', 'companion-studio']);
   assert.deepEqual(profiles.profiles['minimal-dsh'].modules, ['virtual-partner', 'companion-studio', 'deepseek-harness']);
-  assert.ok(profiles.profiles.full.modules.includes('deepseek-harness'));
+  assert.deepEqual(profiles.profiles.full.modules, [
+    'virtual-partner', 'companion-studio', 'deepseek-harness', 'nimda-workspace', 'ue-launcher',
+  ]);
+  assert.deepEqual(new Set(profiles.profiles.full.modules), new Set(readDistribution(root).publicModules));
 });
 
 test('edition profile validation rejects test fixtures, duplicates, and unknown modules', () => {

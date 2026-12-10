@@ -4,7 +4,7 @@
 
 ## 1. 定义身份和目录
 
-在 `apps/features/<source-folder>` 放置 `manifest.json`、`frontend` 和可选 `backend`。磁盘目录、模块 ID、显示名称分开，例如 `program_index` 对应 `program-index`。确定输入输出、精确业务方法、数据拥有者和副作用。
+在 `apps/features/<source-folder>` 放置 `manifest.json`、`frontend` 和可选 `backend`。磁盘目录、模块 ID、显示名称分开，例如 `companion_studio` 对应 `companion-studio`。确定输入输出、精确业务方法、数据拥有者和副作用。
 
 纯页面使用 `worker:null`、`methods:[]`，不要顺带引入任意执行器或数据库。
 
@@ -32,7 +32,7 @@
 
 构建组合显式导入模块注册入口并注册烘焙的 `module.identity`。每包 worker 及依赖一同冻结，不依赖使用者安装 Python。
 
-模块定义在 `scripts/distribution.mjs`，构建由 `scripts/module-pack.mjs` 执行。新增正式模块先增加受审阅的源码目录/后台入口，再明确加入 `config/distribution.json` 的 `publicModules`；需要随 App 分发时另加入 `bundledModules`。当前独立公开清单保留作品管理器、虚拟伙伴、DeepSeek Harness、UE 启动器和程序索引，App 随附清单为空。外部 builder 只按登记入口委托独立构建，不扫描本机目录。测试台标为 `testFixture`，源码用于开发验证，产物禁止进入两份公开列表。
+模块定义在 `scripts/distribution.mjs`，构建由 `scripts/module-pack.mjs` 执行。新增正式模块先增加受审阅的源码目录/后台入口，再明确加入 `config/distribution.json` 的 `publicModules`；需要随 App 分发时另加入 `bundledModules`。当前独立公开清单保留作品管理器、虚拟伙伴、DeepSeek Harness、UE 启动器和桌宠工坊，App 随附清单为空。外部 builder 只按登记入口委托独立构建，不扫描本机目录。测试台标为 `testFixture`，源码用于开发验证，产物禁止进入两份公开列表。
 
 宠物资源扩展属于宿主组合，不遵循业务页签包注册流程。通用渲染器消费 `CompanionCatalog`，当前组合根内置唯一默认角色 **星月 阿沐**（`amu-moon`），并合并 `<data_root>/companions/` 下的动态自定义桌宠。模型需要稳定 `id`、必需的 `still` 与 `idle`；`walk`、`wave`、`sleep`、`thinking` 是可选独立资源，没有素材或使用重复路径时不显示入口。星月 阿沐装配 `still.png`、`idle.png`、`wave.png` 与电脑前 AI 工作循环 `thinking.png`。新增内置素材须按 [宠物资源说明](companion-assets.md) 记录来源、帧区间、帧率、摘要和授权。原视频不上传，也不附加未提供的第三方许可。
 
@@ -48,13 +48,13 @@
 
 源码、类型、构建、包生成、桌面导入和真实切换分别记录。公开清单中的外部插件 `integrations/opendesk` 会进入根架构检查，插件内部业务仍运行自己的锁定回归；两者不能互相代替。构建包不等于发布；Git 提交、推送、打标签和对外上传继续遵守本次用户明确授权。
 
-正式模块每次新增/更新后按自己的 ID/版本独立构建和发布下载。以程序索引为例：
+正式模块每次新增/更新后按自己的 ID/版本独立构建和发布下载。以桌宠工坊为例：
 
 ```powershell
-npm run build:module -- program-index
-npm run release:stage -- module program-index
+npm run build:module -- companion-studio
+npm run release:stage -- module companion-studio
 ```
 
-前者输出 `dist/modules/program-index/<版本>/`，后者输出 `dist/releases/modules/program-index/<版本>/`，版本取自模块 manifest。暂存要求已提交的干净源码、本仓库来源、当前开发历史内的提交、匹配 manifest 与摘要，并拒绝已有发布版本目录。它不执行提交、打标签或上传；发布时使用 `modules/program-index/v<版本>` 并维护 [下载索引](downloads.md)。
+前者输出 `dist/modules/companion-studio/<版本>/`，后者输出 `dist/releases/modules/companion-studio/<版本>/`，版本取自模块 manifest。暂存要求已提交的干净源码、本仓库来源、当前开发历史内的提交、匹配 manifest 与摘要，并拒绝已有发布版本目录。它不执行提交、打标签或上传；发布时使用 `modules/companion-studio/v<版本>` 并维护 [下载索引](downloads.md)。
 
 当前 App 构建不随附业务页签。测试台 baseline 与四个变体由 `npm run build:module-fixtures` 单独生成，在独立 smoke 根预置 baseline 后验证，全部留在本地；常规 App 升级不卸载或覆盖用户导入的包与数据。发布附件只能来自审核后的正式暂存目录，不能包含 fixture、imports/installed、缓存或私有数据。

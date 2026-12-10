@@ -6,13 +6,13 @@
 
 | 概念 | 当前实现 | 生命周期 |
 |---|---|---|
-| 按框架契约开发的页签模块 | 程序索引是 hostApi 1 `.ndpkg`，包含自己的前端、模块 SDK 和 worker；通过有限业务方法调用后台 | 宿主管理版本、启用状态、页面连接及 worker |
+| 按框架契约开发的页签模块 | 桌宠工坊是 hostApi 1 `.ndpkg`，包含自己的前端、模块 SDK 和 worker；通过有限业务方法调用后台 | 宿主管理版本、启用状态、页面连接及 worker |
 | 完整本地 Web 应用的嵌入与弹窗 | 作品管理器使用 hostApi 2、`webApp: true`，复用原 HTTP 应用和 UI；嵌入文档与 pywebview 弹窗共用一个应用后台和工作区 | 弹窗关闭只隐藏窗口并回到嵌入模式；停用模块或正常退出宿主时排空并关闭后台 |
 | 真正独立的桌面应用 | 作品管理器保留 `MediaManager.exe` 的构建和独立启动入口，可不经过 MokuDesk 使用 | 独立入口自行启动服务、窗口并取得单实例锁；当前与页签实例不能同时运行 |
 
-“框架原生模块”指按宿主公开契约开发的页面或工具，不等于 Windows 原生控件，也不等于把业务代码编译进宿主。框架仍有 Vue 组件注册类型，但正式业务包由 Rust 包目录发现；程序索引使用独立包，而不是宿主直接导入的业务组件。
+“框架原生模块”指按宿主公开契约开发的页面或工具，不等于 Windows 原生控件，也不等于把业务代码编译进宿主。框架仍有 Vue 组件注册类型，但正式业务包由 Rust 包目录发现；桌宠工坊使用独立包，而不是宿主直接导入的业务组件。
 
-源码依据：[模块注册类型](../apps/framework/frontend/src/core/modules.ts)、[正式包发现边界](../apps/framework/frontend/src/core/discovery.ts)、[程序索引 manifest](../apps/features/program_index/manifest.json)、[作品管理器 manifest](../plugins/media-manager/integrations/opendesk/manifest.json)。
+源码依据：[模块注册类型](../apps/framework/frontend/src/core/modules.ts)、[正式包发现边界](../apps/framework/frontend/src/core/discovery.ts)、[桌宠工坊 manifest](../apps/features/companion_studio/manifest.json)、[作品管理器 manifest](../plugins/media-manager/integrations/opendesk/manifest.json)。
 
 宿主通过 [PackageFrame](../apps/framework/frontend/src/components/PackageFrame.vue) 加载 iframe 并确认包身份。[作品管理器包装页](../plugins/media-manager/integrations/opendesk/frontend/main.ts)切换时保留嵌入文档；[原生窗口适配](../plugins/media-manager/integrations/opendesk/nimda_opendesk/native.py)切换窗口显示和隐藏；[worker 入口](../plugins/media-manager/integrations/opendesk/nimda_opendesk/worker.py)让两个视图共用一套应用后台。弹出窗口仍属于当前模块会话，不是可以脱离宿主生命周期的独立 EXE。
 
@@ -25,7 +25,7 @@
 | 只保留独立程序启动 | 已有桌面程序可自行管理窗口和界面，不需要嵌入适配 | 需要另建通用启动入口；页签工具还需增加独立桌面壳和分发方式。会放弃已有页签、包桥接和集中展示能力，不是仅删除几处 iframe 即可完成 |
 | 保留页签与独立应用方向 | 小工具留在工作台，完整应用保留原 UI；同一业务实现可按需要提供不同入口 | 维护包契约和需要的适配器；完整 Web 应用额外承担鉴权、来源校验、关闭排空及视图状态验证，不要求所有模块都实现所有模式 |
 
-程序索引继续使用 API 1 页签包，保留有限命令和现有 UI。它不需要为统一形式而增加 HTTP 服务、弹窗或独立 EXE。作品管理器继续使用 API 2 嵌入与弹出，并保留独立启动；三者复用业务源码，宿主适配层只处理连接、展示和生命周期。
+桌宠工坊以 API 1 页签包提供界面和后台，无需另建 HTTP 服务或独立 EXE。作品管理器继续使用 API 2 嵌入与弹出，并保留独立启动；三者复用业务源码，宿主适配层只处理连接、展示和生命周期。
 
 作品管理器支持两种视图不等于维护两套业务，但确有展示成本：嵌入模式也预建隐藏的原生窗口，浏览器文档各有内存与事件状态，须验证切换、关闭、上传下载和原生对话框。若某个应用不需要嵌入或弹窗，应允许它只提供所需入口，不为了形式一致增加实现。
 

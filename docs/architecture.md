@@ -38,7 +38,7 @@ flowchart TB
 
 `config/version.json` 保留宿主/core 与已有发布历史；包内 `manifest.json` 描述独立模块版本；App 索引说明本次默认随附内容；本机选择及成功激活状态说明用户实际使用版本。旧中央业务历史不能冒充当前包版本。
 
-正式分发范围由 `config/distribution.json` 的 `bundledModules` / `publicModules` 决定。当前 `bundledModules` 为空；可独立分发的源码包括 `ai-workbench`（[通用 AI 聊天](shared-ai.md)）、`nimda-workspace`（[作品管理器](media-manager.md)）、`virtual-partner`（[虚拟伙伴](virtual-partner.md)）、`companion-studio`（桌宠工坊）、`deepseek-harness`（[DeepSeek Harness](deepseek-harness.md)）、`ue-launcher`（[UE 启动器](../plugins/ue-launcher/README.md)）与 `program-index`（程序索引）。测试台 `test-lab` 只用于本地 fixture，不进入 App 或独立 Release。运行时导入目录、已安装包和构建缓存不能决定公开清单，源码归属、构建产物和发布范围分别检查。
+正式分发范围由 `config/distribution.json` 的 `bundledModules` / `publicModules` 决定。当前 `bundledModules` 为空；可独立分发的源码包括 `nimda-workspace`（[作品管理器](media-manager.md)）、`virtual-partner`（[虚拟伙伴](virtual-partner.md)）、`companion-studio`（桌宠工坊）、`deepseek-harness`（[DeepSeek Harness](deepseek-harness.md)）与 `ue-launcher`（[UE 启动器](../plugins/ue-launcher/README.md)）。测试台 `test-lab` 只用于本地 fixture，不进入 App 或独立 Release。运行时导入目录、已安装包和构建缓存不能决定公开清单，源码归属、构建产物和发布范围分别检查。
 
 模块前端由自己的 `frontend/index.html` 启动，使用相对路径资源。通过 `apps/framework/module-sdk` 的 `createModuleBridge()` 完成身份握手后访问 `bridge.host`。页面不直接导入 Tauri API，宿主核对当前包及其 manifest 业务方法。旧页面的消息不能被当作新版本结果。
 
@@ -126,7 +126,7 @@ App 设置只显示角色卡和「不启用宠物」，不复制宠物菜单。�
 
 `scripts/module-pack.mjs` 负责独立 Vite 构建、worker 冻结、真实冻结 worker 验证和 ZIP 打包，`module-pack-archive.py` 只封装普通文件。摘要放在外部索引，不进入包内自引用。
 
-`scripts/distribution.mjs` 统一校验公开模块白名单、测试模块排除和实际随附目录。`npm run build:modules` 为当前空随附清单生成 `dist/bundled-modules/app-manifest.json`；独立包例如 `npm run build:module -- program-index` 按其 manifest 输出 `dist/modules/program-index/<版本>/`。App 构建写入 `dist/app-build.json`，记录源码身份与产物清单。模块 smoke 在独立数据根显式导入 fixture 后验证版本切换，不依赖任何正式业务包。
+`scripts/distribution.mjs` 统一校验公开模块白名单、测试模块排除和实际随附目录。`npm run build:modules` 为当前空随附清单生成 `dist/bundled-modules/app-manifest.json`；独立包例如 `npm run build:module -- companion-studio` 按其 manifest 输出 `dist/modules/companion-studio/<版本>/`。App 构建写入 `dist/app-build.json`，记录源码身份与产物清单。模块 smoke 在独立数据根显式导入 fixture 后验证版本切换，不依赖任何正式业务包。
 
 `npm run test:architecture` 检查 `apps/` 以及公开分发清单中外部插件的 `integrations/opendesk`，因此不会扫描未登记的本机插件目录。模块包装前端遵守宿主的静态导入、Tauri 适配器和全局注册边界；作品管理器原应用内部的兼容 DOM/全局接口仍由插件自己的回归约束，不被误当作 MokuDesk 公共 API。CI 另以独立 Windows job 编译并测试 Rust 宿主，以及使用作品管理器锁定环境运行其完整 Python/JavaScript 与适配器回归。
 
@@ -140,6 +140,6 @@ App 设置只显示角色卡和「不启用宠物」，不复制宠物菜单。�
 
 ## 可选跨页签工具扩展
 
-宿主的可选 ModuleToolsClient 负责显式工具目录、原生授权、当前运行实例与版本身份校验。通用凭据服务提供 Windows DPAPI，业务模块只保存引用。旧 API 1/2 包继续兼容。当前 AI 工作台使用通用 AI 文本推理接口。使用工具扩展的其他页签通过 `tools.describe` 描述能力，扩展调用、参数约束和分级审批见 [DSH × MokuDesk 页签操控链路](dsh-opendesk-automation-plan.md)。
+宿主的可选 ModuleToolsClient 负责显式工具目录、原生授权、当前运行实例与版本身份校验。通用凭据服务提供 Windows DPAPI，业务模块只保存引用。旧 API 1/2 包继续兼容。虚拟伙伴可使用宿主的[通用 AI](shared-ai.md) 文本推理接口。使用工具扩展的页签通过 `tools.describe` 描述能力，扩展调用、参数约束和分级审批见 [DSH × MokuDesk 页签操控链路](dsh-opendesk-automation-plan.md)。
 
 功能页容器隐藏重复面包屑，PackageFrame 就绪后不再显示重复版本横条；加载/失败保留明确反馈，版本归功能管理展示。品牌区保留风格快捷入口，主内容面和 iframe 固定占据剩余空间，不测量业务 DOM。

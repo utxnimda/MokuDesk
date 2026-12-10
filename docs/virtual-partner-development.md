@@ -2,7 +2,7 @@
 
 ## 当前开发入口（2026-12-03）
 
-虚拟伙伴源码包为 0.12.1。0.12.0 新增定向阅读和带见闻来源的私聊。自 0.11.0 起，伙伴可选择「跟随 MokuDesk 通用 AI」，与 AI 工作台共用宿主的 API 或 ACP 设置。0.12.1 沿用 `hostApi: 1`、`dataSchema: 1` 和原有伙伴数据库。[设置说明](shared-ai.md)
+虚拟伙伴源码包为 0.12.1。0.12.0 新增定向阅读和带见闻来源的私聊。自 0.11.0 起，伙伴可选择「跟随 MokuDesk 通用 AI」，使用宿主的 API 或 ACP 设置。0.12.1 沿用 `hostApi: 1`、`dataSchema: 1` 和原有伙伴数据库。[设置说明](shared-ai.md)
 
 - **记忆归伙伴。** `PartnerStore` 管理角色 ID、私聊、记忆修订和召回。它用同一条 SQLite 连接装配外出记录和调度。外出记录负责保存已读资料、来评和草稿，也负责忘记一条见闻时清除关联内容。切换 API 只改模型连接。[store.py](../apps/features/virtual_partner/backend/store.py) · [outings.py](../apps/features/virtual_partner/backend/outings.py)
 - **每次思考都有明确输入。** 私聊由存储选出相关记忆，再由 `reply_to_chat` 组装人格与近期对话。首次阅读走 `reflect_on_read`，有待查问题时走 `decide_followup`，手动带回来评时走 `draft_comment`。这些入口共用 `ReplyModel.reply`，各自只传本次需要的资料。[thinking.py](../apps/features/virtual_partner/backend/thinking.py) · [provider.py](../apps/features/virtual_partner/backend/provider.py)
@@ -62,7 +62,7 @@ SQLite 已满足单机伙伴的持久记忆。需要指定其他数据库时，�
 | 开工时可以依赖的事实 | 边界 |
 |---|---|
 | 已有 Windows x64 本地包，模块 ID 为 `virtual-partner`，hostApi 1、dataSchema 1。宿主通过模块 SDK 访问独立 worker | 0.1.0 是本地开发构建。已有打包与模拟服务测试记录，桌面导入和使用真实 OpenAI 账号完成文本对话仍须分别验收 |
-| 已有稳定的 `persona.id`、可编辑名字和性格、多个话题、记忆簿、来源消息、修正及忘记 | AI 工作台的聊天库、连接、工作区和桌宠资源均独立。未来桌宠形象通过角色 ID 关联 |
+| 已有稳定的 `persona.id`、可编辑名字和性格、多个话题、记忆簿、来源消息、修正及忘记 | 伙伴的聊天记录与宿主的通用 AI 连接配置分开保存。未来桌宠形象通过角色 ID 关联 |
 | 用户点击发送后才能请求模型；`记住：……` 在本地完成；页面支持流式显示、停止及按请求 ID 去重 | 自主浏览、群发言、语音播放、OBS 输出、无人值守开播均属后续开发 |
 
 工程入口：
