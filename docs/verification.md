@@ -11,6 +11,7 @@
   - [MokuDesk 1.0.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.0.0)（`latest=true`）：`MokuDesk_1.0.0_x64-setup.exe`（`57,957,916 bytes`，`e8acbae8a6a30b0cf792974eae76401ddb9588b201fc458bde9821a6a7f04f16`）、`MokuDesk_1.0.0_windows-x64_portable.zip`（`61,056,483 bytes`，`9cb26cda934214063b8ed4e025bc8997c2d56f9e9562e09ffb2d16e1d1f75efb`，66 个运行文件全校验）、`app-manifest.json`、`release-manifest.json`、`SHA256SUMS.txt`。
   - [虚拟伙伴 1.7.7](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.7.7)（`latest=false`）：`virtual-partner-1.7.7.ndpkg`（`11,097,588 bytes`，`c196215eadc191e8114912dbda415c7a981a3dd2e82b6b75caa5553cd699848d`）及清单校验文件共 4 个附件。
   - [桌宠工坊 0.1.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fcompanion-studio%2Fv0.1.2)（`latest=false`）：`companion-studio-0.1.2.ndpkg`（`16,122,837 bytes`，`362b4e7127f01de10d899159e7470af23d5ea7a9671e232d1b75c20a5f0a2ff8`）及清单校验文件共 4 个附件。
+  - [DeepSeek Harness 0.5.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.5.3)（`latest=false`，来源提交 `bed0dae243134966947fb77514c94115b48cdf42`）：`deepseek-harness-0.5.3.ndpkg`（`15,071,880 bytes`，`860b4095acd25b4fdbfa50b6c27166046ebe995e2d8aa2de7cb547b30ceb1dad`，283 文件含冻结回环代理/独立窗口验收通过）及清单校验文件共 4 个附件。
 - **本机自动化测试与安装实测**：
   - `npm run check`、`npm run desktop:test`（Rust 85 项通过，2 项按既有条件忽略）全部通过；本机静默安装 `MokuDesk_1.0.0_x64-setup.exe`（退出码 `0`）并拉起验证 `host.starting (1.0.0)` → `frontend.ready` → `companion.ready`。
 - **未验证项**：安装器未进行商业代码签名；未在另一台全新 Windows 机器上做冷机安装实测。

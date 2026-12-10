@@ -29,11 +29,18 @@
 
 - `companion-studio-0.1.2.ndpkg`（`16,122,837 bytes`）：SHA-256 `362b4e7127f01de10d899159e7470af23d5ea7a9671e232d1b75c20a5f0a2ff8`。[宠物资源说明](companion-assets.md)
 
+### deepseek-harness / DeepSeek Harness
+
+| 版本 | 独立下载 | 契约 |
+|---|---|---|
+| [0.5.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.5.3) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.5.3/deepseek-harness-0.5.3.ndpkg) · [校验清单](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.5.3/SHA256SUMS.txt) | Windows x64、`hostApi: 2`、`webApp: true`、`dataSchema: 1` |
+
+- `deepseek-harness-0.5.3.ndpkg`（`15,071,880 bytes`）：SHA-256 `860b4095acd25b4fdbfa50b6c27166046ebe995e2d8aa2de7cb547b30ceb1dad`。[集成与源码编译说明](deepseek-harness.md) · [官方上游](https://github.com/deepseek-ai/deepseek-harness) · [增强源码仓](https://github.com/utxnimda/DeppSeekHarnessMagic)
+
 ### 其他可按需自建模块
 
 | 模块 | 说明 | 构建命令 |
 |---|---|---|
-| `deepseek-harness`（DeepSeek Harness） | `hostApi: 2` Web App 承载原生 `dsh web` 与跨页签协同 | `npm run build:module -- deepseek-harness` |
 | `program-index`（程序索引） | 本地程序与便携工具索引检索 | `npm run build:module -- program-index` |
 | `ue-launcher`（UE 启动器） | 标准通用 Unreal Engine 工程发现、启动与 `BuildCookRun` 打包 | `npm run build:module -- ue-launcher` |
 | `nimda-workspace`（作品管理器） | 独立作品目录与章节资料管理页签 | `npm run build:module -- nimda-workspace` |
