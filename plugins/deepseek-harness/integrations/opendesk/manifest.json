@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deepseek-harness",
   "label": "DeepSeek Harness",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",

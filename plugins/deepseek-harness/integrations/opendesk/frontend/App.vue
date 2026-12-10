@@ -28,7 +28,7 @@ const toolbarCollapsed = ref(false);
 const iframeKey = ref(0);
 const dirtyConfig = ref(false);
 
-// Controlled OpenDesk cross-tab host tools (v1 + v2) -> local Streamable HTTP MCP bridge
+// Controlled MokuDesk cross-tab host tools (v1 + v2) -> local Streamable HTTP MCP bridge
 // Note: `bridge.host.tools` is populated asynchronously after the `nimdadesk:connect` handshake
 // (not a Vue reactive object), so track support in refs updated after `await props.bridge.ready`.
 const hostToolsSupported = ref(Boolean(props.bridge.host.tools));
@@ -462,7 +462,7 @@ async function handleOpenStandalone() {
     mcpState.value = null;
     showConsole.value = false;
     await refreshStatus(false);
-    bannerNotice.value = '独立窗口已打开。退出 OpenDesk 后仍会继续运行；关闭独立窗口后可返回页签。';
+    bannerNotice.value = '独立窗口已打开。退出 MokuDesk 后仍会继续运行；关闭独立窗口后可返回页签。';
   } catch (error) {
     bannerError.value = errorMessage(error);
     showConsole.value = true;
@@ -537,7 +537,7 @@ onUnmounted(() => {
         <button
           class="dsh-btn dsh-btn-compact dsh-btn-primary"
           :disabled="busy || installState === 'running' || sourceTaskState === 'running' || standalone?.pending"
-          title="打开独立应用窗口，退出 OpenDesk 后继续运行"
+          title="打开独立应用窗口，退出 MokuDesk 后继续运行"
           @click="handleOpenStandalone"
         >
           {{ standalone?.running ? '打开独立窗口' : '独立运行' }}
@@ -635,11 +635,11 @@ onUnmounted(() => {
           <div v-if="bannerNotice" class="dsh-alert dsh-alert-info" role="status">{{ bannerNotice }}</div>
           <section class="dsh-card">
             <h2>{{ standalone.running ? 'DSH 正在独立运行' : standalone.pending ? '正在打开独立窗口…' : '独立窗口已关闭' }}</h2>
-            <p>独立窗口使用现有会话、插件和模型配置。退出 OpenDesk 后继续运行，关闭独立窗口时停止其 DSH 后台。</p>
-            <p>关闭独立窗口后，点击「返回 OpenDesk」即可恢复页签运行。</p>
+            <p>独立窗口使用现有会话、插件和模型配置。退出 MokuDesk 后继续运行，关闭独立窗口时停止其 DSH 后台。</p>
+            <p>关闭独立窗口后，点击「返回 MokuDesk」即可恢复页签运行。</p>
             <div v-if="standalone.error" class="dsh-alert" role="alert">{{ standalone.error }}</div>
             <button v-if="standalone.running" class="dsh-btn dsh-btn-primary" :disabled="busy" @click="handleOpenStandalone">打开独立窗口</button>
-            <button v-else-if="!standalone.pending" class="dsh-btn dsh-btn-primary" :disabled="busy" @click="handleStart">返回 OpenDesk</button>
+            <button v-else-if="!standalone.pending" class="dsh-btn dsh-btn-primary" :disabled="busy" @click="handleStart">返回 MokuDesk</button>
           </section>
         </div>
       </div>
@@ -835,11 +835,11 @@ onUnmounted(() => {
               <div class="dsh-field">
                 <label for="dsh-launch-mode">运行方式</label>
                 <select id="dsh-launch-mode" v-model="draft.launchMode" @change="dirtyConfig = true">
-                  <option value="managed">托管模式（由 OpenDesk 启动并管理进程）</option>
+                  <option value="managed">托管模式（由 MokuDesk 启动并管理进程）</option>
                   <option value="external">外部模式（连接已独立运行的 dsh web）</option>
                 </select>
                 <span class="dsh-field-hint">
-                  托管模式随 OpenDesk 页签/宿主退出而优雅关闭；外部模式不会终止外部进程。
+                  托管模式随 MokuDesk 页签/宿主退出而优雅关闭；外部模式不会终止外部进程。
                 </span>
               </div>
 
@@ -879,7 +879,7 @@ onUnmounted(() => {
                     id="dsh-custom-path"
                     v-model="draft.customDshPath"
                     type="text"
-                    placeholder="例如 D:\MyWorkspace\deepseek-harness 或 D:\MyWorkspace\deepseek-harness\apps\cli\lib\bin.js"
+                    placeholder="例如 D:\Workspaces\deepseek-harness 或 D:\Workspaces\deepseek-harness\apps\cli\lib\bin.js"
                     @input="dirtyConfig = true"
                   />
                 </div>
@@ -955,7 +955,7 @@ onUnmounted(() => {
           <section class="dsh-card">
             <div class="dsh-card-head">
               <div>
-                <h2>OpenDesk 跨页签操控桥接（MCP）</h2>
+                <h2>MokuDesk 跨页签操控桥接（MCP）</h2>
                 <p>
                   托管隔离模式下已自动向 DSH 注入 <code>mcp__opendesk__*</code> 与 <code>opendesk-workbench</code> 路由技能；
                   支持发现/受控唤醒已启用页签，以及按需授权业务页签工具（只读/导航会话授权，写操作强制逐次原生审批）。
@@ -972,7 +972,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="!hostToolsSupported" class="dsh-field-hint">
-              当前宿主未开放模块工具桥接能力（需 OpenDesk 0.19+ 宿主）。
+              当前宿主未开放模块工具桥接能力（需 MokuDesk 0.19+ 宿主）。
             </div>
 
             <template v-else>
@@ -981,7 +981,7 @@ onUnmounted(() => {
 
               <div v-if="hostToolsV2Supported && availableHostModules.length" class="dsh-mcp-list">
                 <div class="dsh-field-hint">
-                  已启用的 OpenDesk 页签（DSH 可通过 <code>opendesk_list_modules</code> / <code>opendesk_open_module</code> 发现并经你确认唤醒）：
+                  已启用的 MokuDesk 页签（DSH 可通过 <code>opendesk_list_modules</code> / <code>opendesk_open_module</code> 发现并经你确认唤醒）：
                 </div>
                 <div
                   v-for="mod in availableHostModules"
@@ -1072,7 +1072,7 @@ onUnmounted(() => {
                 </div>
                 <pre v-if="revealMcpSnippet" class="dsh-logs">{{ mcpSnippet }}</pre>
                 <span class="dsh-field-hint">
-                  令牌仅对本次页签会话有效，关闭页签或退出 OpenDesk 后自动失效；每次工具调用均由 Rust 宿主重校验 Schema、版本、摘要与分级审批。
+                  令牌仅对本次页签会话有效，关闭页签或退出 MokuDesk 后自动失效；每次工具调用均由 Rust 宿主重校验 Schema、版本、摘要与分级审批。
                 </span>
               </div>
             </template>
