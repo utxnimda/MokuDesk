@@ -19,7 +19,7 @@ export function companionMenu(model: CompanionModel, pet: PetSettings, canAnimat
       { kind: 'item', id: 'mode:desktop', label: '桌面悬浮', checked: pet.mode === 'desktop' },
       { kind: 'item', id: 'mode:in-app', label: '应用内陪伴', checked: pet.mode === 'in-app' },
     ] },
-    { kind: 'group', label: '动作模式', items: actions.map((action) => ({ kind: 'item', id: `action:${action}` as const, label: actionNames[action], checked: selected === action })) },
+    { kind: 'group', label: '动作模式', items: actions.map((action) => ({ kind: 'item', id: `action:${action}` as const, label: model.actionLabels?.[action] ?? actionNames[action], checked: selected === action })) },
     { kind: 'group', label: `大小 · ${pet.size} px`, items: PET_SIZES.map((size) => ({ kind: 'item', id: `size:${size}` as const, label: `${size} px`, checked: pet.size === size })) },
     { kind: 'item', id: 'toggle-top', label: '始终置顶', checked: pet.alwaysOnTop, enabled: pet.mode === 'desktop' },
     { kind: 'separator' },

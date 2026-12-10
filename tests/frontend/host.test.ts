@@ -16,7 +16,7 @@ describe('host adapter boundary', () => {
     await expect(host.closeCompanionMenu(1)).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.companionReady('example-model')).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.getSettings()).rejects.toThrow(BROWSER_UNAVAILABLE);
-    await expect(host.saveSettings({ schemaVersion: 1, theme: 'dark', uiStyle: 'simple', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } })).rejects.toThrow(BROWSER_UNAVAILABLE);
+    await expect(host.saveSettings({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } })).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.savePackageUpdates(false)).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.addPackageScanDir()).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.removePackageScanDir('D:/packages')).rejects.toThrow(BROWSER_UNAVAILABLE);
@@ -65,14 +65,14 @@ describe('host adapter boundary', () => {
   it('keeps the default layout independent of the system color theme', () => {
     expect(DEFAULT_SETTINGS).toEqual({
       schemaVersion: 1,
-      theme: 'system',
-      uiStyle: 'simple',
+      theme: 'ocean',
+      uiStyle: 'lumen',
       closeToTray: true,
       personalization: clonePersonalization(),
       packageUpdates: { autoPrompt: true, scanDirectories: [] },
     });
   });
-  it.each<UIStyle>(['simple', 'codex', 'cursor', 'web', 'anime', 'glass', 'mint', 'report', 'expedition'])('passes the %s style and color theme unchanged through settings IPC', async (uiStyle) => {
+  it.each<UIStyle>(['lumen', 'fractal'])('passes the %s style and color theme unchanged through settings IPC', async (uiStyle) => {
     const settings: Settings = { schemaVersion: 1, theme: 'ocean', uiStyle, closeToTray: false, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } };
     const bridge = vi.fn().mockResolvedValue(settings);
     const host = createHostAdapter(bridge as InvokeBridge);
@@ -88,14 +88,14 @@ describe('host adapter boundary', () => {
     const host = createHostAdapter(bridge as InvokeBridge);
     await host.savePackageUpdates(false);
     await host.addPackageScanDir();
-    await host.removePackageScanDir('D:\\OpenDesk\\packages');
+    await host.removePackageScanDir('D:\\MokuDesk\\packages');
     await host.scanPackageUpdates();
     await host.installPackageCandidates(['c1', 'c2']);
     await host.switchPackageVersions([{ id: 'virtual-partner', version: '1.7.0', digest: 'abc', enable: true }]);
     expect(bridge.mock.calls).toEqual([
       ['settings_save_package_updates', { autoPrompt: false }],
       ['modules_add_scan_dir', undefined],
-      ['modules_remove_scan_dir', { path: 'D:\\OpenDesk\\packages' }],
+      ['modules_remove_scan_dir', { path: 'D:\\MokuDesk\\packages' }],
       ['modules_scan_updates', undefined],
       ['modules_install_candidates', { candidateIds: ['c1', 'c2'] }],
       ['modules_switch_versions', { targets: [{ id: 'virtual-partner', version: '1.7.0', digest: 'abc', enable: true }] }],

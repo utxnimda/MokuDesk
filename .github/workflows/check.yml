@@ -123,7 +123,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps ./plugins/media-manager/apps/framework/backend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test media manager and OpenDesk adapter
+      - name: Test media manager and MokuDesk adapter
         shell: pwsh
         run: |
           & ./plugins/media-manager/scripts/test.ps1 -Python (Get-Command python).Source

@@ -1,12 +1,12 @@
 ---
 name: opendesk-edition-release
-description: Build and stage OpenDesk edition bundles (minimal, minimal-dsh, full), prepare host versions, and verify clean release artifacts. Use when preparing OpenDesk releases, building minimal or DSH editions, bumping versions, or staging SHA-256 verified packages.
+description: Build and stage MokuDesk edition bundles (minimal, minimal-dsh, full), prepare host versions, and verify clean release artifacts. Use when preparing MokuDesk releases, building minimal or DSH editions, bumping versions, or staging SHA-256 verified packages.
 disable-model-invocation: true
 ---
 
-# OpenDesk Edition & Release Workflow
+# MokuDesk Edition & Release Workflow
 
-Follow this workflow to prepare clean OpenDesk host versions and edition packages (`minimal`, `minimal-dsh`, `full`).
+Follow this workflow to prepare clean MokuDesk host versions and edition packages (`minimal`, `minimal-dsh`, `full`).
 
 ## Edition Profiles (`config/profiles.json`)
 

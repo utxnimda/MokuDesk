@@ -9,13 +9,13 @@ import { parseCompanionOperation, type CompanionStudioClient, type RegisteredCom
 export type { CompanionStudioClient, RegisteredCompanion } from './companions';
 export const BRIDGE_PROTOCOL = 1;
 // Protocol 1 keeps its legacy nimdadesk:* messages and nd-* fragment keys so
-// already installed module packages can still connect after the OpenDesk rename.
-export const BROWSER_UNAVAILABLE = '此功能需要由 OpenDesk 打开，独立浏览器不能调用桌面能力。';
+// already installed module packages can still connect after the MokuDesk rename.
+export const BROWSER_UNAVAILABLE = '此功能需要由 MokuDesk 打开，独立浏览器不能调用桌面能力。';
 /** Resolved appearances; the host resolves its system preference before transport. */
-export const SUPPORTED_APPEARANCES = ['light', 'dark', 'sakura', 'ocean', 'forest', 'sand', 'graphite'] as const;
+export const SUPPORTED_APPEARANCES = ['light', 'dark', 'sakura', 'ocean'] as const;
 export type Appearance = typeof SUPPORTED_APPEARANCES[number];
-/** Layout and surface styling are independent from the user's color appearance. */
-export const SUPPORTED_UI_STYLES = ['simple', 'codex', 'cursor', 'web', 'anime', 'glass', 'mint', 'report', 'expedition'] as const;
+/** Unified UE5 UI styles shared by host and module packages. */
+export const SUPPORTED_UI_STYLES = ['lumen', 'fractal'] as const;
 export type UIStyle = typeof SUPPORTED_UI_STYLES[number];
 
 /** A bounded visual description only. Wallpaper bytes and local paths stay in the host. */
@@ -31,7 +31,7 @@ export const DEFAULT_SURFACE_EFFECTS: Readonly<SurfaceEffects> = Object.freeze({
 
 /** Protocol 1 base for installed SDKs that do not know a newer appearance. */
 export function getBaseTheme(appearance: Appearance): 'light' | 'dark' {
-  return appearance === 'dark' || appearance === 'graphite' ? 'dark' : 'light';
+  return appearance === 'dark' ? 'dark' : 'light';
 }
 
 export interface ModuleIdentity {
@@ -94,7 +94,7 @@ export function resolveMessageAppearance(theme: unknown, appearance?: unknown): 
 }
 
 export function resolveMessageUIStyle(uiStyle?: unknown): UIStyle {
-  return SUPPORTED_UI_STYLES.find((value) => value === uiStyle) ?? 'simple';
+  return SUPPORTED_UI_STYLES.find((value) => value === uiStyle) ?? 'lumen';
 }
 
 export function resolveMessageSurfaceEffects(value?: unknown): SurfaceEffects {
@@ -229,7 +229,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   async function toolRequest(action: string, params: unknown): Promise<unknown> {
     const operation = parseToolOperation(action, params);
     await ready;
-    if (!active || !port || !tools) throw new Error('当前宿主尚未提供插件工具接口，请升级 OpenDesk。');
+    if (!active || !port || !tools) throw new Error('当前宿主尚未提供插件工具接口，请升级 MokuDesk。');
     return sendHostRequest('tools', operation, 180_000, '工具请求超时；没有自动重试。');
   }
   async function portraitRequest(action: string, params: unknown): Promise<unknown> {
@@ -241,7 +241,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   async function companionRequest(action: string, params: unknown): Promise<unknown> {
     const operation = parseCompanionOperation(action, params);
     await ready;
-    if (!active || !port || !companions) throw new Error('当前宿主尚未支持自定义桌宠注册，请升级 OpenDesk。');
+    if (!active || !port || !companions) throw new Error('当前宿主尚未支持自定义桌宠注册，请升级 MokuDesk。');
     return sendHostRequest('companions', operation, 30_000, '桌宠操作超时，请重试。');
   }
   function sendHostRequest(type: string, operation: object, timeout: number, timeoutMessage: string): Promise<unknown> {

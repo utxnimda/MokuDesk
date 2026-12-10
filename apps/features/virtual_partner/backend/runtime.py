@@ -169,7 +169,7 @@ class PartnerRuntime:
     def require_chat_connection(self) -> None:
         config = self.connection.public()
         if config.get("source") == "shared" and not config.get("ready"):
-            raise ProtocolError("CONNECTION_REQUIRED", config.get("sourceError") or "请在 OpenDesk 设置的「通用 AI」中配置可用连接。")
+            raise ProtocolError("CONNECTION_REQUIRED", config.get("sourceError") or "请在 MokuDesk 设置的「通用 AI」中配置可用连接。")
         if config.get("source") != "shared" and (not config.get("model") or not config.get("hasKey")):
             raise ProtocolError("CONNECTION_REQUIRED", "请先在「设定与连接」中配置可用模型连接。")
 

@@ -50,7 +50,7 @@ def main():
     setup_python(root)
     data = os.environ.get("OPENDESK_MODULE_DATA_DIR", "")
     if not data or not Path(data).is_absolute():
-        raise RuntimeError("OpenDesk must provide OPENDESK_MODULE_DATA_DIR")
+        raise RuntimeError("MokuDesk must provide OPENDESK_MODULE_DATA_DIR")
     native = NativeWindows(Path(data) / "webview")
     controller = Controller(root, data, native)
     reader, writer = sys.stdin.buffer, sys.stdout.buffer

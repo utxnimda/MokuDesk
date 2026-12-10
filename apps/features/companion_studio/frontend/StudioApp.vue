@@ -310,7 +310,7 @@ async function fetchSharedModels() {
     if (res.savedModel && !sharedTextModel.value) sharedTextModel.value = res.savedModel;
     const imgGuess = res.models.find(m => /image|flux|dall|seedream|kolors|cogview/i.test(m));
     if (imgGuess) sharedImageModel.value = imgGuess;
-    notice.value = res.models.length ? `已从 OpenDesk 通用 AI 拉取 ${res.models.length} 个模型。` : '服务商未返回模型列表，可手动输入模型 ID。';
+    notice.value = res.models.length ? `已从 MokuDesk 通用 AI 拉取 ${res.models.length} 个模型。` : '服务商未返回模型列表，可手动输入模型 ID。';
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {
@@ -572,11 +572,11 @@ async function updatePrimaryAction(val: string) {
   }
 }
 
-async function registerToOpenDesk(andSelect: boolean) {
+async function registerToMokuDesk(andSelect: boolean) {
   const proj = activeProject.value;
   if (!proj || registerBusy.value) return;
   if (!props.host.companions) {
-    error.value = '当前 OpenDesk 宿主版本尚不支持动态注册自定义桌宠，请先升级至 OpenDesk 0.30.0。';
+    error.value = '当前 MokuDesk 宿主版本尚不支持动态注册自定义桌宠，请先升级至 MokuDesk 0.30.0。';
     return;
   }
   registerBusy.value = true;
@@ -590,9 +590,9 @@ async function registerToOpenDesk(andSelect: boolean) {
     lastRegisteredPetId.value = registered.id;
     if (andSelect) {
       await props.host.companions.select(registered.id);
-      notice.value = `已将「${registered.label}」注册并立即设为当前 OpenDesk 桌面宠物！`;
+      notice.value = `已将「${registered.label}」注册并立即设为当前 MokuDesk 桌面宠物！`;
     } else {
-      notice.value = `已将「${registered.label}」注册到 OpenDesk 宠物列表，可在「设置 → 宠物陪伴」中随时选用。`;
+      notice.value = `已将「${registered.label}」注册到 MokuDesk 宠物列表，可在「设置 → 宠物陪伴」中随时选用。`;
     }
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -639,7 +639,7 @@ onBeforeUnmount(() => {
           type="button"
           class="button button-primary button-small"
           :disabled="registerBusy"
-          @click="registerToOpenDesk(true)"
+          @click="registerToMokuDesk(true)"
         >
           <LoaderCircle v-if="registerBusy" :size="14" class="spinning" />
           <PawPrint v-else :size="14" />
@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="cs-field">
             <span>简介（可选）</span>
-            <input v-model="newDesc" type="text" maxlength="240" placeholder="显示在 OpenDesk 宠物选择卡片中" />
+            <input v-model="newDesc" type="text" maxlength="240" placeholder="显示在 MokuDesk 宠物选择卡片中" />
           </label>
         </div>
 
@@ -742,7 +742,7 @@ onBeforeUnmount(() => {
 
             <div class="cs-tabs" role="group" aria-label="选择生成方式">
               <button type="button" class="cs-tab" :aria-pressed="engineTab === 'shared'" @click="engineTab = 'shared'">
-                <Sparkles :size="13" />OpenDesk AI API
+                <Sparkles :size="13" />MokuDesk AI API
               </button>
               <button type="button" class="cs-tab" :aria-pressed="engineTab === 'free'" @click="engineTab = 'free'">
                 <KeyRound :size="13" />免费开源模型
@@ -752,10 +752,10 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <!-- Mode 1: OpenDesk Shared AI API -->
+            <!-- Mode 1: MokuDesk Shared AI API -->
             <template v-if="engineTab === 'shared'">
               <p v-if="!boot.sharedAi.configured" class="alert alert-error" role="status">
-                尚未在 OpenDesk「设置 → 通用 AI」配置 OpenAI 兼容 API。配置后点此即可直接复用。
+                尚未在 MokuDesk「设置 → 通用 AI」配置 OpenAI 兼容 API。配置后点此即可直接复用。
               </p>
               <div v-else class="cs-row" style="justify-content:space-between">
                 <span class="cs-muted">已连接通用 AI：<code>{{ boot.sharedAi.baseUrl }}</code></span>
@@ -1039,10 +1039,10 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <!-- Register to OpenDesk Companion -->
-          <section class="cs-card" aria-label="注册到 OpenDesk 桌宠">
+          <!-- Register to MokuDesk Companion -->
+          <section class="cs-card" aria-label="注册到 MokuDesk 桌宠">
             <div class="cs-card-head">
-              <h3><PawPrint :size="15" />安装到 OpenDesk 桌面宠物</h3>
+              <h3><PawPrint :size="15" />安装到 MokuDesk 桌面宠物</h3>
               <span v-if="!host.companions" class="cs-badge">需升级宿主 0.30.0</span>
             </div>
             <p class="cs-muted">
@@ -1066,7 +1066,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="button button-secondary"
                 :disabled="!activeProject.actions.idle || registerBusy"
-                @click="registerToOpenDesk(false)"
+                @click="registerToMokuDesk(false)"
               >
                 仅注册到宠物列表
               </button>
@@ -1074,7 +1074,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="button button-primary"
                 :disabled="!activeProject.actions.idle || registerBusy"
-                @click="registerToOpenDesk(true)"
+                @click="registerToMokuDesk(true)"
               >
                 <LoaderCircle v-if="registerBusy" :size="14" class="spinning" />
                 <Check v-else :size="14" />

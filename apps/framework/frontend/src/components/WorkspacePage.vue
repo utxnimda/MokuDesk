@@ -1,17 +1,32 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Activity, ArrowUpRight, Blocks, Grid2X2, Layers3, Monitor, Package, Plug, Plus, Settings2, Sparkles } from '@lucide/vue';
+import { Activity, ArrowUpRight, Blocks, Eye, EyeOff, Grid2X2, Layers3, Monitor, Package, Pause, Play, Plug, Settings2, Sparkles } from '@lucide/vue';
 import type { UIStyle } from '../core/host';
 import type { InstalledModule } from '../core/packages';
-import ExpeditionMap from './ExpeditionMap.vue';
+import type { CompanionAction, CompanionModel } from '../companions/contracts';
+import {
+  FRACTAL_FUNCTIONS,
+  fractalFunction,
+  fractalMeta,
+  fractalPaused,
+  fractalSpeed,
+  setFractalFunction,
+  setFractalSpeed,
+  toggleFractalPaused,
+  type FractalSpeed,
+} from '../core/fractal-state';
+import LumenHeroVisual from './LumenHeroVisual.vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modules: readonly Pick<InstalledModule, 'id' | 'label' | 'selectedVersion'>[];
   desktop: boolean;
   uiStyle: UIStyle;
   loading?: boolean;
-}>();
-defineEmits<{ navigate: [page: string] }>();
+  companion?: CompanionModel;
+  companionAction?: CompanionAction;
+  zen?: boolean;
+}>(), { zen: false });
+defineEmits<{ navigate: [page: string]; toggleZen: [value: boolean] }>();
 
 const copyByStyle: Record<UIStyle, {
   eyebrow: string;
@@ -20,71 +35,28 @@ const copyByStyle: Record<UIStyle, {
   description: string;
   moduleTitle: string;
 }> = {
-  simple: {
-    eyebrow: '你的本地工作台',
-    title: '留出空间，',
-    subtitle: '让工具各就其位。',
-    description: '从一个清晰的框架开始。每个新功能，都有独立的位置和明确的边界。',
-    moduleTitle: '功能模块',
+  lumen: {
+    eyebrow: 'MOKUDESK / UE5 LUMEN',
+    title: '明透流光视口，',
+    subtitle: '让每个工具触手可及。',
+    description: '实时光场着色器、晶透毛玻璃层次与模块化工作流。挑选今天要用的工具，即刻启程。',
+    moduleTitle: '空间工具模块',
   },
-  codex: {
-    eyebrow: '从这里开始',
-    title: '今天，想做些什么？',
-    subtitle: '打开工具，专注眼前。',
-    description: '常用功能集中在这里。选择一个打开，或管理你的功能包。',
-    moduleTitle: '选择一个工具',
-  },
-  cursor: {
-    eyebrow: 'MOKUDESK / WORKSPACE',
-    title: '一个工作区，',
-    subtitle: '有序切换每项工作。',
-    description: '浏览可用功能与已选版本，按需打开工具。',
-    moduleTitle: '可用功能',
-  },
-  web: {
-    eyebrow: '你的工具，一站直达',
-    title: '让常用工具，',
-    subtitle: '触手可及。',
-    description: '从这里打开功能、整理工具，或调整工作台外观。',
-    moduleTitle: '工具入口',
-  },
-  anime: {
-    eyebrow: '欢迎来到工具小站',
-    title: '打开今天的灵感，',
-    subtitle: '从一个小工具开始。',
-    description: '工具都有自己的位置。挑选今天要用的那一个，轻松开始。',
-    moduleTitle: '今天的工具伙伴',
-  },
-  glass: {
-    eyebrow: 'MOKUDESK / CONTROL PANEL',
-    title: '工作区总览',
-    subtitle: '每项工具，随时就绪。',
-    description: '从左侧选择功能，或在这里查看和管理可用工具。',
-    moduleTitle: '可用功能',
-  },
-  mint: {
-    eyebrow: 'MINT WORKSPACE',
-    title: '留一点从容，',
-    subtitle: '给今天要做的事。',
-    description: '常用工具和你的伙伴，都在熟悉的位置。选一个功能，轻松开始。',
-    moduleTitle: '你的工具',
-  },
-  report: {
-    eyebrow: 'MOKUDESK / WORKSPACE',
-    title: '工作台总览',
-    subtitle: '',
-    description: '查看已启用的功能和版本，打开需要的工具。',
-    moduleTitle: '功能目录',
-  },
-  expedition: {
-    eyebrow: 'MOKUDESK / FLIGHT DECK',
-    title: '星图远征',
-    subtitle: '',
-    description: '打开已启用的工具，或管理你的本地功能包。',
-    moduleTitle: '可用功能',
+  fractal: {
+    eyebrow: 'MOKUDESK / UE5 FRACTAL DIVE',
+    title: '无限嵌套视界，',
+    subtitle: '深入数学分形维度。',
+    description: '实时 GPU 2D/3D 嵌套分形无限下潜，支持随时切换曼德盒、门格海绵、阿波罗球体与复平面分形函数。',
+    moduleTitle: '空间工具模块',
   },
 };
 const copy = computed(() => copyByStyle[props.uiStyle]);
+const activeFractal = computed(() => fractalMeta(fractalFunction.value));
+const speedChoices: Array<{ id: FractalSpeed; label: string }> = [
+  { id: 'slow', label: '慢' },
+  { id: 'normal', label: '中' },
+  { id: 'fast', label: '快' },
+];
 const shortcuts = [
   { page: 'workspace', label: '工作台', icon: Grid2X2 },
   { page: 'packages', label: '功能管理', icon: Package },
@@ -94,28 +66,112 @@ const shortcuts = [
 </script>
 
 <template>
-  <div class="workspace-page">
+  <div v-if="zen" class="workspace-zen-stage" aria-label="纯净背景展示模式">
+    <div class="workspace-zen-dock">
+      <template v-if="uiStyle === 'fractal'">
+        <div class="zen-fractal-pills" role="radiogroup" aria-label="切换分形函数">
+          <button
+            v-for="item in FRACTAL_FUNCTIONS"
+            :key="item.id"
+            type="button"
+            role="radio"
+            class="zen-pill"
+            :class="{ active: fractalFunction === item.id }"
+            :aria-checked="fractalFunction === item.id"
+            :title="`${item.label}（${item.formula}）`"
+            @click="setFractalFunction(item.id)"
+          >{{ item.label }}</button>
+        </div>
+        <span class="zen-dock-sep" aria-hidden="true"></span>
+        <div class="fractal-speed-group" role="radiogroup" aria-label="深潜速度">
+          <button
+            v-for="item in speedChoices"
+            :key="item.id"
+            type="button"
+            role="radio"
+            class="fractal-mini-btn"
+            :class="{ active: fractalSpeed === item.id }"
+            :aria-checked="fractalSpeed === item.id"
+            @click="setFractalSpeed(item.id)"
+          >{{ item.label }}</button>
+        </div>
+        <button
+          type="button"
+          class="fractal-mini-btn"
+          :aria-pressed="fractalPaused"
+          @click="toggleFractalPaused"
+        >
+          <Play v-if="fractalPaused" :size="12" /><Pause v-else :size="12" />{{ fractalPaused ? '继续' : '暂停' }}
+        </button>
+        <span class="zen-dock-sep" aria-hidden="true"></span>
+      </template>
+      <button type="button" class="zen-restore-btn" @click="$emit('toggleZen', false)">
+        <Eye :size="14" />显示工作台面板
+      </button>
+    </div>
+  </div>
+
+  <div v-else class="workspace-page">
     <section class="welcome-panel">
       <div class="welcome-content">
         <p class="eyebrow"><span class="small-line"></span> {{ copy.eyebrow }}</p>
-        <h2>{{ copy.title }}<template v-if="uiStyle !== 'expedition'"><br /><span>{{ copy.subtitle }}</span></template></h2>
-        <p v-if="uiStyle === 'simple'" class="welcome-description">从一个清晰的框架开始。<br />每个新功能，都有独立的位置和明确的边界。</p>
-        <p v-else class="welcome-description">{{ copy.description }}</p>
-        <button class="button button-primary" @click="$emit('navigate', 'packages')">
-          管理功能 <ArrowUpRight :size="16" />
-        </button>
+        <h2>{{ copy.title }}<br /><span>{{ copy.subtitle }}</span></h2>
+        <p class="welcome-description">{{ copy.description }}</p>
+        <div class="welcome-actions">
+          <button class="button button-primary" @click="$emit('navigate', 'packages')">
+            管理功能 <ArrowUpRight :size="16" />
+          </button>
+          <button type="button" class="button button-secondary" title="隐藏工作台面板以完整展示动态背景" @click="$emit('toggleZen', true)">
+            <EyeOff :size="15" />纯净背景
+          </button>
+        </div>
       </div>
-      <ExpeditionMap v-if="uiStyle === 'expedition'" />
-      <div v-else class="workspace-art" aria-hidden="true">
-        <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
-        <div class="art-tile tile-back"><Layers3 :size="28" :stroke-width="1.5" /></div>
-        <div class="art-tile tile-main"><Blocks :size="48" :stroke-width="1.3" /></div>
-        <div class="art-tile tile-small"><Plus :size="22" :stroke-width="1.5" /></div>
-        <span class="art-dot dot-one"></span><span class="art-dot dot-two"></span>
-        <template v-if="uiStyle === 'anime'">
-          <span class="workspace-sparkles"><Sparkles :size="32" :stroke-width="1.5" /></span>
-          <span class="workspace-art-label">TOOL STATION</span>
-        </template>
+      <LumenHeroVisual :companion="companion" :preferred-action="companionAction" />
+    </section>
+
+    <section v-if="uiStyle === 'fractal'" class="fractal-control-bar" aria-label="嵌套分形函数切换">
+      <div class="fractal-bar-head">
+        <span class="fractal-bar-title"><Sparkles :size="14" />嵌套函数</span>
+        <code class="fractal-formula-badge">{{ activeFractal.dimension }} · {{ activeFractal.formula }}</code>
+        <div class="fractal-bar-controls">
+          <div class="fractal-speed-group" role="radiogroup" aria-label="深潜速度">
+            <button
+              v-for="item in speedChoices"
+              :key="item.id"
+              type="button"
+              role="radio"
+              class="fractal-mini-btn"
+              :class="{ active: fractalSpeed === item.id }"
+              :aria-checked="fractalSpeed === item.id"
+              @click="setFractalSpeed(item.id)"
+            >{{ item.label }}</button>
+          </div>
+          <button
+            type="button"
+            class="fractal-mini-btn"
+            :aria-pressed="fractalPaused"
+            :title="fractalPaused ? '继续下潜' : '暂停下潜'"
+            @click="toggleFractalPaused"
+          >
+            <Play v-if="fractalPaused" :size="12" /><Pause v-else :size="12" />{{ fractalPaused ? '继续' : '暂停' }}
+          </button>
+        </div>
+      </div>
+      <div class="fractal-pill-list" role="radiogroup" aria-label="选择分形函数">
+        <button
+          v-for="item in FRACTAL_FUNCTIONS"
+          :key="item.id"
+          type="button"
+          role="radio"
+          class="fractal-fn-pill"
+          :class="{ active: fractalFunction === item.id }"
+          :aria-checked="fractalFunction === item.id"
+          :title="`${item.label}（${item.formula}）`"
+          @click="setFractalFunction(item.id)"
+        >
+          <span class="fractal-dim-tag">{{ item.dimension }}</span>
+          <span>{{ item.label }}</span>
+        </button>
       </div>
     </section>
 

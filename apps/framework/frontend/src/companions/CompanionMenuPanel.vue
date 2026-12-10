@@ -120,55 +120,86 @@ onUnmounted(() => { disposed = true; });
 
 <style scoped>
 .pet-menu-panel {
-  --pet-card: #fcfefd; --pet-ink: #31554f; --pet-muted: #5d766c; --pet-line: #e2ece7;
-  --pet-soft: #f3f7f4; --pet-mint: #e4f5ed; --pet-mint-line: #b4dccd; --pet-accent: #327a65;
-  --pet-strong: #d4efe3; --pet-avatar: linear-gradient(145deg, #e5f6ed, #faedf0); --pet-shadow: #324b4820;
-  --pet-error-bg: #fff1f1; --pet-error-ink: #a33d46;
+  --pet-card: var(--surface, rgba(255, 255, 255, 0.90));
+  --pet-ink: var(--text, #0f172a);
+  --pet-muted: var(--muted, #334155);
+  --pet-line: var(--border, rgba(14, 165, 233, 0.24));
+  --pet-soft: var(--surface-soft, rgba(244, 249, 255, 0.86));
+  --pet-mint: var(--accent-soft, rgba(14, 165, 233, 0.14));
+  --pet-mint-line: color-mix(in srgb, var(--accent, #0284c7) 42%, var(--border, rgba(14, 165, 233, 0.24)));
+  --pet-accent: var(--accent, #0284c7);
+  --pet-accent-gradient: var(--accent-gradient, linear-gradient(110deg, #0284c7 0%, #4f46e5 52%, #0ea5e9 100%));
+  --pet-accent-glow: var(--accent-glow, rgba(14, 165, 233, 0.28));
+  --pet-on-accent: var(--on-accent, #ffffff);
+  --pet-strong: color-mix(in srgb, var(--accent, #0284c7) 22%, var(--surface, #ffffff));
+  --pet-avatar: linear-gradient(145deg, var(--accent-soft, rgba(14, 165, 233, 0.14)), var(--surface-soft, rgba(244, 249, 255, 0.9)));
+  --pet-shadow: var(--shadow, 0 12px 32px rgba(15, 45, 92, 0.14));
+  --pet-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --pet-error-bg: var(--error-bg, rgba(255, 228, 230, 0.94));
+  --pet-error-ink: var(--error-text, #9f1239);
   display: flex; flex-direction: column; min-height: 0; width: 320px; max-width: 100%; max-height: 100%; padding: 8px;
   color: var(--pet-ink); font: 12px/1.4 system-ui, sans-serif; pointer-events: auto; outline: none;
 }
 .pet-menu-panel, .pet-menu-panel * { box-sizing: border-box; }
-.pet-menu-card { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: min(444px, calc(100dvh - 16px)); overflow: hidden; border: 1px solid var(--pet-line); border-radius: 18px; background: var(--pet-card); box-shadow: 0 6px 18px var(--pet-shadow); }
-.pet-menu-panel button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; border: 1px solid transparent; border-radius: 9px; color: inherit; font: inherit; line-height: 1.4; cursor: pointer; transition: background-color .12s, border-color .12s; }
+.pet-menu-card {
+  display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: min(444px, calc(100dvh - 16px));
+  overflow: hidden; border: 1px solid var(--pet-line); border-radius: 16px;
+  background: var(--pet-card); backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: var(--pet-shadow), var(--pet-bevel);
+}
+.pet-menu-panel button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; border: 1px solid transparent; border-radius: 9px; color: inherit; font: inherit; line-height: 1.4; cursor: pointer; transition: background-color .14s, border-color .14s, box-shadow .16s, filter .14s; }
 .pet-menu-panel button:disabled { opacity: .42; cursor: default; }
 .pet-menu-panel button:focus-visible { outline: 2px solid var(--pet-accent); outline-offset: 2px; }
 .pet-menu-panel button:not(:disabled):hover { background: var(--pet-mint); border-color: var(--pet-mint-line); }
 .pet-menu-header { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; padding: 14px 14px 10px; }
-.pet-menu-avatar { flex: 0 0 42px; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--pet-line); border-radius: 13px; background: var(--pet-avatar); }
+.pet-menu-avatar { flex: 0 0 42px; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--pet-mint-line); border-radius: 12px; background: var(--pet-avatar); }
 .pet-menu-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pet-menu-identity { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
 .pet-menu-identity strong { overflow: hidden; color: var(--pet-ink); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .pet-menu-identity > span { display: flex; align-items: center; gap: 5px; color: var(--pet-muted); font-size: 10px; }
-.pet-menu-identity i { width: 5px; height: 5px; border-radius: 50%; background: var(--pet-muted); }
-.pet-menu-identity i.is-playing { background: var(--pet-accent); }
-.pet-menu-panel .pet-menu-close { flex: 0 0 27px; width: 27px; height: 27px; padding: 0; border-radius: 50%; background: var(--pet-soft); color: var(--pet-muted); }
+.pet-menu-identity i { width: 6px; height: 6px; border-radius: 50%; background: var(--pet-muted); }
+.pet-menu-identity i.is-playing { background: var(--pet-accent); box-shadow: 0 0 8px var(--pet-accent-glow); }
+.pet-menu-panel .pet-menu-close { flex: 0 0 27px; width: 27px; height: 27px; padding: 0; border-radius: 50%; background: var(--pet-soft); color: var(--pet-muted); border-color: var(--pet-line); }
 .pet-menu-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--pet-mint-line) transparent; }
-.pet-menu-panel .pet-menu-play { width: 100%; min-height: 35px; background: var(--pet-mint); border-color: var(--pet-mint-line); color: var(--pet-accent); font-weight: 600; }
-.pet-menu-panel .pet-menu-play:not(:disabled):hover { background: var(--pet-strong); }
+.pet-menu-panel .pet-menu-play {
+  width: 100%; min-height: 36px; background: var(--pet-accent-gradient); border-color: rgba(255, 255, 255, 0.32);
+  color: var(--pet-on-accent); font-weight: 600; box-shadow: 0 6px 16px var(--pet-accent-glow);
+}
+.pet-menu-panel .pet-menu-play:not(:disabled):hover { background: var(--pet-accent-gradient); border-color: rgba(255, 255, 255, 0.55); filter: brightness(1.06); }
 .pet-menu-section { margin-top: 13px; }
-.pet-menu-section h3 { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; color: var(--pet-muted); font: 500 11px/1.4 system-ui, sans-serif; }
+.pet-menu-section h3 { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; color: var(--pet-muted); font: 550 11px/1.4 system-ui, sans-serif; }
 .pet-menu-section h3 span { margin-left: auto; font-size: 10px; }
-.pet-menu-segment { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--pet-soft); }
+.pet-menu-segment { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--pet-soft); border: 1px solid var(--pet-line); }
 .pet-menu-segment button { flex: 1; min-width: 0; min-height: 29px; padding: 4px 2px; background: transparent; font-size: 11px; }
 .pet-menu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pet-menu-chips button { min-height: 28px; padding: 4px 10px; background: var(--pet-soft); font-size: 11px; }
+.pet-menu-chips button { min-height: 28px; padding: 4px 10px; background: var(--pet-soft); border-color: var(--pet-line); font-size: 11px; }
 .pet-menu-sizes { display: flex; gap: 5px; }
-.pet-menu-sizes button { flex: 1; min-width: 0; height: 29px; padding: 3px 0; background: var(--pet-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
-.pet-menu-panel [role="radio"][aria-checked="true"] { background: var(--pet-mint); border-color: var(--pet-mint-line); color: var(--pet-accent); font-weight: 600; }
-.pet-menu-panel .pet-menu-top { display: flex; justify-content: space-between; width: 100%; min-height: 35px; margin-top: 12px; padding: 4px 1px; background: transparent; border-radius: 6px; font-size: 11px; }
+.pet-menu-sizes button { flex: 1; min-width: 0; height: 29px; padding: 3px 0; background: var(--pet-soft); border-color: var(--pet-line); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pet-menu-panel [role="radio"][aria-checked="true"] { background: var(--pet-mint); border-color: var(--pet-mint-line); color: var(--pet-accent); font-weight: 620; }
+.pet-menu-panel .pet-menu-top { display: flex; justify-content: space-between; width: 100%; min-height: 35px; margin-top: 12px; padding: 4px 2px; background: transparent; border-radius: 8px; font-size: 11px; }
 .pet-menu-top > span { display: inline-flex; align-items: center; gap: 6px; }
-.pet-menu-switch { display: block; box-sizing: border-box; width: 29px; height: 17px; padding: 2px; border: 1px solid var(--pet-line); border-radius: 10px; background: var(--pet-muted); }
-.pet-menu-switch > i { display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--pet-card); }
+.pet-menu-switch { display: block; box-sizing: border-box; width: 30px; height: 18px; padding: 2px; border: 1px solid var(--pet-line); border-radius: 10px; background: var(--pet-soft); }
+.pet-menu-switch > i { display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--pet-muted); transition: transform .15s ease, background-color .15s ease; }
 .pet-menu-top[aria-checked="true"] .pet-menu-switch { background: var(--pet-accent); border-color: var(--pet-accent); }
-.pet-menu-top[aria-checked="true"] .pet-menu-switch > i { transform: translateX(12px); }
+.pet-menu-top[aria-checked="true"] .pet-menu-switch > i { transform: translateX(12px); background: var(--pet-on-accent); }
 .pet-menu-error { margin: 10px 0 0; padding: 8px; border-radius: 8px; background: var(--pet-error-bg); color: var(--pet-error-ink); font-size: 11px; overflow-wrap: anywhere; }
-.pet-menu-footer { display: flex; flex: 0 0 auto; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--pet-line); }
-.pet-menu-footer button { flex: 1; min-width: 0; min-height: 29px; padding: 3px; background: transparent; color: var(--pet-muted); font-size: 11px; white-space: nowrap; }
-:root[data-theme="dark"] .pet-menu-panel, :root[data-theme="graphite"] .pet-menu-panel {
-  --pet-card: #222d2c; --pet-ink: #dcebe5; --pet-muted: #a1b4ac; --pet-line: #374843;
-  --pet-soft: #2b3733; --pet-mint: #2e4a40; --pet-mint-line: #527d6c; --pet-accent: #a4dec6;
-  --pet-strong: #38594c; --pet-avatar: linear-gradient(145deg, #2e4a40, #453b43); --pet-shadow: #0005;
-  --pet-error-bg: #452c33; --pet-error-ink: #f2bdc3;
+.pet-menu-footer { display: flex; flex: 0 0 auto; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--pet-line); }
+.pet-menu-footer button { flex: 1; min-width: 0; min-height: 30px; padding: 3px 6px; background: var(--pet-soft); border-color: var(--pet-line); color: var(--pet-muted); font-size: 11px; white-space: nowrap; }
+:root[data-theme="dark"] .pet-menu-panel {
+  --pet-card: rgba(16, 20, 29, 0.94);
+  --pet-ink: #f1f5f9;
+  --pet-muted: #a6b3c6;
+  --pet-line: rgba(255, 255, 255, 0.13);
+  --pet-soft: rgba(24, 30, 43, 0.92);
+  --pet-mint: rgba(56, 189, 248, 0.16);
+  --pet-mint-line: rgba(56, 189, 248, 0.44);
+  --pet-accent: #38bdf8;
+  --pet-strong: rgba(56, 189, 248, 0.24);
+  --pet-avatar: linear-gradient(145deg, rgba(14, 165, 233, 0.22), rgba(99, 102, 241, 0.22));
+  --pet-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  --pet-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --pet-error-bg: rgba(244, 63, 94, 0.22);
+  --pet-error-ink: #fecdd3;
 }
-@media (prefers-reduced-motion: reduce) { .pet-menu-panel button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .pet-menu-panel button, .pet-menu-switch > i { transition: none; } }
 </style>

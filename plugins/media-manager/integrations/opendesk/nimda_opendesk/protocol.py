@@ -1,4 +1,4 @@
-"""Bounded OpenDesk stdio v1 transport. Stdout is reserved for JSONL."""
+"""Bounded MokuDesk stdio v1 transport. Stdout is reserved for JSONL."""
 import json
 
 MAX_FRAME_BYTES = 65536

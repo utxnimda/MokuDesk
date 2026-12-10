@@ -17,9 +17,9 @@ PREFERENCE = re.compile(r"^(?:nimda\.|jp-tv-browse-)[A-Za-z0-9_.-]{1,120}$")
 BOOTSTRAP_PATH = Path(__file__).with_name("bootstrap.js")
 CONFIG_HTML = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>作品管理器</title></head>
 <body style="background:#101827;color:#dce5ef;font:15px system-ui;padding:28px"><h2>作品管理器</h2>
-<p id="state">请在 OpenDesk 页签中选择作品管理工作区。</p>
+<p id="state">请在 MokuDesk 页签中选择作品管理工作区。</p>
 <script>setInterval(async()=>{try {const r=await fetch('/__opendesk/status');const s=await r.json();
-if(s.configured) location.reload();else document.getElementById('state').textContent=s.error||(s.busy?'正在加载工作区…':'请在 OpenDesk 页签中选择作品管理工作区。');}catch(_){}},1000);</script></body></html>"""
+if(s.configured) location.reload();else document.getElementById('state').textContent=s.error||(s.busy?'正在加载工作区…':'请在 MokuDesk 页签中选择作品管理工作区。');}catch(_){}},1000);</script></body></html>"""
 
 
 class SessionGate:
@@ -161,7 +161,7 @@ class SessionGate:
                 if path in {"/", "/index.html"} and method in {"GET", "HEAD"}:
                     html = CONFIG_HTML.replace("</head>", '<script src="/__opendesk/bootstrap.js"></script></head>')
                     return await HTMLResponse(html, headers={"Cache-Control": "no-store"})(scope, receive, safe_send)
-                return await reject(503, "Choose a Media Manager workspace in OpenDesk first")
+                return await reject(503, "Choose a Media Manager workspace in MokuDesk first")
             delegated = dict(scope)
             if protected:
                 delegated["headers"] = [(k, v) for k, v in headers if k.lower() not in {b"origin", b"sec-fetch-site", b"x-nimda-session"}]

@@ -43,7 +43,7 @@ class Workbench:
         self.partial = ""
         self.storage_failure = None
         if not directory.is_absolute():
-            raise ProtocolError("DATA_DIRECTORY", "请使用 OpenDesk 打开 AI 工作台。")
+            raise ProtocolError("DATA_DIRECTORY", "请使用 MokuDesk 打开 AI 工作台。")
         directory.mkdir(parents=True, exist_ok=True)
         with ExitStack() as resources:
             # Earlier Web App packages hold the same OS lock for their service lifetime.
@@ -112,7 +112,7 @@ class Workbench:
     def models(self, _params):
         target = self.ai.target()
         if target is None or target[0] != "api":
-            raise ProtocolError("NOT_CONFIGURED", "请先在 OpenDesk 设置的「通用 AI」中保存 API 地址与 Key。")
+            raise ProtocolError("NOT_CONFIGURED", "请先在 MokuDesk 设置的「通用 AI」中保存 API 地址与 Key。")
         items = self.ai.list_models()
         with self.lock:
             self._set_pref("models_cache", json.dumps({"revision": target[1], "models": items}, ensure_ascii=False))
@@ -205,7 +205,7 @@ class Workbench:
                 raise ProtocolError("BUSY", "请先结束进行中的回复。")
             target = self.ai.target()
             if target is None:
-                raise ProtocolError("NOT_CONFIGURED", "请先在 OpenDesk 设置的「通用 AI」中选择并保存连接。")
+                raise ProtocolError("NOT_CONFIGURED", "请先在 MokuDesk 设置的「通用 AI」中选择并保存连接。")
             selected_model = None
             if target[0] == "api":
                 own_model = self._selected_model()

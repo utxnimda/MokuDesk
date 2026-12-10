@@ -1,4 +1,4 @@
-"""Authoritative service layer for the DeepSeek Harness OpenDesk hostApi 2 plugin."""
+"""Authoritative service layer for the DeepSeek Harness MokuDesk hostApi 2 plugin."""
 from __future__ import annotations
 
 import os
@@ -100,7 +100,7 @@ class DshService:
             self.supervisor.append_log("system", f"配置加载失败：{error.message}")
 
     def start_webapp(self) -> str:
-        """Called by OpenDesk host's module.webapp control RPC; binds proxy & MCP immediately (<1s)."""
+        """Called by MokuDesk host's module.webapp control RPC; binds proxy & MCP immediately (<1s)."""
         if not self._desktop:
             self.mcp.start()
         url = self.proxy.start()
@@ -173,7 +173,7 @@ class DshService:
         if self._closed:
             raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
         if self._data_lock is None:
-            raise RuntimeError("STANDALONE_RUNNING: 请先关闭 DSH 独立窗口，再点击「返回 OpenDesk」。")
+            raise RuntimeError("STANDALONE_RUNNING: 请先关闭 DSH 独立窗口，再点击「返回 MokuDesk」。")
 
     def _claim_owner(self) -> None:
         with self._lock:
@@ -346,7 +346,7 @@ class DshService:
         return self.mcp.respond_call(call_id, ok, result=result, error=error)
 
     def prepare_shutdown(self) -> dict:
-        self.mcp._fail_all_pending("OpenDesk 正在关闭。")
+        self.mcp._fail_all_pending("MokuDesk 正在关闭。")
         return self.supervisor.prepare_shutdown()
 
     def close(self) -> None:

@@ -21,7 +21,7 @@ existing subject/episode snapshot and resource bindings.
 
 Within the preserved standalone application, feature modules register through
 `window.JpTvBrowseFeatureRegistry`. This is an internal compatibility API, not an
-OpenDesk plugin API; the host only sees the `nimda-workspace` module contract:
+MokuDesk plugin API; the host only sees the `nimda-workspace` module contract:
 
 ```js
 window.JpTvBrowseFeatureRegistry.register({

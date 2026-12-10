@@ -7,7 +7,7 @@ Responsibilities:
   restrictions in WebView2 cannot break authentication.
 - Rewrites Host, Origin, and Referer to 127.0.0.1:<upstream_port> to satisfy dsh's
   browser-trust fence.
-- Strips X-Frame-Options / CSP / COOP / COEP headers so OpenDesk's Web App iframe can
+- Strips X-Frame-Options / CSP / COOP / COEP headers so MokuDesk's Web App iframe can
   embed the full dsh web UI and any dynamic Cordis UI plugins.
 - Streams HTTP request/response bodies (including SSE, chunked transfers, uploads,
   downloads) without buffering and splices WebSocket connections (/api/remote.mux

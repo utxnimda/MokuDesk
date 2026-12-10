@@ -1,4 +1,4 @@
-# OpenDesk Plugin Reference
+# MokuDesk Plugin Reference
 
 ## Module SDK Optional Capabilities
 

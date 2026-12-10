@@ -1,4 +1,4 @@
-"""Local Streamable HTTP MCP bridge exposing OpenDesk host meta-tools and consented
+"""Local Streamable HTTP MCP bridge exposing MokuDesk host meta-tools and consented
 plugin tools (v1 read-only + v2 bounded schema / tiered approval) to DeepSeek Harness.
 
 Security & contract invariants:
@@ -33,9 +33,9 @@ HOST_META_TOOL_DEFS: tuple[dict, ...] = (
     {
         "name": HOST_META_LIST_MODULES,
         "description": (
-            "[OpenDesk Host] List installed and enabled OpenDesk tabs/modules with their "
+            "[MokuDesk Host] List installed and enabled MokuDesk tabs/modules with their "
             "open/ready status and whether they export tools. Call this first when the user "
-            "asks to use a specific OpenDesk tab."
+            "asks to use a specific MokuDesk tab."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
@@ -43,7 +43,7 @@ HOST_META_TOOL_DEFS: tuple[dict, ...] = (
     {
         "name": HOST_META_OPEN_MODULE,
         "description": (
-            "[OpenDesk Host] Request OpenDesk to open (or focus) an installed sibling tab by moduleId. "
+            "[MokuDesk Host] Request MokuDesk to open (or focus) an installed sibling tab by moduleId. "
             "Requires native user confirmation if the tab is not yet open; waits until the tab is ready "
             "and returns its newly discovered tools."
         ),
@@ -56,7 +56,7 @@ HOST_META_TOOL_DEFS: tuple[dict, ...] = (
                 },
                 "focus": {
                     "type": "boolean",
-                    "description": "If true, switch the OpenDesk UI to the target tab; default false keeps DSH focused.",
+                    "description": "If true, switch the MokuDesk UI to the target tab; default false keeps DSH focused.",
                 },
             },
             "required": ["moduleId"],
@@ -140,7 +140,7 @@ class _PendingCall:
 
 
 class McpToolBridge:
-    """Thread-safe Streamable HTTP MCP server backed by OpenDesk's ModuleToolsClient."""
+    """Thread-safe Streamable HTTP MCP server backed by MokuDesk's ModuleToolsClient."""
 
     def __init__(self, version: str = "0.4.0"):
         self.version = version
@@ -407,7 +407,7 @@ class McpToolBridge:
                 "id": req_id,
                 "result": {
                     "isError": True,
-                    "content": [{"type": "text", "text": "OpenDesk host tool call timed out (120s). Ensure the DeepSeek Harness tab is active and check for pending approval dialogs."}],
+                    "content": [{"type": "text", "text": "MokuDesk host tool call timed out (120s). Ensure the DeepSeek Harness tab is active and check for pending approval dialogs."}],
                 },
             })
         if not pending.ok:
@@ -416,7 +416,7 @@ class McpToolBridge:
                 "id": req_id,
                 "result": {
                     "isError": True,
-                    "content": [{"type": "text", "text": pending.error or "OpenDesk host tool call failed."}],
+                    "content": [{"type": "text", "text": pending.error or "MokuDesk host tool call failed."}],
                 },
             })
         text = json.dumps(pending.result, ensure_ascii=False)
@@ -449,7 +449,7 @@ class McpToolBridge:
                     "capabilities": {"tools": {"listChanged": True}},
                     "serverInfo": {"name": "opendesk-workbench-bridge", "version": self.version},
                     "instructions": (
-                        "OpenDesk local workbench bridge. Use opendesk_list_modules to discover "
+                        "MokuDesk local workbench bridge. Use opendesk_list_modules to discover "
                         "installed tabs, opendesk_open_module to wake an unopened tab after user consent, "
                         "and authorized module tools to inspect or perform confirmed actions."
                     ),
@@ -497,14 +497,14 @@ class McpToolBridge:
 
             if name == HOST_META_LIST_MODULES:
                 if not meta_enabled:
-                    return (200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "OpenDesk host module discovery is not enabled on this host."}})
+                    return (200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "MokuDesk host module discovery is not enabled on this host."}})
                 if len(arguments) != 0:
                     return (200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "opendesk_list_modules takes no arguments."}})
                 return self._enqueue_and_wait(req_id, _PendingCall(call_id=uuid.uuid4().hex, kind="list-modules"))
 
             if name == HOST_META_OPEN_MODULE:
                 if not meta_enabled:
-                    return (200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "OpenDesk host module wake is not enabled on this host."}})
+                    return (200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "MokuDesk host module wake is not enabled on this host."}})
                 unknown_keys = set(arguments.keys()) - {"moduleId", "focus"}
                 module_id = arguments.get("moduleId")
                 focus = arguments.get("focus", False)
@@ -531,7 +531,7 @@ class McpToolBridge:
             self._closed = True
             self._tools.clear()
             self._host_meta_enabled = False
-            self._fail_all_pending("OpenDesk 正在关闭。")
+            self._fail_all_pending("MokuDesk 正在关闭。")
             sse_clients = list(self._sse_clients)
             server = self._server
             self._server = None

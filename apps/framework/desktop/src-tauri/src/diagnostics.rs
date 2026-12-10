@@ -50,7 +50,7 @@ impl Diagnostics {
             Ok(())
         })();
         if let Err(error) = result {
-            eprintln!("OpenDesk diagnostic write failed: {error}");
+            eprintln!("MokuDesk diagnostic write failed: {error}");
         }
     }
 }

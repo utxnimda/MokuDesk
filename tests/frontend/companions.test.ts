@@ -40,8 +40,7 @@ describe('companion selection and visible bounds', () => {
     }));
     expect(html).toContain('暂无可用宠物资源，等待添加已授权资源');
     expect(html).not.toContain('<input');
-    expect(html).toContain('不启用宠物');
-    expect(html).not.toContain('显示桌面宠物');
+    expect(html).not.toContain('独立桌面悬浮宠物');
     expect(html).not.toContain('<img');
   });
 

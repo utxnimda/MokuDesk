@@ -1,4 +1,4 @@
-use crate::personalization::{CompanionChange, Personalization, PetActionMode};
+use crate::personalization::{CompanionChange, CompanionStageConfig, Personalization, PetActionMode};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Mutex};
 
@@ -104,28 +104,32 @@ pub struct Settings {
 #[serde(rename_all = "lowercase")]
 pub enum UiStyle {
     #[default]
-    Simple,
-    Codex,
-    Cursor,
-    Web,
-    Anime,
-    Glass,
-    Mint,
-    Report,
-    Expedition,
+    #[serde(
+        alias = "simple",
+        alias = "codex",
+        alias = "anime",
+        alias = "cursor",
+        alias = "web",
+        alias = "glass",
+        alias = "mint",
+        alias = "report",
+        alias = "expedition",
+        alias = "unreal"
+    )]
+    Lumen,
+    Fractal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     System,
+    #[serde(alias = "forest", alias = "sand")]
     Light,
+    #[serde(alias = "graphite")]
     Dark,
     Sakura,
     Ocean,
-    Forest,
-    Sand,
-    Graphite,
 }
 
 impl Default for Settings {
@@ -216,6 +220,13 @@ impl SettingsStore {
     pub fn update_companion(&self, change: CompanionChange) -> Result<Settings, String> {
         self.update(move |settings| {
             change.apply(&mut settings.personalization.pet);
+            Ok(())
+        })
+    }
+
+    pub fn configure_companion(&self, config: CompanionStageConfig) -> Result<Settings, String> {
+        self.update(move |settings| {
+            config.apply(&mut settings.personalization.pet);
             Ok(())
         })
     }
@@ -339,8 +350,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("opendesk-select-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&root);
         let mut original = Settings::default();
-        original.theme = Theme::Graphite;
-        original.ui_style = UiStyle::Anime;
+        original.theme = Theme::Dark;
+        original.ui_style = UiStyle::Lumen;
         original.close_to_tray = false;
         original.personalization.pet.mode = crate::personalization::PetMode::InApp;
         original.personalization.pet.size = 208;
@@ -372,12 +383,48 @@ mod tests {
     }
 
     #[test]
+    fn configure_companion_controls_stage_and_desktop_independently_with_shared_character() {
+        let root = std::env::temp_dir().join(format!("opendesk-stage-{}", uuid::Uuid::new_v4()));
+        let store = SettingsStore::new(&root);
+        let initial = store.load().unwrap();
+        assert!(initial.personalization.pet.stage_enabled);
+        assert_eq!(initial.personalization.pet.stage_action, PetActionMode::Thinking);
+        assert!(!initial.personalization.pet.enabled);
+
+        // Switching character updates shared modelId without forcibly popping up desktop pet
+        let chosen = store
+            .configure_companion(CompanionStageConfig {
+                model_id: Some("amu-moon".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(chosen.personalization.pet.model_id.as_deref(), Some("amu-moon"));
+        assert!(!chosen.personalization.pet.enabled);
+        assert!(chosen.personalization.pet.stage_enabled);
+
+        // Turning off stage while turning on desktop keeps both switches independent
+        let updated = store
+            .configure_companion(CompanionStageConfig {
+                stage_enabled: Some(false),
+                desktop_enabled: Some(true),
+                stage_action: Some(PetActionMode::Wave),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!updated.personalization.pet.stage_enabled);
+        assert!(updated.personalization.pet.enabled);
+        assert_eq!(updated.personalization.pet.stage_action, PetActionMode::Wave);
+        assert_eq!(updated.personalization.pet.model_id.as_deref(), Some("amu-moon"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn each_companion_change_preserves_other_fields_and_never_enables_a_disabled_role() {
         let root =
             std::env::temp_dir().join(format!("opendesk-pet-patch-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&root);
         let mut original = Settings::default();
-        original.theme = Theme::Forest;
+        original.theme = Theme::Ocean;
         original.personalization.pet.model_id = Some("disabled-role".into());
         let pet = original.personalization.pet.clone();
         for (change, expected_pet) in [
@@ -458,7 +505,7 @@ mod tests {
             .update_companion(CompanionChange::Animated(false))
             .is_err());
         assert!(store
-            .save_appearance(Theme::Dark, UiStyle::Web, false)
+            .save_appearance(Theme::Dark, UiStyle::Lumen, false)
             .is_err());
         assert_eq!(fs::read_to_string(&store.path).unwrap(), malformed);
         fs::remove_dir_all(root).unwrap();
@@ -477,11 +524,11 @@ mod tests {
             .update_companion(CompanionChange::ActionMode(PetActionMode::Thinking))
             .unwrap();
         let saved = store
-            .save_appearance(Theme::Sand, UiStyle::Glass, false)
+            .save_appearance(Theme::Ocean, UiStyle::Lumen, false)
             .unwrap();
         assert_eq!(saved.personalization, latest.personalization);
-        assert_eq!(saved.theme, Theme::Sand);
-        assert_eq!(saved.ui_style, UiStyle::Glass);
+        assert_eq!(saved.theme, Theme::Ocean);
+        assert_eq!(saved.ui_style, UiStyle::Lumen);
         assert!(!saved.close_to_tray);
         assert_eq!(store.load().unwrap(), saved);
         fs::remove_dir_all(root).unwrap();
@@ -546,9 +593,6 @@ mod tests {
             Theme::Dark,
             Theme::Sakura,
             Theme::Ocean,
-            Theme::Forest,
-            Theme::Sand,
-            Theme::Graphite,
         ] {
             let settings = Settings {
                 theme,
@@ -589,8 +633,8 @@ mod tests {
         let original = r#"{"schemaVersion":1,"theme":"graphite","closeToTray":false}"#;
         fs::write(&store.path, original).unwrap();
         let settings = store.load().unwrap();
-        assert_eq!(settings.ui_style, UiStyle::Simple);
-        assert_eq!(settings.theme, Theme::Graphite);
+        assert_eq!(settings.ui_style, UiStyle::Lumen);
+        assert_eq!(settings.theme, Theme::Dark);
         assert!(!settings.close_to_tray);
         assert_eq!(settings.personalization, Personalization::default());
         // Loading upgrades only the in-memory representation; a successful explicit save
@@ -600,7 +644,8 @@ mod tests {
         assert_eq!(SettingsStore::new(&root).load().unwrap(), settings);
         let persisted: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
-        assert_eq!(persisted["uiStyle"], "simple");
+        assert_eq!(persisted["uiStyle"], "lumen");
+        assert_eq!(persisted["theme"], "dark");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -608,17 +653,7 @@ mod tests {
     fn each_ui_style_round_trips_independently_of_theme() {
         let root = std::env::temp_dir().join(format!("opendesk-settings-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&root);
-        for (style, serialized) in [
-            (UiStyle::Simple, "simple"),
-            (UiStyle::Codex, "codex"),
-            (UiStyle::Cursor, "cursor"),
-            (UiStyle::Web, "web"),
-            (UiStyle::Anime, "anime"),
-            (UiStyle::Glass, "glass"),
-            (UiStyle::Mint, "mint"),
-            (UiStyle::Report, "report"),
-            (UiStyle::Expedition, "expedition"),
-        ] {
+        for (style, serialized) in [(UiStyle::Lumen, "lumen"), (UiStyle::Fractal, "fractal")] {
             let settings = Settings {
                 ui_style: style,
                 theme: Theme::Ocean,
@@ -631,6 +666,28 @@ mod tests {
                 serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
             assert_eq!(persisted["uiStyle"], serialized);
             assert_eq!(persisted["theme"], "ocean");
+        }
+        // Retired styles & themes load compatibly in memory without touching disk.
+        for (retired_theme, retired_style, expected_theme) in [
+            ("forest", "simple", Theme::Light),
+            ("sand", "codex", Theme::Light),
+            ("sakura", "anime", Theme::Sakura),
+            ("forest", "cursor", Theme::Light),
+            ("sand", "report", Theme::Light),
+            ("graphite", "expedition", Theme::Dark),
+            ("graphite", "glass", Theme::Dark),
+            ("sand", "mint", Theme::Light),
+            ("forest", "web", Theme::Light),
+            ("dark", "unreal", Theme::Dark),
+        ] {
+            let raw = format!(
+                r#"{{"schemaVersion":1,"theme":"{retired_theme}","uiStyle":"{retired_style}","closeToTray":true}}"#
+            );
+            fs::write(&store.path, &raw).unwrap();
+            let loaded = store.load().unwrap();
+            assert_eq!(loaded.theme, expected_theme);
+            assert_eq!(loaded.ui_style, UiStyle::Lumen);
+            assert_eq!(fs::read_to_string(&store.path).unwrap(), raw);
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -687,8 +744,8 @@ mod tests {
         let settings = store.load().unwrap();
         assert_eq!(fs::read_to_string(&store.path).unwrap(), original);
         assert!(!root.join("wallpapers").exists());
-        assert_eq!(settings.theme, Theme::Graphite);
-        assert_eq!(settings.ui_style, UiStyle::Glass);
+        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.ui_style, UiStyle::Lumen);
         assert!(!settings.close_to_tray);
         assert_eq!(
             settings.personalization.pet,
@@ -700,6 +757,8 @@ mod tests {
                 always_on_top: false,
                 animated: false,
                 action_mode: PetActionMode::Idle,
+                stage_enabled: true,
+                stage_action: PetActionMode::Thinking,
             }
         );
         store.save(settings.clone()).unwrap();

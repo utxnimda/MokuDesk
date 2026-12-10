@@ -1,4 +1,4 @@
-"""Companion Studio worker service: character projects, chunked uploads, AI/free/local action generation, re-matting, and OpenDesk companion export."""
+"""Companion Studio worker service: character projects, chunked uploads, AI/free/local action generation, re-matting, and MokuDesk companion export."""
 from __future__ import annotations
 
 import atexit
@@ -698,7 +698,7 @@ class CompanionStudioService:
         prompt = custom_prompt
         if not prompt:
             if use_ai_plan and text_model:
-                set_step(f'正在调用 OpenDesk 通用 AI（{text_model}）分析角色并编排动作分镜…', 18)
+                set_step(f'正在调用 MokuDesk 通用 AI（{text_model}）分析角色并编排动作分镜…', 18)
                 plan = plan_action_with_shared_ai(char_path, action_id, action_hint, cols, rows, matte_mode, text_model, job.cancelled)
             else:
                 plan = build_default_prompts(action_id, action_hint, cols, rows, matte_mode)
@@ -910,7 +910,7 @@ class CompanionStudioService:
 
         actions = proj.get('actions') or {}
         if 'idle' not in actions:
-            raise StudioProviderError('IDLE_REQUIRED', '至少需要先生成「待机（idle）」动作，才能注册为 OpenDesk 桌宠。')
+            raise StudioProviderError('IDLE_REQUIRED', '至少需要先生成「待机（idle）」动作，才能注册为 MokuDesk 桌宠。')
 
         pdir = self._project_dir(project_id)
         export_id = re.sub(r'[^a-z0-9_-]+', '-', proj['petId'].lower())[:64]

@@ -1,10 +1,10 @@
 # UE 启动器
 
-Windows x64 的 OpenDesk 独立页签，模块 ID 为 `ue-launcher`。版本由 [manifest](integrations/opendesk/manifest.json) 管理。页签使用本机已经安装或编译好的 UE5 引擎工具。工程和预设保存在模块数据目录的 `projects.json`。
+Windows x64 的 MokuDesk 独立页签，模块 ID 为 `ue-launcher`。版本由 [manifest](integrations/opendesk/manifest.json) 管理。页签使用本机已经安装或编译好的 UE5 引擎工具。工程和预设保存在模块数据目录的 `projects.json`。
 
 ## 添加工程与启动
 
-1. 在 OpenDesk 的「功能管理」中导入 `ue-launcher-0.1.0.ndpkg`，选择、启用并打开页签。
+1. 在 MokuDesk 的「功能管理」中导入 `ue-launcher-0.1.0.ndpkg`，选择、启用并打开页签。
 2. 点击「从 P4 发现工程」。如果 P4 连接依赖工作区里的 `.p4config`，可填写 P4 工作目录。选择候选工程后可看到工作区、Stream、工程路径以及该工程目录的 P4 同步状态。手动添加时粘贴本机 `.uproject` 的完整路径即可。
 3. 选择 Editor、客户端或服务端。启动器检查暂存目录、工程 `Saved` 下的构建归档和手动添加的目录。非 Windows 产物会显示平台。工程显式指定的引擎和工程旁的源码引擎均可识别，也可以在「工程设置」中指定引擎。
 4. 点击「打开 Editor」或「启动包体」。可选地图、连接地址、端口、窗口大小和日志，也可将这些选项及支持的附加开关保存为命名预设。附加开关每行一项，例如 `-nosound`。启动请求交给 Windows 交互桌面，任务结果显示是否已交接。Editor 和游戏后续由用户在各自窗口内退出。
@@ -20,7 +20,7 @@ Windows x64 的 OpenDesk 独立页签，模块 ID 为 `ue-launcher`。版本由 
 
 ## 本地开发
 
-在 OpenDesk 根目录使用工程现有的 Node、Python 和 PyInstaller 环境：
+在 MokuDesk 根目录使用工程现有的 Node、Python 和 PyInstaller 环境：
 
 ```powershell
 npm run test:ue-launcher

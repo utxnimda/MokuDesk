@@ -166,7 +166,7 @@ async fn exercise_surface(app: &tauri::AppHandle, baseline: &Value) -> Result<()
     let token = field(baseline, "token")?;
     let options = module_surface::SurfaceOptions {
         view: "smoke".into(),
-        title: "OpenDesk 模块第二视图验证".into(),
+        title: "MokuDesk 模块第二视图验证".into(),
         width: 480.0,
         height: 620.0,
         always_on_top: true,

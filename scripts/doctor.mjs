@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { root, buildEnvironment } from './environment.mjs';
-console.log('OpenDesk workspace: ' + root);
+console.log('MokuDesk workspace: ' + root);
 let failed = false;
 try {
   const env = buildEnvironment();

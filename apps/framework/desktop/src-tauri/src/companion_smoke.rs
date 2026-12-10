@@ -161,7 +161,7 @@ pub async fn run(app: tauri::AppHandle) {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
         }).await.map_err(|_| "Companion native resize did not reach the saved size.")??;
-        let appearance = state.settings.save_appearance(Theme::Ocean, UiStyle::Codex, !settings.close_to_tray)?;
+        let appearance = state.settings.save_appearance(Theme::Ocean, UiStyle::Lumen, !settings.close_to_tray)?;
         if appearance.personalization != resized.personalization {
             return Err("Saving appearance overwrote pet preferences.".into());
         }

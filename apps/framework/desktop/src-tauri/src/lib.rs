@@ -268,6 +268,32 @@ async fn companion_install_from_module(
 }
 
 #[tauri::command]
+async fn companion_configure(
+    config: personalization::CompanionStageConfig,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Settings, String> {
+    validate_command_request(window.label(), &["main"], request.body(), &["config"])?;
+    let _guard = state.companion_show_lock.lock().await;
+    let saved = record_settings_write(
+        &state,
+        "companion.configure",
+        state.settings.configure_companion(config),
+    )?;
+    let pet = &saved.personalization.pet;
+    let applied = if !pet.enabled {
+        companion::hide(&app)
+    } else if pet.mode == PetMode::Desktop {
+        companion::show(&app, pet)
+    } else {
+        companion::hide(&app)
+    };
+    complete_settings_change(&app, &state, saved, applied)
+}
+
+#[tauri::command]
 async fn companion_select(
     model_id: Option<String>,
     window: tauri::WebviewWindow,
@@ -525,8 +551,59 @@ async fn companion_menu_ready(
     Ok(())
 }
 #[tauri::command]
+fn window_start_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window may drag itself.".into());
+    }
+    window.start_dragging().map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window may minimize itself.".into());
+    }
+    window.minimize().map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Only the main window may toggle maximize.".into());
+    }
+    let maximized = window.is_maximized().map_err(|e| e.to_string())?;
+    if maximized {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Only the main window may query maximize state.".into());
+    }
+    window.is_maximized().map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window may close itself.".into());
+    }
+    window.close().map_err(|e| e.to_string())
+}
+#[tauri::command]
 fn companion_start_drag(window: tauri::WebviewWindow) -> Result<(), String> {
     companion::start_drag(&window)
+}
+#[tauri::command]
+fn companion_set_hit_mask(
+    mask: Option<companion::CompanionHitMask>,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    validate_command_request(window.label(), &[companion::LABEL], request.body(), &["mask"])?;
+    companion::set_hit_mask(&window, mask)
 }
 #[tauri::command]
 fn companion_get_state(app: tauri::AppHandle) -> Result<companion::CompanionState, String> {
@@ -1445,7 +1522,7 @@ mod startup_tests {
         let root = std::env::temp_dir().join(format!("opendesk-startup-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let settings = Settings {
-            theme: settings::Theme::Forest,
+            theme: settings::Theme::Ocean,
             close_to_tray: false,
             personalization: personalization::Personalization {
                 pet: personalization::PetSettings {
@@ -1456,6 +1533,8 @@ mod startup_tests {
                     always_on_top: false,
                     animated: false,
                     action_mode: personalization::PetActionMode::Idle,
+                    stage_enabled: true,
+                    stage_action: personalization::PetActionMode::Thinking,
                 },
             },
             ..Settings::default()
@@ -1476,7 +1555,7 @@ mod startup_tests {
         apply_startup_preferences(&root, &["opendesk".into(), "--enable-companion".into()])
             .unwrap();
         let loaded = SettingsStore::new(&root).load().unwrap();
-        assert_eq!(loaded.theme, settings::Theme::Forest);
+        assert_eq!(loaded.theme, settings::Theme::Ocean);
         assert!(!loaded.close_to_tray);
         assert_eq!(
             loaded.personalization.pet,
@@ -1523,7 +1602,7 @@ pub fn run() {
     let mode = match startup_mode(&args, data_root_override.as_deref()) {
         Ok(mode) => mode,
         Err(error) => {
-            eprintln!("OpenDesk startup refused: {error}");
+            eprintln!("MokuDesk startup refused: {error}");
             std::process::exit(2);
         }
     };
@@ -1542,6 +1621,7 @@ pub fn run() {
             settings_save_appearance,
             settings_save_package_updates,
             companion_select,
+            companion_configure,
             companion_list_custom,
             companion_delete_custom,
             companion_install_from_module,
@@ -1550,6 +1630,7 @@ pub fn run() {
             companion_show,
             companion_hide,
             companion_start_drag,
+            companion_set_hit_mask,
             companion_get_state,
             companion_ready,
             companion_menu_show,
@@ -1583,6 +1664,11 @@ pub fn run() {
             module_surface::module_surface_close,
             module_surface::module_surface_start_drag,
             module_surface::module_surface_set_always_on_top,
+            window_start_drag,
+            window_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
+            window_close,
             frontend_ready
         ])
         .setup(move |app| {
@@ -1841,7 +1927,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("OpenDesk failed to initialize");
+        .expect("MokuDesk failed to initialize");
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             if !app.state::<AppState>().exiting.load(Ordering::SeqCst) {

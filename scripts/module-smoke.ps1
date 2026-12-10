@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-if (-not $Executable) { $Executable = Join-Path $projectRoot 'dist\OpenDesk\OpenDesk.exe' }
+if (-not $Executable) { $Executable = Join-Path $projectRoot 'dist\MokuDesk\MokuDesk.exe' }
 if (-not $Fixtures) { $Fixtures = Join-Path $projectRoot 'dist\module-fixtures' }
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
 $Fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
@@ -68,7 +68,7 @@ try {
     foreach ($name in @('OPENDESK_PYTHON', 'OPENDESK_WORKER_SOURCE', 'PYTHONHOME', 'PYTHONPATH')) {
         Remove-Item -LiteralPath ('Env:\' + $name) -ErrorAction SilentlyContinue
     }
-    # Retain the exact owned process object. Never stop another OpenDesk instance.
+    # Retain the exact owned process object. Never stop another MokuDesk instance.
     $ownedProcess = Start-Process -FilePath $Executable -ArgumentList '--module-smoke' -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $exited = $false

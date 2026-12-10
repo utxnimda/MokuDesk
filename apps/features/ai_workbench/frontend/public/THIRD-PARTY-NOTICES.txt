@@ -1,4 +1,4 @@
-OpenDesk AI Workbench - Markdown dependency notices
+MokuDesk AI Workbench - Markdown dependency notices
 The following notices are preserved for the Markdown renderer dependencies.
 
 === markdown-it 15.0.3 (MIT) ===

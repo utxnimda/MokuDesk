@@ -5,13 +5,14 @@
   "windows": ["main"],
   "permissions": [
     "allow-host-info", "allow-settings-get", "allow-settings-save",
-    "allow-settings-save-appearance", "allow-settings-save-package-updates", "allow-companion-select", "allow-companion-list-custom", "allow-companion-delete-custom", "allow-companion-install-from-module", "allow-companion-update", "allow-companion-open-main",
+    "allow-settings-save-appearance", "allow-settings-save-package-updates", "allow-companion-select", "allow-companion-configure", "allow-companion-list-custom", "allow-companion-delete-custom", "allow-companion-install-from-module", "allow-companion-update", "allow-companion-open-main",
     "allow-companion-show", "allow-companion-hide", "allow-companion-get-state",
     "allow-worker-call", "allow-worker-stop", "allow-frontend-ready",
     "allow-modules-list", "allow-modules-import", "allow-modules-scan-updates", "allow-modules-install-candidates", "allow-modules-switch-versions", "allow-modules-add-scan-dir", "allow-modules-remove-scan-dir", "allow-modules-select",
     "allow-modules-enable", "allow-modules-open", "allow-modules-call", "allow-modules-close",
     "allow-modules-ui-ready", "allow-modules-load-failed", "core:event:allow-listen", "core:event:allow-unlisten",
     "allow-companion-menu-show", "allow-companion-menu-close", "allow-module-surface-open",
-    "allow-modules-tools-list", "allow-modules-tools-list-modules", "allow-modules-tools-open-module", "allow-modules-tools-grant", "allow-modules-tools-call"
+    "allow-modules-tools-list", "allow-modules-tools-list-modules", "allow-modules-tools-open-module", "allow-modules-tools-grant", "allow-modules-tools-call",
+    "allow-window-start-drag", "allow-window-minimize", "allow-window-toggle-maximize", "allow-window-is-maximized", "allow-window-close"
   ]
 }

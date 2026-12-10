@@ -1,11 +1,11 @@
 ---
 name: create-companion-pet
-description: Process a character reference image or video into a transparent, loop-aligned animated OpenDesk desktop companion (APNG/WebM) and register it dynamically. Use when turning character art or video into a desktop pet, adjusting chroma matting, or inspecting companion edge quality.
+description: Process a character reference image or video into a transparent, loop-aligned animated MokuDesk desktop companion (APNG/WebM) and register it dynamically. Use when turning character art or video into a desktop pet, adjusting chroma matting, or inspecting companion edge quality.
 ---
 
-# Creating an OpenDesk Desktop Companion
+# Creating an MokuDesk Desktop Companion
 
-Turn a single character reference image (or reference video) into a transparent, zero-jitter OpenDesk desktop pet registered under `<data_root>/companions/custom-<id>/`.
+Turn a single character reference image (or reference video) into a transparent, zero-jitter MokuDesk desktop pet registered under `<data_root>/companions/custom-<id>/`.
 
 ## Pipeline Checklist
 
@@ -24,4 +24,4 @@ Turn a single character reference image (or reference video) into a transparent,
 - **Half-body portraits**: Never seed background flood-fill from the bottom edge (`y = h - 1`) where clothing touches the bottom border; anchor resized canvas flush to the bottom edge (`margin_bottom = 0`).
 - **APNG disposal flag**: Always pass `disposal=1` (`APNG_DISPOSE_OP_BACKGROUND`) and `blend=0` to Pillow `Image.save(..., save_all=True)`. Passing `disposal=2` uses `OP_PREVIOUS` in APNG and causes frame corruption/dedup bugs.
 - **Zero-jump transitions**: Compute the union `getbbox()` across `still`, `idle`, and interactive actions (`wave`/`thinking`/`walk`) together so clicking the pet produces a seamless transition.
-- **Dynamic registration**: Place `manifest.json`, `still.png`, `idle.png`, and optional action PNG/WebM files in `<data_root>/companions/custom-<slug>/` (or export via `companion-studio` + `host.companions.install`). OpenDesk `0.30.0+` serves them over a nonce-protected loopback server to all 3 windows automatically.
+- **Dynamic registration**: Place `manifest.json`, `still.png`, `idle.png`, and optional action PNG/WebM files in `<data_root>/companions/custom-<slug>/` (or export via `companion-studio` + `host.companions.install`). MokuDesk `0.30.0+` serves them over a nonce-protected loopback server to all 3 windows automatically.

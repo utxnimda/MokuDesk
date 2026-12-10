@@ -20,9 +20,9 @@
 
 这里的入口属于模块自己的 `frontend`，与宿主的 `apps/composition/frontend` 入口分开。宿主 Vite 根已在组合层，框架提供可复用界面与契约；模块不能通过修改宿主入口隐式注册业务。
 
-引用模块 SDK 的公共表面样式，由它解析可选 `uiStyle` 与 `surfaceEffects`，保留 protocol 1 和基础 theme 回退。当前宿主按风格提供固定静态表面，`surfaceEffects` 只保留兼容描述，不提供用户材质、浓度、动效或背景图调节；消息不包含图片字节或路径。iframe 填满宿主分配的区域，业务页面在自身 body 滚动，不要求宿主读取模块 DOM 或测量内容高度。
+引用模块 SDK 的公共表面样式（`surface.css`）与宿主语义变量表（`themes.css` / `styles.css`），由其解析 `uiStyle`（当前统一为 UE5 `lumen`）与全部配色主题（`ocean` / `sakura` / `light` / `dark`），保留 protocol 1 和基础 theme 回退。
 
-`glass` 的显示名为“深海透明”，存储与传输 ID 不变。模块使用公共样式适配其深蓝黑半透明、青色细边和低圆角紧凑分区，不按显示名另建协议分支；宿主顶部标签栏仍由框架负责。
+**开发与修改插件 UI 优先检查项**：每次新增或修改插件界面，应优先检查并与宿主当前支持的风格和全部配色主题对齐：画布使用 `--bg-ambient`、卡片与工具栏采用毛玻璃 `--surface`（`backdrop-filter: blur(18px)`、`12–14px` 圆角、细高光边）、主按钮复用 `--accent-gradient` / `--accent-glow` / `--on-accent`、次要文案统一使用 `--muted`；严禁写死单一明暗背景色或依赖已退役主题选择器，提交前至少在明亮（`ocean`/`sakura`）与暗夜（`dark`）两套配色下核验对比度与协调度。iframe 填满宿主分配的区域，业务页面在自身 body 滚动，不要求宿主读取模块 DOM 或测量内容高度。
 
 构建烘焙 `__MODULE_ID__`、`__MODULE_VERSION__`、`__MODULE_MARKER__`。版本来源不能是用户输入或运行环境变量。
 
@@ -34,7 +34,7 @@
 
 模块定义在 `scripts/distribution.mjs`，构建由 `scripts/module-pack.mjs` 执行。新增正式模块先增加受审阅的源码目录/后台入口，再明确加入 `config/distribution.json` 的 `publicModules`；需要随 App 分发时另加入 `bundledModules`。当前独立公开清单保留作品管理器、虚拟伙伴、DeepSeek Harness、UE 启动器和程序索引，App 随附清单为空。外部 builder 只按登记入口委托独立构建，不扫描本机目录。测试台标为 `testFixture`，源码用于开发验证，产物禁止进入两份公开列表。
 
-宠物资源扩展属于宿主组合，不遵循业务页签包注册流程。通用渲染器消费 `CompanionCatalog`，当前组合根内置注册阿沐 `amu-01`，并合并 `<data_root>/companions/` 下的动态自定义桌宠。模型需要稳定 `id`、必需的 `still` 与 `idle`；`walk`、`wave`、`sleep`、`thinking` 是可选独立资源，没有素材或使用重复路径时不显示入口。阿沐装配 `loop.png`、`still.png` 与 `thinking.webm`，完整动作仅保存在本机产物目录，不重复加入运行时。新增内置素材须按 [宠物资源说明](companion-assets.md) 记录来源、帧区间、帧率、摘要和授权。原视频不上传，也不附加未提供的第三方许可。
+宠物资源扩展属于宿主组合，不遵循业务页签包注册流程。通用渲染器消费 `CompanionCatalog`，当前组合根内置唯一默认角色 **星月 阿沐**（`amu-moon`），并合并 `<data_root>/companions/` 下的动态自定义桌宠。模型需要稳定 `id`、必需的 `still` 与 `idle`；`walk`、`wave`、`sleep`、`thinking` 是可选独立资源，没有素材或使用重复路径时不显示入口。星月 阿沐装配 `still.png`、`idle.png`、`wave.png` 与电脑前 AI 工作循环 `thinking.png`。新增内置素材须按 [宠物资源说明](companion-assets.md) 记录来源、帧区间、帧率、摘要和授权。原视频不上传，也不附加未提供的第三方许可。
 
 ## 5. 数据与版本
 

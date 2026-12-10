@@ -85,7 +85,7 @@ def _launch(agent, directory=None):
         return _cursor(local / 'cursor-agent') if local else None
     roaming = _root('APPDATA')
     result = _codex(roaming / 'npm') if roaming else None
-    return result or (_codex(local / 'OpenDesk/agents/codex-acp') if local else None)
+    return result or (_codex(local / 'MokuDesk/agents/codex-acp') if local else None)
 
 
 def acp_available(agent: str, directory: str | None = None) -> bool:

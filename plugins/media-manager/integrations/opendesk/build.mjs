@@ -1,4 +1,4 @@
-/** Build the media-management module from this OpenDesk Git source tree. */
+/** Build the media-management module from this MokuDesk Git source tree. */
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

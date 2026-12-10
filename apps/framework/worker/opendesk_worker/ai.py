@@ -46,7 +46,7 @@ class SharedAI:
     def __init__(self, directory=None, *, vault=None):
         path = Path(directory if directory is not None else os.environ.get('OPENDESK_AI_CONFIG_DIR', ''))
         if not path.is_absolute():
-            raise AiError('AI_CONFIG_DIR', '宿主尚未提供通用 AI 配置目录，请使用支持此功能的 OpenDesk 版本。')
+            raise AiError('AI_CONFIG_DIR', '宿主尚未提供通用 AI 配置目录，请使用支持此功能的 MokuDesk 版本。')
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -155,7 +155,7 @@ class SharedAI:
 
     def _read_api_key(self, state):
         if not self._vault.has(state['credentialRef']):
-            raise AiError('KEY_REQUIRED', '请先在 OpenDesk 的通用 AI 设置中保存 API Key。')
+            raise AiError('KEY_REQUIRED', '请先在 MokuDesk 的通用 AI 设置中保存 API Key。')
         try:
             key = self._vault.get(state['credentialRef'])
             _check_key(key)

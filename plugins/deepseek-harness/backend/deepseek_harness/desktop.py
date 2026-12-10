@@ -25,13 +25,13 @@ def main(data_dir: Path, version: str) -> int:
         raise ValueError("Independent desktop requires an absolute data directory.")
     if read_desktop_state(data_dir, activate=True) is not None:
         return 0
-    # No OpenDesk SDK, host iframe or native JS API is exposed in this window.
+    # No MokuDesk SDK, host iframe or native JS API is exposed in this window.
     import webview
 
     service = DshService(data_dir, version=version, desktop=True)
     closing = threading.Event()
     window = webview.create_window("DeepSeek Harness · 独立运行",
-        html=_page("DeepSeek Harness", "正在启动独立应用…\n退出 OpenDesk 不会关闭此窗口。"),
+        html=_page("DeepSeek Harness", "正在启动独立应用…\n退出 MokuDesk 不会关闭此窗口。"),
         width=1480, height=940, min_size=(920, 640), background_color="#101827", text_select=True)
 
     def activate() -> None:
@@ -57,7 +57,7 @@ def main(data_dir: Path, version: str) -> int:
         except Exception as error:
             logging.error("DSH desktop startup failed; category=%s", type(error).__name__)
             if not closing.is_set():
-                window.load_html(_page("DSH 启动失败", str(error) + "\n关闭独立窗口后，可回到 OpenDesk 的设置与日志检查配置。"))
+                window.load_html(_page("DSH 启动失败", str(error) + "\n关闭独立窗口后，可回到 MokuDesk 的设置与日志检查配置。"))
 
     def started() -> None:
         nonlocal startup

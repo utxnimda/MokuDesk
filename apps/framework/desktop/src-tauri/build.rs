@@ -7,6 +7,7 @@ fn main() {
             "settings_save_appearance",
             "settings_save_package_updates",
             "companion_select",
+            "companion_configure",
             "companion_list_custom",
             "companion_delete_custom",
             "companion_install_from_module",
@@ -15,6 +16,7 @@ fn main() {
             "companion_show",
             "companion_hide",
             "companion_start_drag",
+            "companion_set_hit_mask",
             "companion_get_state",
             "companion_ready",
             "companion_menu_show",
@@ -49,6 +51,11 @@ fn main() {
             "module_surface_close",
             "module_surface_start_drag",
             "module_surface_set_always_on_top",
+            "window_start_drag",
+            "window_minimize",
+            "window_toggle_maximize",
+            "window_is_maximized",
+            "window_close",
         ]),
     ))
     .expect("Tauri build metadata");

@@ -1,6 +1,6 @@
 # 应用接入与展示模式
 
-状态：基于当前源码的架构评估。建议保留页签模块与独立应用两类接入方向，由每个工具按需选择展示方式；不将 OpenDesk 收缩为仅启动本地程序的工具。现有实现、建议和后续能力分别如下，本文不代表桌面运行验证或新功能已完成。
+状态：基于当前源码的架构评估。建议保留页签模块与独立应用两类接入方向，由每个工具按需选择展示方式；不将 MokuDesk 收缩为仅启动本地程序的工具。现有实现、建议和后续能力分别如下，本文不代表桌面运行验证或新功能已完成。
 
 ## 当前能力与三个概念
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | 按框架契约开发的页签模块 | 程序索引是 hostApi 1 `.ndpkg`，包含自己的前端、模块 SDK 和 worker；通过有限业务方法调用后台 | 宿主管理版本、启用状态、页面连接及 worker |
 | 完整本地 Web 应用的嵌入与弹窗 | 作品管理器使用 hostApi 2、`webApp: true`，复用原 HTTP 应用和 UI；嵌入文档与 pywebview 弹窗共用一个应用后台和工作区 | 弹窗关闭只隐藏窗口并回到嵌入模式；停用模块或正常退出宿主时排空并关闭后台 |
-| 真正独立的桌面应用 | 作品管理器保留 `MediaManager.exe` 的构建和独立启动入口，可不经过 OpenDesk 使用 | 独立入口自行启动服务、窗口并取得单实例锁；当前与页签实例不能同时运行 |
+| 真正独立的桌面应用 | 作品管理器保留 `MediaManager.exe` 的构建和独立启动入口，可不经过 MokuDesk 使用 | 独立入口自行启动服务、窗口并取得单实例锁；当前与页签实例不能同时运行 |
 
 “框架原生模块”指按宿主公开契约开发的页面或工具，不等于 Windows 原生控件，也不等于把业务代码编译进宿主。框架仍有 Vue 组件注册类型，但正式业务包由 Rust 包目录发现；程序索引使用独立包，而不是宿主直接导入的业务组件。
 
@@ -16,7 +16,7 @@
 
 宿主通过 [PackageFrame](../apps/framework/frontend/src/components/PackageFrame.vue) 加载 iframe 并确认包身份。[作品管理器包装页](../plugins/media-manager/integrations/opendesk/frontend/main.ts)切换时保留嵌入文档；[原生窗口适配](../plugins/media-manager/integrations/opendesk/nimda_opendesk/native.py)切换窗口显示和隐藏；[worker 入口](../plugins/media-manager/integrations/opendesk/nimda_opendesk/worker.py)让两个视图共用一套应用后台。弹出窗口仍属于当前模块会话，不是可以脱离宿主生命周期的独立 EXE。
 
-[包运行器](../apps/framework/desktop/src-tauri/src/module_packages/runtime.rs)启动 manifest 指定的包内 worker，并要求 stdio 协议、能力集合及编译身份匹配。宿主 `0.23.0` 另支持已验证 Web App 包声明的 `standalone` 入口：先通过 worker 协议交出数据所有权，再从桌面宿主启动独立进程。DSH `0.5.0` 首先使用此能力，提供退出 OpenDesk 后继续运行的顶层窗口；独立进程自行管理数据锁和后台，重复打开唤起已有窗口。此能力不登记或执行任意本机 EXE，也不把外部 EXE 界面嵌入页签。作品管理器既有独立入口见[桌面启动实现](../plugins/media-manager/apps/framework/backend/work_catalog_yaml/desktop.py)与[构建脚本](../plugins/media-manager/scripts/build-desktop.ps1)。
+[包运行器](../apps/framework/desktop/src-tauri/src/module_packages/runtime.rs)启动 manifest 指定的包内 worker，并要求 stdio 协议、能力集合及编译身份匹配。宿主 `0.23.0` 另支持已验证 Web App 包声明的 `standalone` 入口：先通过 worker 协议交出数据所有权，再从桌面宿主启动独立进程。DSH `0.5.0` 首先使用此能力，提供退出 MokuDesk 后继续运行的顶层窗口；独立进程自行管理数据锁和后台，重复打开唤起已有窗口。此能力不登记或执行任意本机 EXE，也不把外部 EXE 界面嵌入页签。作品管理器既有独立入口见[桌面启动实现](../plugins/media-manager/apps/framework/backend/work_catalog_yaml/desktop.py)与[构建脚本](../plugins/media-manager/scripts/build-desktop.ps1)。
 
 ## 选择与维护成本
 

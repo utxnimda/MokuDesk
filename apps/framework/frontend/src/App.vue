@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Activity, ArrowUpRight, Blocks, ChevronRight, CircleHelp, Grid2X2, History, Monitor, Package, Palette, Settings2, Sparkles } from '@lucide/vue';
+import { Activity, ArrowUpRight, Blocks, ChevronLeft, ChevronRight, CircleHelp, Eye, EyeOff, Grid2X2, History, Monitor, Package, Palette, Settings2 } from '@lucide/vue';
 import appIconUrl from './assets/app-icon.png';
 import WorkspacePage from './components/WorkspacePage.vue';
 import DiagnosticsPage from './components/DiagnosticsPage.vue';
@@ -26,11 +26,15 @@ import {
 } from './core/packages';
 import { uiStylePreset } from './core/ui-styles';
 import CompanionOverlay from './companions/CompanionOverlay.vue';
-import { canDisplayCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './companions/contracts';
+import LumenBackdrop from './components/LumenBackdrop.vue';
+import FractalBackdrop from './components/FractalBackdrop.vue';
+import WindowControls from './components/WindowControls.vue';
+import { canDisplayCompanion, findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './companions/contracts';
 import { createPetPortraitProvider } from './companions/portraits';
 import { clonePersonalization, type Personalization } from './core/personalization';
+import { fractalFunction, fractalPaused, fractalSpeed } from './core/fractal-state';
 import { surfaceEffects } from './core/appearance-state';
-import './expedition.css';
+import './lumen.css';
 
 const props = defineProps<{ adapter?: HostAdapter; companions?: CompanionCatalog }>();
 const host = props.adapter ?? desktopHost;
@@ -65,6 +69,11 @@ const mergedCompanions = computed<CompanionCatalog | undefined>(() =>
     ? mergeCompanionCatalog(props.companions, customCompanions.value)
     : undefined,
 );
+const heroCompanion = computed<CompanionModel | undefined>(() => {
+  if (!personalization.value.pet.stageEnabled) return undefined;
+  return findCompanion(mergedCompanions.value, personalization.value.pet.modelId)
+    ?? findCompanion(mergedCompanions.value, null);
+});
 const livePortraitCatalog: CompanionCatalog = {
   get defaultId() { return mergedCompanions.value?.defaultId ?? null; },
   get models() { return mergedCompanions.value?.models ?? []; },
@@ -100,11 +109,6 @@ const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
 const selectedModule = computed(() => modules.value.find((module) => module.id === currentPage.value));
 const pageLabel = computed(() => ({ workspace: '工作台', packages: '功能管理', diagnostics: '运行诊断', settings: '设置', version: '版本与更新' }[currentPage.value] ?? selectedModule.value?.label ?? '工作台'));
 const builtinNavigation = [{ id: 'workspace', label: '工作台', icon: Grid2X2 }, { id: 'packages', label: '功能管理', icon: Package }, { id: 'diagnostics', label: '运行诊断', icon: Activity }, { id: 'version', label: '版本与更新', icon: History }];
-const workspaceTabs = computed(() => {
-  const tabs = [{ id: 'workspace', label: '工作台' }, ...mountedModules.value.map(({ id, label }) => ({ id, label }))];
-  if (!tabs.some(({ id }) => id === currentPage.value)) tabs.push({ id: currentPage.value, label: pageLabel.value });
-  return tabs;
-});
 
 function applyTheme() { resolvedTheme.value = theme.value === 'system' ? (systemTheme.matches ? 'dark' : 'light') : theme.value; document.documentElement.dataset.theme = resolvedTheme.value; }
 watch(theme, applyTheme, { immediate: true });
@@ -468,37 +472,131 @@ onMounted(async () => {
     }
   }
 });
+const isTopBarStyle = computed(() => uiStyle.value === 'lumen' || uiStyle.value === 'fractal');
+const ZEN_STORAGE_KEY = 'mokudesk:workspace-zen:v1';
+const workspaceZen = ref<boolean>((() => {
+  try { return typeof window !== 'undefined' && window.localStorage?.getItem(ZEN_STORAGE_KEY) === '1'; }
+  catch { return false; }
+})());
+const isZenActive = computed(() => currentPage.value === 'workspace' && workspaceZen.value);
+function setWorkspaceZen(next: boolean) {
+  workspaceZen.value = next;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(ZEN_STORAGE_KEY, next ? '1' : '0');
+    }
+  } catch { /* ignore storage errors */ }
+}
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && isZenActive.value) {
+    setWorkspaceZen(false);
+  }
+}
+onMounted(() => { window.addEventListener('keydown', onGlobalKeydown); });
+onUnmounted(() => { window.removeEventListener('keydown', onGlobalKeydown); });
+const navScrollRef = ref<HTMLElement | null>(null);
+const navCanScrollLeft = ref(false);
+const navCanScrollRight = ref(false);
+let navResizeObserver: ResizeObserver | null = null;
+
+function syncNavOverflow() {
+  const el = navScrollRef.value;
+  if (!el || !isTopBarStyle.value) {
+    navCanScrollLeft.value = false;
+    navCanScrollRight.value = false;
+    return;
+  }
+  navCanScrollLeft.value = el.scrollLeft > 2;
+  navCanScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
+function scrollTopNav(direction: -1 | 1) {
+  const el = navScrollRef.value;
+  if (!el) return;
+  el.scrollBy({ left: direction * 220, behavior: 'smooth' });
+}
+function onTopNavWheel(event: WheelEvent) {
+  if (!isTopBarStyle.value) return;
+  const el = navScrollRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+  if (delta === 0) return;
+  event.preventDefault();
+  el.scrollLeft += delta;
+  syncNavOverflow();
+}
+watch([modules, uiStyle], () => { void nextTick(syncNavOverflow); }, { deep: true });
+watch(currentPage, () => {
+  void nextTick(() => {
+    const el = navScrollRef.value;
+    if (!el || !isTopBarStyle.value) return;
+    el.querySelector<HTMLElement>('.nav-item.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+    syncNavOverflow();
+  });
+});
+onMounted(() => {
+  const el = navScrollRef.value;
+  if (el && typeof ResizeObserver !== 'undefined') {
+    navResizeObserver = new ResizeObserver(syncNavOverflow);
+    navResizeObserver.observe(el);
+  }
+  void nextTick(syncNavOverflow);
+});
+onUnmounted(() => {
+  navResizeObserver?.disconnect();
+  navResizeObserver = null;
+});
+function startWindowDrag(event: MouseEvent) {
+  if (!host.available || !host.startWindowDrag || event.button !== 0) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('button, a, input, select, textarea, [role="button"]')) return;
+  if (event.detail === 2) {
+    void host.toggleMaximizeWindow?.().catch(() => {});
+    return;
+  }
+  void host.startWindowDrag().catch(() => {});
+}
+function onShellPointerMove(event: PointerEvent) {
+  if (uiStyle.value !== 'lumen' && uiStyle.value !== 'fractal') return;
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  el.style.setProperty('--lumen-mx', `${event.clientX}px`);
+  el.style.setProperty('--lumen-my', `${event.clientY}px`);
+}
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'has-module': Boolean(selectedModule) }" :data-ui-style="uiStyle">
-    <header v-if="uiStyle === 'glass'" class="glass-header">
-      <button class="glass-brand" aria-label="返回工作台" @click="navigate('workspace')"><img :src="appIconUrl" alt="" class="brand-avatar" /><strong>MokuDesk</strong></button>
-      <nav class="glass-tabs" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" :class="{ active: currentPage === item.id || (item.id === 'workspace' && Boolean(selectedModule)) }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)">{{ item.label }}</button><button :class="{ active: currentPage === 'settings' }" :aria-current="currentPage === 'settings' ? 'page' : undefined" @click="navigate('settings')">设置</button></nav>
-      <button class="glass-appearance" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="16" /><span>{{ activeStyle.label }}</span></button>
-    </header>
-    <nav v-if="uiStyle === 'cursor'" class="activity-rail" aria-label="快捷导航">
-      <span class="activity-brand" aria-hidden="true"><img :src="appIconUrl" alt="" class="brand-avatar" /></span>
-      <button v-for="item in builtinNavigation" :key="item.id" :aria-label="item.label" :title="item.label" :aria-current="currentPage === item.id ? 'page' : undefined" :class="{ active: currentPage === item.id }" @click="navigate(item.id)"><component :is="item.icon" :size="21" :stroke-width="1.6" /></button>
-      <button class="activity-settings" aria-label="设置" title="设置" :class="{ active: currentPage === 'settings' }" @click="navigate('settings')"><Settings2 :size="21" /></button>
-    </nav>
-    <aside class="sidebar">
-      <div class="brand"><span class="brand-mark"><img :src="appIconUrl" alt="" class="brand-avatar" /></span><div><strong>MokuDesk</strong><button v-if="selectedModule && uiStyle !== 'glass'" class="brand-style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="11" /><span>{{ activeStyle.label }}</span></button><span v-else>{{ uiStyle === 'mint' ? 'MINT WORKSPACE' : 'LOCAL WORKSPACE' }}</span></div></div>
+  <div class="app-shell" :class="{ 'has-module': Boolean(selectedModule), 'is-zen-view': isZenActive }" :data-ui-style="uiStyle" @pointermove="onShellPointerMove">
+    <FractalBackdrop
+      v-if="uiStyle === 'fractal'"
+      :palette="resolvedTheme"
+      :fractal-id="fractalFunction"
+      :speed="fractalSpeed"
+      :paused="fractalPaused"
+    />
+    <LumenBackdrop v-else :palette="resolvedTheme" />
+    <aside class="sidebar" @mousedown="startWindowDrag">
+      <div class="brand"><span class="brand-mark"><img :src="appIconUrl" alt="" class="brand-avatar" /></span><div><strong>MokuDesk</strong><button v-if="selectedModule" class="brand-style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="11" /><span>{{ activeStyle.label }}</span></button><span v-else>LOCAL WORKSPACE</span></div></div>
       <div class="sidebar-rule"></div>
-      <div class="sidebar-scroll">
-      <div class="navigation-label">{{ uiStyle === 'cursor' ? '工作区 · EXPLORER' : uiStyle === 'glass' ? '工作区导航' : '工作空间' }}</div>
-      <nav v-if="uiStyle === 'glass'" class="navigation" aria-label="工作区导航"><button class="nav-item" :class="{ active: currentPage === 'workspace' }" :aria-current="currentPage === 'workspace' ? 'page' : undefined" @click="navigate('workspace')"><Grid2X2 :size="17" :stroke-width="1.5" /><span>总览</span></button></nav>
-      <nav v-else class="navigation" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" class="nav-item" :class="{ active: currentPage === item.id }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)"><component :is="item.icon" :size="18" :stroke-width="1.65" /><span>{{ item.label }}</span><ChevronRight v-if="currentPage === item.id" :size="14" class="nav-arrow" /></button></nav>
+      <div class="sidebar-scroll-wrap" :class="{ 'can-scroll-left': navCanScrollLeft, 'can-scroll-right': navCanScrollRight }">
+      <button v-if="isTopBarStyle && navCanScrollLeft" class="nav-scroll-arrow is-left" aria-label="向左滚动导航" @click="scrollTopNav(-1)"><ChevronLeft :size="15" /></button>
+      <div ref="navScrollRef" class="sidebar-scroll" @scroll="syncNavOverflow" @wheel="onTopNavWheel">
+      <div class="navigation-label">工作空间</div>
+      <nav class="navigation" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" class="nav-item" :class="{ active: currentPage === item.id }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)"><component :is="item.icon" :size="18" :stroke-width="1.65" /><span>{{ item.label }}</span><ChevronRight v-if="currentPage === item.id" :size="14" class="nav-arrow" /></button></nav>
       <template v-if="modules.length"><div class="navigation-label module-nav-label">功能模块</div><nav class="navigation" aria-label="功能模块"><button v-for="module in modules" :key="module.id" class="nav-item" :class="{ active: currentPage === module.id }" :aria-current="currentPage === module.id ? 'page' : undefined" @click="navigate(module.id)"><Blocks :size="18" :stroke-width="1.65" /><span>{{ module.label }}</span></button></nav></template>
       </div>
-      <div class="sidebar-bottom"><div class="sidebar-note"><div class="note-icon"><CircleHelp :size="16" /></div><p>一个框架，<br />容纳你的下一个想法。</p><ArrowUpRight :size="15" /></div><button class="nav-item" :class="{ active: currentPage === 'settings' }" :aria-current="currentPage === 'settings' ? 'page' : undefined" @click="navigate('settings')"><Settings2 :size="18" :stroke-width="1.65" /><span>设置</span></button><button class="sidebar-version" :class="{ 'has-changes': buildVersion.git.dirty === true }" aria-label="查看应用版本与更新记录" @click="navigate('version')"><span class="version-dot"></span><span>{{ buildVersion.git.dirty === true ? '未提交构建' : '本地运行' }}</span><span class="version-number">{{ buildVersion.appVersion === 'unknown' ? '版本未知' : `v${buildVersion.appVersion}` }}</span></button></div>
+      <button v-if="isTopBarStyle && navCanScrollRight" class="nav-scroll-arrow is-right" aria-label="向右滚动导航" @click="scrollTopNav(1)"><ChevronRight :size="15" /></button>
+      </div>
+      <div class="sidebar-bottom"><div class="sidebar-note"><div class="note-icon"><CircleHelp :size="16" /></div><p>一个框架，<br />容纳你的下一个想法。</p><ArrowUpRight :size="15" /></div><button v-if="currentPage === 'workspace'" type="button" class="nav-item zen-topbar-btn" :class="{ active: isZenActive }" :aria-pressed="isZenActive" :title="isZenActive ? '显示工作台面板 (Esc)' : '隐藏选项以展示纯净背景'" :aria-label="isZenActive ? '显示工作台面板' : '隐藏选项以展示纯净背景'" @click="setWorkspaceZen(!workspaceZen)"><Eye v-if="isZenActive" :size="17" :stroke-width="1.65" /><EyeOff v-else :size="17" :stroke-width="1.65" /></button><button class="nav-item" :class="{ active: currentPage === 'settings' }" :aria-current="currentPage === 'settings' ? 'page' : undefined" @click="navigate('settings')"><Settings2 :size="18" :stroke-width="1.65" /><span>设置</span></button><button class="sidebar-version" :class="{ 'has-changes': buildVersion.git.dirty === true }" aria-label="查看应用版本与更新记录" @click="navigate('version')"><span class="version-dot"></span><span>{{ buildVersion.git.dirty === true ? '未提交构建' : '本地运行' }}</span><span class="version-number">{{ buildVersion.appVersion === 'unknown' ? '版本未知' : `v${buildVersion.appVersion}` }}</span></button><WindowControls v-if="isTopBarStyle" :host="host" /></div>
     </aside>
     <div class="main-shell">
-      <header v-if="!selectedModule" class="topbar">
-        <div class="breadcrumb"><Sparkles v-if="uiStyle === 'anime'" :size="17" /><span>MokuDesk</span><ChevronRight :size="13" /><strong>{{ pageLabel }}</strong></div>
-        <div class="topbar-actions"><button class="style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="15" /><span>{{ activeStyle.label }}</span></button><span class="environment-pill"><Monitor :size="13" />{{ host.available ? '桌面环境' : '浏览器预览' }}</span></div>
+      <div v-if="host.available && selectedModule && !isTopBarStyle" class="module-window-bar" @mousedown="startWindowDrag">
+        <span>MokuDesk · {{ pageLabel }}</span>
+        <WindowControls :host="host" />
+      </div>
+      <header v-if="!selectedModule && !isTopBarStyle" class="topbar" @mousedown="startWindowDrag">
+        <div class="breadcrumb"><span>MokuDesk</span><ChevronRight :size="13" /><strong>{{ pageLabel }}</strong></div>
+        <div class="topbar-actions"><button class="style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="15" /><span>{{ activeStyle.label }}</span></button><span class="environment-pill"><Monitor :size="13" />{{ host.available ? '桌面环境' : '浏览器预览' }}</span><WindowControls :host="host" /></div>
       </header>
-      <nav v-if="uiStyle === 'cursor'" class="workbench-tabs" aria-label="工作区标签"><button v-for="tab in workspaceTabs" :key="tab.id" :class="{ active: currentPage === tab.id }" :aria-current="currentPage === tab.id ? 'page' : undefined" @click="navigate(tab.id)"><Grid2X2 v-if="tab.id === 'workspace'" :size="13" /><Blocks v-else :size="13" />{{ tab.label }}</button></nav>
       <main ref="content" class="main-content" :class="{ 'is-module-view': Boolean(selectedModule) }" :aria-label="pageLabel">
         <div v-if="companionError" class="alert alert-error" role="alert"><strong>宠物状态</strong><span>{{ companionError }}</span><button class="button button-quiet button-small" @click="navigate('settings')">打开设置</button></div>
         <div v-if="!host.available" class="preview-banner"><Monitor :size="15" /><span>浏览器预览，桌面能力不可用</span><span class="preview-detail">可预览界面与主题</span></div>
@@ -507,15 +605,14 @@ onMounted(async () => {
         <div v-if="packageError" class="alert alert-error" role="alert"><strong>功能目录或实例操作失败</strong><span>{{ packageError }}</span><button class="button button-quiet button-small" :disabled="catalogLoading" @click="refreshCatalog">重新读取功能目录</button></div>
         <div v-if="runtimeError" class="alert alert-error" role="alert"><strong>功能运行记录</strong><span>{{ runtimeError }}</span><div class="button-row"><button class="button button-quiet button-small" @click="navigate('packages')">查看功能管理</button><button class="button button-quiet button-small" @click="runtimeError = ''">知道了</button></div></div>
         <div v-if="updateNotice" class="alert alert-success update-inline-banner" role="status"><span>{{ updateNotice }}</span><button class="button button-quiet button-small" @click="updateNotice = ''">知道了</button></div>
-        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :loading="catalogLoading" @navigate="navigate" />
+        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :zen="workspaceZen" @navigate="navigate" @toggle-zen="setWorkspaceZen($event)" />
         <DiagnosticsPage v-else-if="currentPage === 'diagnostics'" :host="host" :info="info" @refresh="refreshInfo" />
         <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" />
         <VersionPage v-else-if="currentPage === 'version'" :host-version="info?.appVersion" />
         <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" @changed="updateCatalog" @refresh="refreshCatalog" @open="navigate" @scan-updates="runUpdateScan(true)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
         <PackageFrame v-for="module in mountedModules" v-show="currentPage === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
-        <footer v-if="!selectedModule" class="main-footer"><span>MOKUDESK / PERSONAL TOOLKIT</span><span>清晰的边界 · 按需的能力</span></footer>
+        <footer v-if="!selectedModule && !isZenActive" class="main-footer"><span>MOKUDESK / PERSONAL TOOLKIT</span><span>清晰的边界 · 按需的能力</span></footer>
       </main>
-      <footer v-if="uiStyle === 'cursor' || uiStyle === 'glass'" class="workbench-statusbar"><span><span class="version-dot"></span>{{ host.available ? '桌面工作区' : '界面预览' }}</span><span>{{ pageLabel }}</span><span>MokuDesk v{{ buildVersion.appVersion }}</span></footer>
     </div>
   </div>
   <PackageUpdatesDialog

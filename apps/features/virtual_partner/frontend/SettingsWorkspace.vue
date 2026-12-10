@@ -199,7 +199,7 @@ async function changeSource(next: 'private' | 'shared') {
     const conn = await props.host.callWorker<Connection>('partner.connection.source', { source: next });
     source.value = next;
     emit('connectionUpdated', conn);
-    connMsg.value = next === 'shared' ? '已切换为跟随 OpenDesk 通用 AI 连接。' : '已切换为使用伙伴独立 API 配置。';
+    connMsg.value = next === 'shared' ? '已切换为跟随 MokuDesk 通用 AI 连接。' : '已切换为使用伙伴独立 API 配置。';
   } catch (cause) {
     connErr.value = errorMessage(cause);
   } finally {
@@ -317,7 +317,7 @@ onMounted(() => void loadProfiles());
             <PartnerAvatar class="vp-avatar-lg" :name="name || identity.name" :src="currentAvatarPreview" :fallback="fallbackAvatar" />
             <div>
               <strong>{{ name || identity.name }}</strong>
-              <p class="vp-muted">支持直接选取 OpenDesk 桌宠帧或上传本地图片裁剪为 96×96 透明圆形头像。</p>
+              <p class="vp-muted">支持直接选取 MokuDesk 桌宠帧或上传本地图片裁剪为 96×96 透明圆形头像。</p>
             </div>
           </div>
 
@@ -371,7 +371,7 @@ onMounted(() => void loadProfiles());
         <section class="vp-card vp-settings-col" aria-label="模型连接设置">
           <h3>模型连接</h3>
           <div class="vp-trigger-seg" role="group" aria-label="连接来源">
-            <button type="button" class="vp-seg-btn" :aria-pressed="source === 'shared'" :disabled="connSaving" @click="changeSource('shared')">跟随 OpenDesk 通用 AI</button>
+            <button type="button" class="vp-seg-btn" :aria-pressed="source === 'shared'" :disabled="connSaving" @click="changeSource('shared')">跟随 MokuDesk 通用 AI</button>
             <button type="button" class="vp-seg-btn" :aria-pressed="source === 'private'" :disabled="connSaving" @click="changeSource('private')">伙伴独立配置</button>
           </div>
 
@@ -401,7 +401,7 @@ onMounted(() => void loadProfiles());
               </div>
             </template>
             <p v-else-if="connection.ready"><strong>当前就绪：</strong>{{ connection.model }}（{{ connection.sharedProvider || '通用 AI' }}）</p>
-            <p v-else class="vp-error-inline">{{ connection.sourceError || '请前往 OpenDesk「设置 → 通用 AI」保存服务地址与 Key。' }}</p>
+            <p v-else class="vp-error-inline">{{ connection.sourceError || '请前往 MokuDesk「设置 → 通用 AI」保存服务地址与 Key。' }}</p>
             <p class="vp-muted">在对话页面底部也可以随时拉取并切换模型，不同页签互不影响。</p>
           </div>
 

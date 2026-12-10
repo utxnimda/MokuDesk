@@ -17,9 +17,9 @@
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/media/ui-styles.png" alt="MokuDesk 独立工作台框架" /><br/><sub><b>独立框架</b>：9 风格 × 8 配色</sub></td>
+    <td width="25%"><img src="docs/media/ui-styles.png" alt="MokuDesk 独立工作台框架" /><br/><sub><b>UE5 虚幻炫光</b>：5 款配色 · 插件同步</sub></td>
     <td width="25%"><img src="docs/media/dsh-mcp.png" alt="DSH 源码编译与 MCP 跨页签互联" /><br/><sub><b>DSH 集成</b>：源码编译 & MCP 互联</sub></td>
-    <td width="25%"><img src="docs/media/companions-live.png" alt="透明桌面宠物与动态注册" /><br/><sub><b>透明桌宠</b>：阿沐 + 工坊动态注册</sub></td>
+    <td width="25%"><img src="docs/media/companions-live.png" alt="透明桌面宠物与动态注册" /><br/><sub><b>透明桌宠</b>：星月 阿沐 + 工坊动态注册</sub></td>
     <td width="25%"><img src="docs/media/package-updates.png" alt="本地功能包自动扫描与切换" /><br/><sub><b>版本更新</b>：本地扫描一键切换</sub></td>
   </tr>
 </table>
@@ -48,10 +48,10 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 ## 核心特性
 
 - **轻薄三层架构**：Vue/TS 负责界面、Rust/Tauri 负责窗口与包体权威、Python Worker 负责业务与 AI；通用 AI 密钥经 Windows DPAPI 加密托管。
-- **9 风格 × 8 配色**：支持二次元、薄荷奶油、星图远征、深海透明、Codex、Cursor 等 9 套布局，实时预览并同步到页签包。
+- **双 UE5 实时着色器风格 + 5 款配色主题**：提供 **UE5 虚幻炫光（`lumen`）** 与 **UE5 分形深潜（`fractal`，内置曼德盒 3D / 门格海绵 / 阿波罗 3D / 曼德博 / 朱利亚 / 牛顿晶体 6 种可切换无限嵌套函数）** 两套无边框晶透毛玻璃风格，配 **星月 阿沐 AI 工作实景动画** 与 5 款全联动配色（海盐极光 / 樱月星光 / 晴空晶白 / 曜石暗夜 / 跟随系统），实时同步至全部功能插件与桌面宠物。
 - **DeepSeek Harness（DSH）深度集成**：支持一键安装 `@deepseek-ai/dsh` 或接入本地源码仓（`pnpm install` / `build:artifacts` / `dev:web` 热开发），托管隔离模式零配置自动注入 **MokuDesk 跨页签 MCP 桥接**（[官方文档](docs/deepseek-harness.md)）。
   - 上游仓库：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) · 配套增强源码仓：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
-- **透明桌宠 & 版本化 `.ndpkg` 插件**：内置透明「阿沐」+ `companion-studio` 单图/视频动态注册桌宠；本地目录自动扫描更新、SHA-256 校验、多版本共存与一键切换。
+- **透明桌宠 & 版本化 `.ndpkg` 插件**：内置透明「星月 阿沐」（待机 / 挥手 / 电脑前 AI 工作）+ `companion-studio` 单图/视频动态注册桌宠；本地目录自动扫描更新、SHA-256 校验、多版本共存与一键切换。
 
 ---
 

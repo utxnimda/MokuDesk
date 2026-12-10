@@ -1,6 +1,6 @@
-# DSH × OpenDesk 页签操控链路统一规划
+# DSH × MokuDesk 页签操控链路统一规划
 
-本文档记录 **DeepSeek Harness (`dsh`)** 与 **OpenDesk** 的跨页签协作契约及后续业务接入方向。例如，用户可要求发现并打开已安装、已启用的程序索引页签；是否能进一步查询业务数据，必须以目标实际导出的工具为准。业务接入遵守架构隔离、单一权威状态与分级人工审批边界，见 [架构与边界](architecture.md) 与 [工程基本原则](principles.md)。
+本文档记录 **DeepSeek Harness (`dsh`)** 与 **MokuDesk** 的跨页签协作契约及后续业务接入方向。例如，用户可要求发现并打开已安装、已启用的程序索引页签；是否能进一步查询业务数据，必须以目标实际导出的工具为准。业务接入遵守架构隔离、单一权威状态与分级人工审批边界，见 [架构与边界](architecture.md) 与 [工程基本原则](principles.md)。
 
 > **文档状态声明**：阶段 1（零配置 MCP 自动注入与 `list_changed` SSE）、阶段 2（宿主 `moduleToolsV2` 页签目录发现与受控唤醒）、阶段 3（`tools.describe` `contractVersion: 2` 有界参数校验与写操作逐次原生审批）和阶段 4 的 DSH 隔离 Router Skill 均已实现为通用能力。各业务页签按各自实际清单和工具目录判断接入状态。
 
@@ -8,7 +8,7 @@
 
 ## 1. 当前通用能力与历史验证边界
 
-当前仓库保留 DSH 到 OpenDesk 宿主的通用受控协同链路；业务调用仍取决于目标页签是否实际声明相应工具：
+当前仓库保留 DSH 到 MokuDesk 宿主的通用受控协同链路；业务调用仍取决于目标页签是否实际声明相应工具：
 
 1. **独立 `hostApi: 2` / `webApp: true` 页签**：`deepseek-harness`通过包内 Python 监督 Worker 与本地 HTTP/WebSocket 反向代理承载原生 `dsh web`，支持托管模式、外部模式及本地源码开发工作流（`pnpm install`、`build:artifacts`、`dev:web`）。
 2. **阶段 1 — 零配置 MCP 自动注入与动态推送**：
@@ -22,10 +22,10 @@
    - Rust 宿主边界严格校验 v2 `inputSchema`（有界扁平对象、`additionalProperties: false`、禁止执行类属性名与嵌套对象）与运行时参数（上限 16 KiB、范围/长度/枚举/无控制字符/无 `..` 路径遍历）；
    - 分级审批：`read` / `ui-navigate` 沿用会话内批量原生确认，**`write` 每次调用强制触发 Rust 原生警告弹窗展示目标模块身份与参数 JSON 摘要**，拒绝直接放行并记录审计日志。
 5. **阶段 4 — DSH Router Skill 与历史业务示范**：
-   - 托管隔离 `DSH_HOME/skills/opendesk-workbench/SKILL.md` 自动内置 OpenDesk 跨页签路由决策协议；
+   - 托管隔离 `DSH_HOME/skills/opendesk-workbench/SKILL.md` 自动内置 MokuDesk 跨页签路由决策协议；
    - 声明 `tools.describe` v1/v2 协商的业务模块均可通过 `moduleToolsV2` 暴露受控参数化只读工具与逐次审批写工具。
    - 当前程序索引 `program-index` 的 manifest 提供 `programs.state`、`programs.scan`、`programs.cancel`、`programs.roots`、`programs.query`、`programs.categorize`，尚未声明 `tools.describe`。这些模块内 RPC 不能由 DSH 直接越过宿主工具目录调用。
-6. **本地源码仓双 ACP 模型接入**（位于独立平级仓库 `D:\MyWorkspace\deepseek-harness`，不混入 OpenDesk Git）：
+6. **本地源码仓双 ACP 模型接入**（位于独立平级仓库 `D:\MyWorkspace\deepseek-harness`，不混入 MokuDesk Git）：
    - `@deepseek-ai/dsh-llm-cursor-cli`：`Cursor CLI (ACP)` 常驻主模型（45 条含 `1M`/`500K`/`300K`/`272K` 上下文选项的模型条目与推理档位）+ `subagent_cursor`；
    - `@deepseek-ai/dsh-llm-workbuddy-acp`：`WorkBuddy (ACP)` 常驻主模型（30 条模型与思考档位）+ `subagent_workbuddy`。
 
@@ -42,10 +42,10 @@
 ```mermaid
 flowchart TB
     U["用户自然语言<br/>例：用 XXX 页签帮我做 YYY"]
-    DSH["DeepSeek Harness (dsh web)<br/>主模型 (Cursor/WorkBuddy/DeepSeek)<br/>+ OpenDesk Router Skill"]
+    DSH["DeepSeek Harness (dsh web)<br/>主模型 (Cursor/WorkBuddy/DeepSeek)<br/>+ MokuDesk Router Skill"]
     MCP["deepseek-harness Worker<br/>本地受控 Streamable HTTP MCP<br/>(自动注入隔离 DSH_HOME + list_changed)"]
     WRAP["deepseek-harness 包装页<br/>(module-sdk 协议桥)"]
-    HOST["OpenDesk Rust 宿主 (唯一权威门禁)<br/>1. 模块目录与状态投影<br/>2. 受控唤醒/导航<br/>3. Schema/权限/代次/摘要重校验<br/>4. 分级原生审批弹窗 + 审计日志"]
+    HOST["MokuDesk Rust 宿主 (唯一权威门禁)<br/>1. 模块目录与状态投影<br/>2. 受控唤醒/导航<br/>3. Schema/权限/代次/摘要重校验<br/>4. 分级原生审批弹窗 + 审计日志"]
     T1["程序索引 Worker<br/>待按需接入 tools.describe v2"]
     T2["作品管理器 Worker<br/>业务工具按需接入"]
     TN["未来任意业务页签<br/>tools.describe v2"]
@@ -62,12 +62,12 @@ flowchart TB
 ### 核心设计原则（不可突破的架构红线）
 
 1. **宿主保持通用、轻薄且业务无关**：Rust 宿主只理解通用契约（模块 ID、版本、摘要、代次、工具描述符、JSON Schema、风险级别），**绝不内置任何具体业务页签的命令逻辑或私有数据结构**。
-2. **单一权威与单实例所有权**：目标页签只能由 OpenDesk 宿主激活与管理，绝不因为一次工具调用而私自拉起第二份 worker，也不允许 DSH 直接连接其他模块的内部端口或直接读写 `modules/<id>/data`。
+2. **单一权威与单实例所有权**：目标页签只能由 MokuDesk 宿主激活与管理，绝不因为一次工具调用而私自拉起第二份 worker，也不允许 DSH 直接连接其他模块的内部端口或直接读写 `modules/<id>/data`。
 3. **禁止跨 iframe DOM 操控**：一切“操作某页签”都走**声明式命名工具 + 受控导航契约**，绝不向其他页签注入脚本、跨 DOM 查询或模拟键鼠点击。
 4. **分级审批与最小权限**：
    - 只读查询可按会话批量授权；
    - **任何有副作用的写操作必须走宿主逐次原生弹窗确认（Human-in-the-loop）**，由宿主展示目标模块身份与实际参数摘要，用户点击确认后才转发执行。
-5. **契约复用**：OpenDesk 的 `tools.describe` v2 契约供 `deepseek-harness` 及未来受控调用方复用；业务页签通过一次明确的工具契约声明导出能力，不因调用方不同复制业务实现。
+5. **契约复用**：MokuDesk 的 `tools.describe` v2 契约供 `deepseek-harness` 及未来受控调用方复用；业务页签通过一次明确的工具契约声明导出能力，不因调用方不同复制业务实现。
 
 ---
 
@@ -83,7 +83,7 @@ flowchart TB
 - **当前验收点**：用 `opendesk_list_modules` 读取真实启用目录，再对已安装并启用的目标（例如 `program-index`）请求 `opendesk_open_module`，确认返回实际就绪状态。业务工具端到端验收另选实际声明 `tools.describe` 的目标；不能把未导出工具的模块内 RPC 当成 MCP 工具。
 - **验收基线**：业务页签按需实现“打开页签 → DSH 授权 → 调用工具”的零手动粘贴链路并纳入自动化单测覆盖。
 
-### 阶段 2：页签目录发现与受控唤醒/导航（OpenDesk 宿主 `moduleTools` v2-a）
+### 阶段 2：页签目录发现与受控唤醒/导航（MokuDesk 宿主 `moduleTools` v2-a）
 
 - **目标**：解决「我要用 XXX 页签，但它现在还没打开」的问题，让 DSH 能先查清有哪些页签、经确认后由宿主打开/切换过去。
 - **宿主新增通用元能力**（均经 `module-sdk` `bridge.host.tools` 与 Rust 边界严格校验）：
@@ -142,12 +142,12 @@ flowchart TB
   1. **发现**：先调 `opendesk_list_modules` 确认目标页签名称、是否已启用、是否已打开；
   2. **唤醒**：目标未打开时说明原因并调用 `opendesk_open_module`；打开后再读取目标最新工具列表；
   3. **只读探查**：优先调用 `read` 类工具获取当前权威快照，避免凭空猜测状态；
-  4. **受控执行**：涉及 `write` 工具时先向用户简述将要提交的参数，再发起工具调用等待 OpenDesk 宿主原生审批框结果；用户拒绝则立即停止，不重复弹窗骚扰；
+  4. **受控执行**：涉及 `write` 工具时先向用户简述将要提交的参数，再发起工具调用等待 MokuDesk 宿主原生审批框结果；用户拒绝则立即停止，不重复弹窗骚扰；
   5. **结果复核**：执行完毕后回传目标页签返回的结构化结果或重新读取只读快照，不伪造成功。
 - **各业务页签未来按需接入方向（均由各自模块按实际需求独立演进，不强制捆绑）**：
   - **`program-index`（程序索引）**：可按需为现有 `programs.state`、`programs.query` 等模块内 RPC 增加明确的只读工具导出；当前尚未声明 `tools.describe`，本条为后续接入方向，不代表已能跨页签调用；
   - **`nimda-workspace`（作品管理器）**：后续可按需导出只读检索、作品详情查询、定位到指定作品视图等命名工具；
-  - **其他独立页签**：只需在各自 `manifest.methods` 注册 `tools.describe`（v1 或 v2）与受控命名方法，无需修改 `deepseek-harness` 或 OpenDesk 框架代码即可被自然语言发现与操控。
+  - **其他独立页签**：只需在各自 `manifest.methods` 注册 `tools.describe`（v1 或 v2）与受控命名方法，无需修改 `deepseek-harness` 或 MokuDesk 框架代码即可被自然语言发现与操控。
 
 ---
 

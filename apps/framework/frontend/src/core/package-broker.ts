@@ -6,7 +6,7 @@ import { parsePetPortraitOperation, type PetPortraitOperation } from '../../../m
 import { parseCompanionOperation, type CompanionOperation } from '../../../module-sdk/src/companions';
 
 /** Protocol 1 keeps its base theme valid for already installed module SDKs. */
-export function packageAppearance(appearance: Appearance, uiStyle: UIStyle = 'simple', surfaceEffects?: SurfaceEffects): { theme: 'light' | 'dark'; appearance: Appearance; uiStyle: UIStyle; surfaceEffects: SurfaceEffects } {
+export function packageAppearance(appearance: Appearance, uiStyle: UIStyle = 'lumen', surfaceEffects?: SurfaceEffects): { theme: 'light' | 'dark'; appearance: Appearance; uiStyle: UIStyle; surfaceEffects: SurfaceEffects } {
   return { theme: getBaseTheme(appearance), appearance, uiStyle, surfaceEffects: resolveMessageSurfaceEffects(surfaceEffects) };
 }
 

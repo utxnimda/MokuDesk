@@ -182,9 +182,9 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
             self.assertNotIn(ep_id, remaining_ep_ids)
 
     def test_memory_consolidate_proactive_checkin_and_quiet_hours_heartbeat(self):
-        self.brain.add_episode(kind="note", title="开发进度", summary="今天重构了 OpenDesk 虚拟伙伴", importance=7)
+        self.brain.add_episode(kind="note", title="开发进度", summary="今天重构了 MokuDesk 虚拟伙伴", importance=7)
         self.conn.reply_fn = lambda inst, _mem, _hist: (
-            '{"facts":[{"category":"fact","subject":"工程","content":"用户正在重构 OpenDesk 虚拟伙伴","importance":8}],'
+            '{"facts":[{"category":"fact","subject":"工程","content":"用户正在重构 MokuDesk 虚拟伙伴","importance":8}],'
             '"reflection":"今天一起把伙伴的大脑理清了，记忆分层清晰了很多。",'
             '"userProfileUpdate":"热爱桌面工具与 AI 伙伴重构的开发者。",'
             '"relationshipUpdate":"已经从初见成长为一起打磨工具台的默契搭档。",'
@@ -204,7 +204,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertIn("开发者", blocks["user_profile"]["content"])
         self.assertIn("默契搭档", blocks["relationship"]["content"])
         self.assertEqual(blocks["relationship"]["updatedBy"], "partner")
-        self.assertTrue(any("OpenDesk" in f["content"] for f in self.brain.list_facts()))
+        self.assertTrue(any("MokuDesk" in f["content"] for f in self.brain.list_facts()))
         self.assertEqual(self.brain.identity()["focus"], "虚拟伙伴新架构")
         self.assertTrue(any(e["kind"] == "reflection" for e in self.brain.list_episodes()))
 

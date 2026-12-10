@@ -12,8 +12,8 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background: var(--bg, #0f172a);
-  color: var(--text, #e2e8f0);
+  background: var(--bg-ambient, var(--bg, #0b0e15));
+  color: var(--text, #f1f5f9);
   font: 13px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
@@ -27,14 +27,15 @@ body,
 }
 
 .dsh-toolbar {
-  height: 36px;
-  flex: 0 0 36px;
+  height: 38px;
+  flex: 0 0 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 12px;
-  background: var(--surface, rgba(15, 23, 42, 0.92));
+  padding: 0 14px;
+  background: var(--surface, rgba(16, 20, 29, 0.92));
+  backdrop-filter: blur(20px) saturate(160%);
   border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.2));
   user-select: none;
 }
@@ -62,7 +63,7 @@ body,
   font-size: 11px;
   font-weight: 500;
   background: var(--surface-soft, rgba(148, 163, 184, 0.14));
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
   white-space: nowrap;
 }
 
@@ -91,7 +92,7 @@ body,
 
 .dsh-meta {
   font-size: 11px;
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -122,9 +123,11 @@ body,
 }
 
 .dsh-btn-primary {
-  background: var(--accent, #2563eb);
-  border-color: var(--accent, #2563eb);
-  color: var(--accent-contrast, #ffffff);
+  background: var(--accent-gradient, var(--accent, #0284c7));
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--on-accent, #ffffff);
+  font-weight: 600;
+  box-shadow: 0 5px 16px var(--accent-glow, transparent);
 }
 
 .dsh-btn-danger {
@@ -182,9 +185,11 @@ body,
 }
 
 .dsh-card {
-  background: var(--surface, rgba(30, 41, 59, 0.75));
+  background: var(--surface, rgba(16, 20, 29, 0.92));
+  backdrop-filter: blur(18px) saturate(150%);
   border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-  border-radius: 10px;
+  border-radius: 14px;
+  box-shadow: var(--shadow, none), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -206,7 +211,7 @@ body,
 
 .dsh-card p {
   margin: 0;
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
 }
 
 .dsh-alert {
@@ -241,7 +246,7 @@ body,
 
 .dsh-env-label {
   font-size: 11px;
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
 }
 
 .dsh-env-value {
@@ -252,7 +257,7 @@ body,
 
 .dsh-env-sub {
   font-size: 11px;
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
   word-break: break-all;
 }
 
@@ -311,7 +316,7 @@ body,
 
 .dsh-field-hint {
   font-size: 11px;
-  color: var(--text-muted, #94a3b8);
+  color: var(--muted, #64748b);
 }
 
 .dsh-checkbox {

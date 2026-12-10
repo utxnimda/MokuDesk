@@ -24,6 +24,14 @@ impl<'de> Deserialize<'de> for Personalization {
     }
 }
 
+fn default_stage_enabled() -> bool {
+    true
+}
+
+fn default_stage_action() -> PetActionMode {
+    PetActionMode::Thinking
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct PetSettings {
@@ -35,6 +43,10 @@ pub struct PetSettings {
     pub animated: bool,
     #[serde(default)]
     pub action_mode: PetActionMode,
+    #[serde(default = "default_stage_enabled")]
+    pub stage_enabled: bool,
+    #[serde(default = "default_stage_action")]
+    pub stage_action: PetActionMode,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -91,6 +103,38 @@ impl Default for PetSettings {
             always_on_top: true,
             animated: true,
             action_mode: PetActionMode::Idle,
+            stage_enabled: true,
+            stage_action: PetActionMode::Thinking,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanionStageConfig {
+    pub model_id: Option<String>,
+    pub desktop_enabled: Option<bool>,
+    pub stage_enabled: Option<bool>,
+    pub stage_action: Option<PetActionMode>,
+}
+
+impl CompanionStageConfig {
+    pub fn apply(self, pet: &mut PetSettings) {
+        if let Some(model_id) = self.model_id {
+            let next = Some(model_id);
+            if pet.model_id != next {
+                pet.action_mode = PetActionMode::Idle;
+            }
+            pet.model_id = next;
+        }
+        if let Some(desktop_enabled) = self.desktop_enabled {
+            pet.enabled = desktop_enabled;
+        }
+        if let Some(stage_enabled) = self.stage_enabled {
+            pet.stage_enabled = stage_enabled;
+        }
+        if let Some(stage_action) = self.stage_action {
+            pet.stage_action = stage_action;
         }
     }
 }

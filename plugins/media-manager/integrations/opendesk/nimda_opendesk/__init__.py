@@ -1,1 +1,1 @@
-"""Optional OpenDesk integration, independent of Media Manager's desktop entry."""
+"""Optional MokuDesk integration, independent of Media Manager's desktop entry."""

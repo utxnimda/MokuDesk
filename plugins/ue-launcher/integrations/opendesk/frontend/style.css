@@ -9,12 +9,12 @@ h2 { font-size: 17px; }
 code { font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button, input, select, textarea {
-  border: 1px solid var(--control-border); border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--control-border); border-radius: 9px; background: var(--surface);
 }
-button { padding: 6px 12px; cursor: pointer; }
+button { padding: 7px 13px; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, box-shadow .18s ease, transform .14s ease; }
 button:not(:disabled):hover { border-color: var(--accent); background: var(--accent-soft); }
-button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-button.primary:not(:disabled):hover { background: var(--accent-hover); }
+button.primary { background: var(--accent-gradient, var(--accent)); color: var(--on-accent); border-color: rgba(255, 255, 255, 0.28); font-weight: 600; box-shadow: 0 6px 18px var(--accent-glow, transparent); }
+button.primary:not(:disabled):hover { filter: brightness(1.06); transform: translateY(-1px); background: var(--accent-gradient, var(--accent-hover)); box-shadow: 0 8px 22px var(--accent-glow, transparent); }
 button:disabled { cursor: default; opacity: .52; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
@@ -30,7 +30,7 @@ summary { color: var(--accent); font-weight: 600; cursor: pointer; }
 details[open] > summary { margin-bottom: 12px; }
 .launcher { max-width: 1320px; margin: auto; display: grid; gap: 16px; }
 .workbench { display: grid; align-items: start; grid-template-columns: minmax(200px, .64fr) minmax(0, 2fr); gap: 16px; }
-.panel { min-width: 0; display: grid; gap: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 18px; }
+.panel { min-width: 0; display: grid; gap: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); backdrop-filter: blur(18px) saturate(150%); box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.24); padding: 18px; }
 .projects nav, .add-project, .discovery { display: grid; gap: 9px; min-width: 0; }
 .project-choice { display: grid; padding: 9px 11px; text-align: left; border-color: var(--border); }
 .project-choice[aria-current=true] { background: var(--accent-soft); border-color: var(--accent); }

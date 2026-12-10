@@ -309,13 +309,13 @@ pub fn scan_updates(
         }
     }
 
-    // 2. Dedicated local drop-in folder inside OpenDesk data root
+    // 2. Dedicated local drop-in folder inside MokuDesk data root
     let inbox = store.root.join("inbox");
     if seen_roots.insert(dir_dedup_key(&inbox)) {
         roots.push((inbox, "inbox", false, 2));
     }
 
-    // 3. Portable / sibling packages directory next to OpenDesk executable
+    // 3. Portable / sibling packages directory next to MokuDesk executable
     if let Some(dir) = exe_dir {
         let sibling = dir.join("packages");
         if seen_roots.insert(dir_dedup_key(&sibling)) {

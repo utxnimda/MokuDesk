@@ -1,1 +1,1 @@
-"""OpenDesk UE project launcher."""
+"""MokuDesk UE project launcher."""

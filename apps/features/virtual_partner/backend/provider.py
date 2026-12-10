@@ -152,7 +152,7 @@ class Connection(ApiProfiles):
 
     def select_source(self, source):
         if source not in ('private', 'shared'):
-            raise ProviderError('INVALID_SOURCE', '请选择伙伴专用连接或 OpenDesk 通用 AI。')
+            raise ProviderError('INVALID_SOURCE', '请选择伙伴专用连接或 MokuDesk 通用 AI。')
         with self._transaction() as state:
             if source == 'shared':
                 SharedAI().public()  # Confirm the host configuration is accessible before switching.

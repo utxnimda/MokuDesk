@@ -80,7 +80,6 @@ describe('shared companion menu panel', () => {
     const css = compileStyle({ source: descriptor.styles[0].content, filename: file.pathname, id: 'data-v-menu-test', scoped: true });
     expect(css.errors).toEqual([]);
     expect(css.code).toContain(':root[data-theme="dark"] .pet-menu-panel[data-v-menu-test]');
-    expect(css.code).toContain(':root[data-theme="graphite"] .pet-menu-panel[data-v-menu-test]');
-    expect(css.code).not.toMatch(/:root\[data-theme="(?:dark|graphite)"\]\s*\{/);
+    expect(css.code).not.toMatch(/:root\[data-theme="dark"\]\s*\{/);
   });
 });

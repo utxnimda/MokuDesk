@@ -96,14 +96,14 @@ mod tests {
         fn new() -> Self {
             let root =
                 std::env::temp_dir().join(format!("opendesk-portable-{}", uuid::Uuid::new_v4()));
-            fs::create_dir_all(root.join("run/OpenDesk")).unwrap();
+            fs::create_dir_all(root.join("run/MokuDesk")).unwrap();
             Self(root)
         }
         fn executable(&self) -> PathBuf {
-            self.0.join("run/OpenDesk/OpenDesk.exe")
+            self.0.join("run/MokuDesk/MokuDesk.exe")
         }
         fn marker(&self, value: &str) {
-            fs::write(self.0.join("run/OpenDesk").join(PORTABLE_MARKER), value).unwrap();
+            fs::write(self.0.join("run/MokuDesk").join(PORTABLE_MARKER), value).unwrap();
         }
     }
     impl Drop for Fixture {

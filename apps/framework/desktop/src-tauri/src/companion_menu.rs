@@ -69,7 +69,7 @@ impl MenuSession {
             .lock()
             .map_err(|_| "Companion menu state lock failed.")?;
         if state.generation >= MAX_GENERATION {
-            return Err("Companion menu generation limit reached; restart OpenDesk.".into());
+            return Err("Companion menu generation limit reached; restart MokuDesk.".into());
         }
         state.generation += 1;
         let context = MenuContext {

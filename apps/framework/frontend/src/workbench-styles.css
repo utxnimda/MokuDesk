@@ -228,17 +228,14 @@
 /* Anime / daydream: top navigation, soft color fields and original star motifs. */
 :root[data-ui-style="anime"] { --anime-edge: 24px; }
 :root[data-ui-style="anime"] .app-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 76px minmax(0, 1fr); background: radial-gradient(ellipse at 85% 10%,var(--accent-soft),transparent 60%), var(--bg); }
-:root[data-ui-style="anime"] .sidebar { display: grid; grid-template-columns: 172px minmax(0,1fr) auto; align-items: center; gap: 18px; padding: 0 var(--anime-edge); border-bottom: 1px solid var(--border); background: var(--surface); overflow: visible; }
+:root[data-ui-style="anime"] .sidebar { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 0 var(--anime-edge); border-bottom: 1px solid var(--border); background: var(--surface); overflow: visible; }
 :root[data-ui-style="anime"] .brand { padding: 0; gap: 9px; }
 :root[data-ui-style="anime"] .brand-mark { border-radius: 12px; background: transparent; border-color: transparent; transform: none; }
 :root[data-ui-style="anime"] .brand strong { font-size: 18px; letter-spacing: -.5px; }
 :root[data-ui-style="anime"] .brand div > span { font-size: 7px; letter-spacing: 1.2px; }
 :root[data-ui-style="anime"] .sidebar-rule, :root[data-ui-style="anime"] .navigation-label, :root[data-ui-style="anime"] .sidebar-note, :root[data-ui-style="anime"] .sidebar-version { display: none; }
-:root[data-ui-style="anime"] .sidebar-scroll { align-self: stretch; display: flex; align-items: center; gap: 0; padding: 4px 0 0; overflow-x: scroll; overflow-y: hidden; scrollbar-width: auto; min-width: 0; }
-:root[data-ui-style="anime"] .sidebar-scroll::-webkit-scrollbar { height: 4px; }
-:root[data-ui-style="anime"] .sidebar-scroll::-webkit-scrollbar-button { display: none; }
-:root[data-ui-style="anime"] .sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
-:root[data-ui-style="anime"] .sidebar-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb,var(--border) 90%,transparent); border-radius: 999px; }
+:root[data-ui-style="anime"] .sidebar-scroll { align-self: stretch; display: flex; align-items: center; gap: 0; padding: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; }
+:root[data-ui-style="anime"] .sidebar-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 :root[data-ui-style="anime"] .navigation { flex-direction: row; gap: 4px; flex-shrink: 0; }
 :root[data-ui-style="anime"] .module-nav-label + .navigation { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--border); }
 :root[data-ui-style="anime"] .nav-item { width: auto; min-height: 39px; padding: 9px 12px; border-radius: 10px; font-size: 11px; gap: 7px; white-space: nowrap; }
@@ -284,7 +281,7 @@
   :root[data-ui-style="web"] .brand { padding: 0 6px; gap: 8px; }
   :root[data-ui-style="cursor"] .app-shell { --sidebar-width: 170px; }
   :root[data-ui-style="anime"] { --anime-edge: 18px; }
-  :root[data-ui-style="anime"] .sidebar { grid-template-columns: 154px minmax(0,1fr) auto; gap: 10px; }
+  :root[data-ui-style="anime"] .sidebar { grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; }
   :root[data-ui-style="anime"] .nav-item { padding: 8px 10px; }
   :root[data-ui-style="anime"] .workspace-art { right: 7%; transform: translateY(-50%) scale(.9); }
 }
@@ -297,7 +294,7 @@
   :root[data-ui-style="web"] .main-content:not(.is-module-view) { padding: 20px 20px 0; }
   :root[data-ui-style="web"] .workspace-shortcut { flex-basis: 40%; }
   :root[data-ui-style="anime"] { --anime-edge: 14px; }
-  :root[data-ui-style="anime"] .sidebar { grid-template-columns: 145px minmax(0,1fr) auto; }
+  :root[data-ui-style="anime"] .sidebar { grid-template-columns: auto minmax(0,1fr) auto; }
   :root[data-ui-style="anime"] .workspace-art { right: 2%; opacity: .6; transform: translateY(-50%) scale(.78); }
   .workspace-module-grid { grid-template-columns: 1fr; }
 }

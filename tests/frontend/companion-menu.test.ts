@@ -35,8 +35,8 @@ describe('companion menu choices', () => {
   it('sends appearance edits without a stale pet snapshot and propagates pet write failures', async () => {
     const bridge = vi.fn().mockResolvedValue({});
     const host = createHostAdapter(bridge);
-    await host.saveAppearance({ schemaVersion: 1, theme: 'dark', uiStyle: 'codex', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } });
-    expect(bridge.mock.calls[0][1]).toEqual({ theme: 'dark', uiStyle: 'codex', closeToTray: true });
+    await host.saveAppearance({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } });
+    expect(bridge.mock.calls[0][1]).toEqual({ theme: 'dark', uiStyle: 'lumen', closeToTray: true });
     bridge.mockRejectedValueOnce('Settings locked');
     await expect(host.updateCompanion({ type: 'size', value: 200 })).rejects.toBe('Settings locked');
   });

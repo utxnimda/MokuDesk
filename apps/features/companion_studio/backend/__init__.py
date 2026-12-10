@@ -1,1 +1,1 @@
-"""Companion Studio backend package for OpenDesk."""
+"""Companion Studio backend package for MokuDesk."""

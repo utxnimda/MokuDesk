@@ -787,7 +787,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             response_buffer: Vec::new(),
             shutdown_sent: false,
         };
-        assert!(worker.request("demo.ping", json!({})).await.is_ok());
+        worker
+            .request_with_wait("demo.ping", json!({}), Duration::from_secs(30))
+            .await
+            .unwrap_or_else(|error| panic!("fixture worker startup ping failed: {}", error.message));
         (root, worker)
     }
 

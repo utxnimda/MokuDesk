@@ -31,16 +31,17 @@ describe('personalization behavior', () => {
 
   it('offers a settings preset for each style understood by module packages', () => {
     expect(UI_STYLE_PRESETS.map(({ id }) => id).sort()).toEqual([...SUPPORTED_UI_STYLES].sort());
-    expect(uiStylePreset('expedition')).toMatchObject({ label: '星图远征', theme: 'graphite' });
+    expect(UI_STYLE_PRESETS.map(({ id }) => id)).toEqual(['lumen', 'fractal']);
+    expect(uiStylePreset('lumen')).toMatchObject({ label: '虚幻炫光', theme: 'ocean' });
+    expect(uiStylePreset('fractal')).toMatchObject({ label: '分形深潜', theme: 'dark' });
   });
 
   it.each(UI_STYLE_PRESETS)('derives fixed, still module surfaces from the $id style', ({ id }) => {
-    const glass = id === 'glass';
     expect(surfaceEffects(id)).toEqual({
-      material: glass ? 'glass' : 'solid',
+      material: 'solid',
       transparency: 78,
       motion: 'off',
-      transparentBackground: glass,
+      transparentBackground: false,
     });
   });
 });

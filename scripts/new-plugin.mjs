@@ -1,4 +1,4 @@
-/** Scaffold a new architecture-compliant OpenDesk versioned module plugin. */
+/** Scaffold a new architecture-compliant MokuDesk versioned module plugin. */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root } from './environment.mjs';
@@ -120,7 +120,7 @@ onMounted(() => void loadState());
 </template>
 `, 'utf8');
 
-writeFileSync(join(targetDir, 'backend/__init__.py'), `"""${label} OpenDesk plugin backend."""\n`, 'utf8');
+writeFileSync(join(targetDir, 'backend/__init__.py'), `"""${label} MokuDesk plugin backend."""\n`, 'utf8');
 
 writeFileSync(join(targetDir, 'backend/service.py'), `"""Worker methods for ${moduleId}. Data stays inside OPENDESK_MODULE_DATA_DIR."""
 from __future__ import annotations

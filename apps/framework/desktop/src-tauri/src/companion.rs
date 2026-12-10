@@ -1,9 +1,255 @@
 //! The desktop companion is an owned auxiliary surface, not a separate process.
 use crate::personalization::{PetMode, PetSettings};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
+};
 use tauri::{Emitter, Manager};
 
 pub const LABEL: &str = "companion";
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HitRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl HitRect {
+    fn validate(&self) -> Result<(), String> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < 0.0
+            || self.height < 0.0
+            || self.width > 4096.0
+            || self.height > 4096.0
+        {
+            return Err("Invalid companion hit rectangle.".into());
+        }
+        Ok(())
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.width > 0.0
+            && self.height > 0.0
+            && x >= self.x
+            && x <= self.x + self.width
+            && y >= self.y
+            && y <= self.y + self.height
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanionHitMask {
+    pub window_width: f64,
+    pub window_height: f64,
+    pub cols: u16,
+    pub rows: u16,
+    pub bits: Vec<u8>,
+    #[serde(default)]
+    pub hover_rects: Vec<HitRect>,
+}
+
+impl CompanionHitMask {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.window_width.is_finite()
+            || !self.window_height.is_finite()
+            || self.window_width < 1.0
+            || self.window_height < 1.0
+            || self.window_width > 4096.0
+            || self.window_height > 4096.0
+        {
+            return Err("Invalid companion hit-mask dimensions.".into());
+        }
+        if self.cols == 0 || self.rows == 0 || self.cols > 128 || self.rows > 128 {
+            return Err("Invalid companion hit-mask resolution.".into());
+        }
+        let expected_bytes = (usize::from(self.cols) * usize::from(self.rows)).div_ceil(8);
+        if self.bits.len() != expected_bytes {
+            return Err("Companion hit-mask bitset length mismatch.".into());
+        }
+        if self.hover_rects.len() > 8 {
+            return Err("Too many companion hover rectangles.".into());
+        }
+        for rect in &self.hover_rects {
+            rect.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn contains_primary(&self, lx: f64, ly: f64) -> bool {
+        if !lx.is_finite()
+            || !ly.is_finite()
+            || lx < 0.0
+            || ly < 0.0
+            || lx >= self.window_width
+            || ly >= self.window_height
+        {
+            return false;
+        }
+        let col = ((lx / self.window_width) * f64::from(self.cols)).floor() as usize;
+        let row = ((ly / self.window_height) * f64::from(self.rows)).floor() as usize;
+        let col = col.min(usize::from(self.cols) - 1);
+        let row = row.min(usize::from(self.rows) - 1);
+        let idx = row * usize::from(self.cols) + col;
+        let byte = self.bits.get(idx / 8).copied().unwrap_or(0);
+        (byte & (1u8 << (idx % 8))) != 0
+    }
+
+    pub fn contains_hover_rect(&self, lx: f64, ly: f64) -> bool {
+        self.hover_rects.iter().any(|rect| rect.contains(lx, ly))
+    }
+}
+
+struct HitTestState {
+    mask: Mutex<Option<CompanionHitMask>>,
+    drag_grace_until: Mutex<Option<Instant>>,
+    loop_started: AtomicBool,
+}
+
+fn hit_test_state() -> &'static Arc<HitTestState> {
+    static STATE: OnceLock<Arc<HitTestState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Arc::new(HitTestState {
+            mask: Mutex::new(None),
+            drag_grace_until: Mutex::new(None),
+            loop_started: AtomicBool::new(false),
+        })
+    })
+}
+
+fn evaluate_hit(
+    mask: &CompanionHitMask,
+    lx: f64,
+    ly: f64,
+    now: Instant,
+    hover_until: &mut Option<Instant>,
+) -> bool {
+    if mask.contains_primary(lx, ly) {
+        *hover_until = Some(now + Duration::from_millis(450));
+        return true;
+    }
+    if hover_until.is_some_and(|until| now <= until) && mask.contains_hover_rect(lx, ly) {
+        *hover_until = Some(now + Duration::from_millis(450));
+        return true;
+    }
+    false
+}
+
+fn ensure_hit_test_loop(app: &tauri::AppHandle) {
+    let state = Arc::clone(hit_test_state());
+    if state.loop_started.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let mut last_ignored: Option<bool> = None;
+        let mut hover_until: Option<Instant> = None;
+        loop {
+            let Some(window) = handle.get_webview_window(LABEL) else {
+                last_ignored = None;
+                hover_until = None;
+                std::thread::sleep(Duration::from_millis(220));
+                continue;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                if last_ignored == Some(true) {
+                    let _ = window.set_ignore_cursor_events(false);
+                }
+                last_ignored = None;
+                hover_until = None;
+                std::thread::sleep(Duration::from_millis(180));
+                continue;
+            }
+            let now = Instant::now();
+            let in_drag_grace = state
+                .drag_grace_until
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .is_some_and(|until| now <= until);
+            if in_drag_grace {
+                if last_ignored != Some(false) {
+                    let _ = window.set_ignore_cursor_events(false);
+                    last_ignored = Some(false);
+                }
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
+            }
+            let mask = state.mask.lock().ok().and_then(|g| g.clone());
+            let Some(mask) = mask else {
+                if last_ignored != Some(false) {
+                    let _ = window.set_ignore_cursor_events(false);
+                    last_ignored = Some(false);
+                }
+                std::thread::sleep(Duration::from_millis(60));
+                continue;
+            };
+            let hit = (|| -> Option<bool> {
+                let cursor = window.cursor_position().ok()?;
+                let pos = window.outer_position().ok()?;
+                let scale = window.scale_factor().ok()?;
+                if !scale.is_finite() || scale <= 0.0 {
+                    return Some(true);
+                }
+                let lx = (cursor.x - f64::from(pos.x)) / scale;
+                let ly = (cursor.y - f64::from(pos.y)) / scale;
+                Some(evaluate_hit(&mask, lx, ly, now, &mut hover_until))
+            })()
+            .unwrap_or(false);
+            let next_ignore = !hit;
+            if last_ignored != Some(next_ignore) {
+                if window.set_ignore_cursor_events(next_ignore).is_ok() {
+                    last_ignored = Some(next_ignore);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(28));
+        }
+    });
+}
+
+pub fn set_hit_mask(
+    window: &tauri::WebviewWindow,
+    mask: Option<CompanionHitMask>,
+) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Only the companion surface may update its hit mask.".into());
+    }
+    if let Some(ref m) = mask {
+        m.validate()?;
+    }
+    let state = hit_test_state();
+    if let Ok(mut guard) = state.mask.lock() {
+        *guard = mask.clone();
+    }
+    if mask.is_none() {
+        let _ = window.set_ignore_cursor_events(false);
+    } else if let Some(ref m) = mask {
+        ensure_hit_test_loop(window.app_handle());
+        if let (Ok(cursor), Ok(pos), Ok(scale)) = (
+            window.cursor_position(),
+            window.outer_position(),
+            window.scale_factor(),
+        ) {
+            if scale.is_finite() && scale > 0.0 {
+                let lx = (cursor.x - f64::from(pos.x)) / scale;
+                let ly = (cursor.y - f64::from(pos.y)) / scale;
+                let hit = m.contains_primary(lx, ly);
+                let _ = window.set_ignore_cursor_events(!hit);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Positions and work areas are physical pixels; requested content size is logical.
 /// Keep an already-valid position exactly, including on monitors with negative origins.
@@ -96,6 +342,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
             .set_always_on_top(settings.always_on_top)
             .map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
+        ensure_hit_test_loop(app);
         window
             .emit("companion-visibility-changed", true)
             .map_err(|e| e.to_string())?;
@@ -141,6 +388,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
                 .map_err(|e| e.to_string())?;
         }
         window.show().map_err(|e| e.to_string())?;
+        ensure_hit_test_loop(app);
         Ok(())
     })();
     if position_result.is_err() {
@@ -151,7 +399,11 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
 
 pub fn hide(app: &tauri::AppHandle) -> Result<(), String> {
     crate::companion_menu::close(app, None)?;
+    if let Ok(mut guard) = hit_test_state().mask.lock() {
+        *guard = None;
+    }
     if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.set_ignore_cursor_events(false);
         window.hide().map_err(|e| e.to_string())?;
         window
             .emit("companion-visibility-changed", false)
@@ -164,6 +416,10 @@ pub fn start_drag(window: &tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != LABEL {
         return Err("Only the companion surface may start its own drag.".into());
     }
+    if let Ok(mut guard) = hit_test_state().drag_grace_until.lock() {
+        *guard = Some(Instant::now() + Duration::from_millis(450));
+    }
+    let _ = window.set_ignore_cursor_events(false);
     window.start_dragging().map_err(|e| e.to_string())
 }
 
@@ -297,5 +553,56 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn hit_mask_distinguishes_transparent_pixels_opaque_pixels_and_hover_toolbar() {
+        // 4x4 grid over 200x200 window; mark cell (2, 1) opaque (index 1*4 + 2 = 6 -> bit 6 of byte 0)
+        let mask = CompanionHitMask {
+            window_width: 200.0,
+            window_height: 200.0,
+            cols: 4,
+            rows: 4,
+            bits: vec![1u8 << 6, 0],
+            hover_rects: vec![HitRect {
+                x: 60.0,
+                y: 165.0,
+                width: 80.0,
+                height: 30.0,
+            }],
+        };
+        assert!(mask.validate().is_ok());
+
+        let t0 = Instant::now();
+        let mut hover_until = None;
+        // Transparent top-left passes through
+        assert!(!evaluate_hit(&mask, 10.0, 10.0, t0, &mut hover_until));
+        // Hidden toolbar area passes through when pet was not recently hovered
+        assert!(!evaluate_hit(&mask, 100.0, 180.0, t0, &mut hover_until));
+        // Opaque character pixel (col=2 -> x=120, row=1 -> y=70) captures input
+        assert!(evaluate_hit(&mask, 120.0, 70.0, t0, &mut hover_until));
+        // Sliding cursor down onto hover toolbar right after hovering pet keeps capturing
+        assert!(evaluate_hit(
+            &mask,
+            100.0,
+            180.0,
+            t0 + Duration::from_millis(120),
+            &mut hover_until
+        ));
+        // After hover grace expires, hidden toolbar area becomes click-through again
+        assert!(!evaluate_hit(
+            &mask,
+            100.0,
+            180.0,
+            t0 + Duration::from_secs(2),
+            &mut hover_until
+        ));
+
+        // Invalid bitset length is rejected
+        let bad = CompanionHitMask {
+            bits: vec![0],
+            ..mask
+        };
+        assert!(bad.validate().is_err());
     }
 }

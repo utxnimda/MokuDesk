@@ -1,10 +1,9 @@
 import type { SurfaceEffects, UIStyle } from '../../../module-sdk/src/index';
-export function surfaceEffects(style: UIStyle): SurfaceEffects {
-  const material = style === 'glass' ? 'glass' : 'solid';
+export function surfaceEffects(_style: UIStyle): SurfaceEffects {
   return {
-    material,
+    material: 'solid',
     transparency: 78,
     motion: 'off',
-    transparentBackground: material === 'glass',
+    transparentBackground: false,
   };
 }

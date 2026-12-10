@@ -189,7 +189,7 @@ npm run release:stage -- module program-index
 ```powershell
 .\scripts\module-smoke.ps1
 # 或指定待测宿主与fixture目录：
-.\scripts\module-smoke.ps1 -Executable .\dist\OpenDesk\OpenDesk.exe -Fixtures .\dist\module-fixtures
+.\scripts\module-smoke.ps1 -Executable .\dist\MokuDesk\MokuDesk.exe -Fixtures .\dist\module-fixtures
 ```
 
 脚本创建全新的 `.local/module-smoke/<时间戳-唯一后缀>` 框架数据根，清理子进程的源码/Python覆盖，以 Hidden 方式启动 `--module-smoke`，最多等待140秒，读取 `module-smoke-result.json` 并检查退出码以及本次数据根下无残留 module-worker。最后恢复调用者环境。超时只停止持有的本次进程对象，不停止其他正常应用或按名字杀进程。WebView2缓存不包含在框架数据根隔离保证中；只有实际运行后生成的结果才能证明桌面链路通过。
@@ -198,4 +198,4 @@ npm run release:stage -- module program-index
 
 ## 可选只读工具扩展（本地 0.19.0）
 
-宿主通过 `moduleTools:1` 宣告可选工具客户端，旧包可忽略。工具导出沿用已登记的短 RPC `tools.describe`，manifest 不增加未知字段；工具目录与参数严格校验。只读调用绑定当前运行实例、版本与摘要，调用方不能借此取得任意业务 RPC 或 shell。授权、扩展参数及分级审批见 [DSH × OpenDesk 页签操控链路](dsh-opendesk-automation-plan.md)，通用接口继续供剩余模块使用。
+宿主通过 `moduleTools:1` 宣告可选工具客户端，旧包可忽略。工具导出沿用已登记的短 RPC `tools.describe`，manifest 不增加未知字段；工具目录与参数严格校验。只读调用绑定当前运行实例、版本与摘要，调用方不能借此取得任意业务 RPC 或 shell。授权、扩展参数及分级审批见 [DSH × MokuDesk 页签操控链路](dsh-opendesk-automation-plan.md)，通用接口继续供剩余模块使用。

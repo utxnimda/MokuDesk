@@ -188,7 +188,7 @@ class CompanionStudioTests(unittest.TestCase):
         self.assertEqual(rematted['meta']['fps'], 8)
         self.assertEqual(rematted['meta']['frameCount'], 6)
 
-        # Export for OpenDesk Host CompanionStore installation
+        # Export for MokuDesk Host CompanionStore installation
         exported = self.svc.pet_export({'projectId': pid})
         export_dir = self.root / 'companion-exports' / exported['exportId']
         self.assertTrue((export_dir / 'manifest.json').is_file())

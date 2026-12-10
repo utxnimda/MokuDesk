@@ -1,11 +1,11 @@
 ---
 name: create-opendesk-plugin
-description: Scaffold, implement, register, test, and package a new OpenDesk versioned module plugin (.ndpkg). Use when creating a new OpenDesk tab/plugin, adding a module under apps/features, or guiding contributors through OpenDesk plugin development.
+description: Scaffold, implement, register, test, and package a new MokuDesk versioned module plugin (.ndpkg). Use when creating a new MokuDesk tab/plugin, adding a module under apps/features, or guiding contributors through MokuDesk plugin development.
 ---
 
-# Creating an OpenDesk Plugin
+# Creating an MokuDesk Plugin
 
-Use this workflow to build an independent, versioned `.ndpkg` plugin tab for OpenDesk.
+Use this workflow to build an independent, versioned `.ndpkg` plugin tab for MokuDesk.
 
 ## Quick Start Workflow
 
@@ -17,7 +17,7 @@ Copy and track this checklist:
 - [ ] Step 3: Build Vue frontend via `createModuleBridge()`
 - [ ] Step 4: Register in `scripts/distribution.mjs` and `config/distribution.json`
 - [ ] Step 5: Add unit tests and run architecture/type checks
-- [ ] Step 6: Build `.ndpkg` and verify in OpenDesk
+- [ ] Step 6: Build `.ndpkg` and verify in MokuDesk
 ```
 
 ### Step 1: Scaffold the Plugin
@@ -38,10 +38,14 @@ This creates `apps/features/<snake_id>/` with `manifest.json`, `frontend/`, `bac
 - Store secrets ONLY via `opendesk_worker.secrets.WindowsSecretStore` with a unique namespace (`opendesk.<module-id>`).
 - Reuse host Shared AI via `opendesk_worker.ai.SharedAI()` instead of duplicating LLM settings.
 
-### Step 3: Build Frontend (`frontend/`)
+### Step 3: Build Frontend (`frontend/`) & Match Host UI Style/Palettes
 
 - Boot through `createModuleBridge()` from `../../../framework/module-sdk/src/index` (optional capabilities: `{ petPortraits: true, companions: true }`).
-- Import `../../../framework/frontend/src/styles.css` and `../../../framework/module-sdk/src/surface.css` so all 9 OpenDesk themes and UI styles apply automatically.
+- Import `../../../framework/frontend/src/styles.css` (or `themes.css`) and `../../../framework/module-sdk/src/surface.css` so MokuDesk's UE5 Lumen (`lumen`) style and all palettes (`ocean`, `sakura`, `light`, `dark`) sync automatically.
+- **UI Style & Palette Matching Checklist (Check First on Every Create/Edit)**:
+  - Use `--bg-ambient` for root background, `--surface` + `backdrop-filter: blur(18px) saturate(150%)` + `12px–14px` rounded corners + subtle top specular bevel for cards/toolbars, and `--accent-gradient` / `--accent-glow` / `--on-accent` for primary buttons.
+  - Use ONLY documented semantic tokens (`--text`, `--muted`, `--border`, `--control-border`, `--surface-soft`, `--accent-soft`); never hardcode fixed hex backgrounds or undefined variables like `--text-muted`.
+  - Visually verify both bright (`ocean`/`sakura`) and dark (`dark`) palettes before packaging.
 - Never import `@tauri-apps/*` or read parent DOM.
 
 ### Step 4: Register for Packaging
@@ -61,7 +65,7 @@ npm run test:architecture
 npm run build:module -- <module-id>
 ```
 
-Output `.ndpkg` appears at `dist/modules/<module-id>/<version>/<module-id>-<version>.ndpkg`. Drop it into `%AppData%\net.nimda.opendesk\module-packages\inbox\` (or any configured scan directory) and OpenDesk will prompt one-click install & switch.
+Output `.ndpkg` appears at `dist/modules/<module-id>/<version>/<module-id>-<version>.ndpkg`. Drop it into `%AppData%\net.nimda.opendesk\module-packages\inbox\` (or any configured scan directory) and MokuDesk will prompt one-click install & switch.
 
 ## Additional Resources
 

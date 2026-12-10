@@ -1,4 +1,4 @@
-"""AI providers for Companion Studio: OpenDesk Shared AI API + Free Cloud/Open-Source Model Presets."""
+"""AI providers for Companion Studio: MokuDesk Shared AI API + Free Cloud/Open-Source Model Presets."""
 from __future__ import annotations
 
 import base64
@@ -248,7 +248,7 @@ def _download_media_url(url: str, cancelled: threading.Event, deadline: float, m
     base = f'{parsed.scheme}://{parsed.netloc}'
     path = (parsed.path or '/') + (f'?{parsed.query}' if parsed.query else '')
     status, _ctype, body = _http_request(
-        base, 'GET', path, {'User-Agent': 'OpenDesk-CompanionStudio/1.0', 'Accept': '*/*'}, None,
+        base, 'GET', path, {'User-Agent': 'MokuDesk-CompanionStudio/1.0', 'Accept': '*/*'}, None,
         cancelled, deadline, max_bytes=max_bytes,
     )
     if status != 200:
@@ -272,14 +272,14 @@ def _image_to_data_url(image_path: Path, *, max_side: int = 768, fmt: str = 'JPE
 
 
 def load_shared_ai_connection() -> tuple[str, str, str]:
-    """Read user's OpenDesk Shared AI OpenAI-compatible base_url, api_key, and optional saved model."""
+    """Read user's MokuDesk Shared AI OpenAI-compatible base_url, api_key, and optional saved model."""
     try:
         shared = SharedAI()
         pub = shared.public()
         if pub.get('provider') != 'api' or not pub.get('configured'):
             raise StudioProviderError(
                 'SHARED_AI_NOT_API',
-                '请先在 OpenDesk「设置 → 通用 AI」配置 OpenAI 兼容 API 地址与 Key。',
+                '请先在 MokuDesk「设置 → 通用 AI」配置 OpenAI 兼容 API 地址与 Key。',
             )
         with config_lock(shared._lock):
             state = shared._read()
@@ -343,7 +343,7 @@ def plan_action_with_shared_ai(
     text_model: str,
     cancelled: threading.Event,
 ) -> dict:
-    """Ask user's OpenDesk Shared AI model (vision if supported, graceful text fallback) to write a precision prompt."""
+    """Ask user's MokuDesk Shared AI model (vision if supported, graceful text fallback) to write a precision prompt."""
     fallback = build_default_prompts(action_id, action_hint, cols, rows, bg_mode)
     base_url, key, saved_model = load_shared_ai_connection()
     model = (text_model or saved_model).strip()
@@ -473,7 +473,7 @@ def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, dea
 
 
 def _build_multipart(fields: list[tuple[str, str]], file_field: tuple[str, str, str, bytes]) -> tuple[str, bytes]:
-    boundary = f'----OpenDeskStudio{uuid4().hex}'
+    boundary = f'----MokuDeskStudio{uuid4().hex}'
     parts: list[bytes] = []
     for name, value in fields:
         parts.append(

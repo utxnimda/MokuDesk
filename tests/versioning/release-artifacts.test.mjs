@@ -17,7 +17,7 @@ function fixture(action) {
 }
 
 test('release receipt accepts byte-identical artifacts and rejects same-size tampering', () => fixture((directory) => {
-  const path = join(directory, 'OpenDesk.exe');
+  const path = join(directory, 'MokuDesk.exe');
   writeFileSync(path, 'first');
   const receipt = inventory(directory);
   assert.doesNotThrow(() => assertInventory(inventory(directory), receipt));
@@ -26,14 +26,14 @@ test('release receipt accepts byte-identical artifacts and rejects same-size tam
 }));
 
 test('release receipt rejects an extra imported package in the portable tree', () => fixture((directory) => {
-  writeFileSync(join(directory, 'OpenDesk.exe'), 'app');
+  writeFileSync(join(directory, 'MokuDesk.exe'), 'app');
   const receipt = inventory(directory);
   writeFileSync(join(directory, 'user-import.ndpkg'), 'external');
   assert.throws(() => assertInventory(inventory(directory), receipt), /inventory changed/);
 }));
 
 test('release receipt rejects a missing runtime file', () => fixture((directory) => {
-  writeFileSync(join(directory, 'OpenDesk.exe'), 'app');
+  writeFileSync(join(directory, 'MokuDesk.exe'), 'app');
   const runtime = join(directory, 'opendesk-worker.exe');
   writeFileSync(runtime, 'runtime');
   const receipt = inventory(directory);

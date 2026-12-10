@@ -21,7 +21,6 @@ describe('package transport isolation', () => {
   });
   const appearances: Array<[Appearance, 'light' | 'dark']> = [
     ['light', 'light'], ['dark', 'dark'], ['sakura', 'light'], ['ocean', 'light'],
-    ['forest', 'light'], ['sand', 'light'], ['graphite', 'dark'],
   ];
   it('covers every supported appearance with an explicit protocol 1 base', () => {
     expect(appearances.map(([appearance]) => appearance)).toEqual([...SUPPORTED_APPEARANCES]);
@@ -30,7 +29,7 @@ describe('package transport isolation', () => {
     const identity = { moduleId: 'test-lab', version: '1.0.0', digest: 'digest', generation: 'new' };
     const fields = packageAppearance(appearance);
     expect(getBaseTheme(appearance)).toBe(theme);
-    expect(fields).toEqual({ theme, appearance, uiStyle: 'simple', surfaceEffects: DEFAULT_SURFACE_EFFECTS });
+    expect(fields).toEqual({ theme, appearance, uiStyle: 'lumen', surfaceEffects: DEFAULT_SURFACE_EFFECTS });
     // An installed protocol 1 SDK that only knows theme sees the correct base.
     const legacyFields = { theme: fields.theme };
     expect(isConnectMessage({ type: 'nimdadesk:connect', protocol: 1, identity, ...legacyFields }, 'new')).toBe(true);
@@ -58,9 +57,9 @@ describe('package transport isolation', () => {
       expect(resolveMessageAppearance(fields.theme, fields.appearance)).toBe(appearance);
     }
   });
-  it('falls back to simple for older hosts and unrecognized style fields', () => {
+  it('falls back to lumen for older hosts and unrecognized style fields', () => {
     for (const uiStyle of [undefined, null, 'future-style', '__proto__', {}, ['anime'], true, 1]) {
-      expect(resolveMessageUIStyle(uiStyle)).toBe('simple');
+      expect(resolveMessageUIStyle(uiStyle)).toBe('lumen');
     }
   });
   it('forwards only validated surface properties, never host wallpaper or local paths', () => {
@@ -68,9 +67,9 @@ describe('package transport isolation', () => {
       material: 'glass', transparency: 62, motion: 'subtle', transparentBackground: true,
       wallpaper: 'data:image/png;base64,private-image', assetPath: 'C:/private/wallpaper.png',
     } as SurfaceEffects;
-    const fields = packageAppearance('graphite', 'glass', effects);
+    const fields = packageAppearance('dark', 'lumen', effects);
     expect(fields).toEqual({
-      theme: 'dark', appearance: 'graphite', uiStyle: 'glass',
+      theme: 'dark', appearance: 'dark', uiStyle: 'lumen',
       surfaceEffects: { material: 'glass', transparency: 62, motion: 'subtle', transparentBackground: true },
     });
     expect(JSON.stringify(fields)).not.toContain('private');
@@ -194,9 +193,9 @@ describe('module appearance updates', () => {
   });
 
   it('applies handshake and live styles without replacing the module connection', async () => {
-    const { bridge, dataset, port } = connectBridge(packageAppearance('graphite', 'cursor'));
+    const { bridge, dataset, port } = connectBridge(packageAppearance('dark', 'lumen'));
     await bridge.ready;
-    expect(dataset).toMatchObject({ theme: 'graphite', uiStyle: 'cursor' });
+    expect(dataset).toMatchObject({ theme: 'dark', uiStyle: 'lumen' });
     for (const uiStyle of SUPPORTED_UI_STYLES) {
       port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('sakura', uiStyle) } });
       expect(dataset).toMatchObject({ theme: 'sakura', uiStyle });
@@ -208,35 +207,35 @@ describe('module appearance updates', () => {
     expect(port.close).toHaveBeenCalledOnce();
   });
 
-  it('uses simple for legacy updates and ignores invalid, stale or disposed updates', async () => {
+  it('uses lumen for legacy updates and ignores invalid, stale or disposed updates', async () => {
     const { bridge, dataset, port } = connectBridge({ theme: 'dark' });
     await bridge.ready;
-    expect(dataset).toMatchObject({ theme: 'dark', uiStyle: 'simple' });
-    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'light', appearance: 'ocean', uiStyle: 'web' } });
-    expect(dataset).toMatchObject({ theme: 'ocean', uiStyle: 'web' });
-    port.onmessage!({ data: { type: 'theme', generation: 'old', theme: 'dark', uiStyle: 'anime' } });
-    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'invalid', uiStyle: 'anime' } });
-    expect(dataset).toMatchObject({ theme: 'ocean', uiStyle: 'web' });
+    expect(dataset).toMatchObject({ theme: 'dark', uiStyle: 'lumen' });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'light', appearance: 'ocean', uiStyle: 'lumen' } });
+    expect(dataset).toMatchObject({ theme: 'ocean', uiStyle: 'lumen' });
+    port.onmessage!({ data: { type: 'theme', generation: 'old', theme: 'dark', uiStyle: 'lumen' } });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'invalid', uiStyle: 'lumen' } });
+    expect(dataset).toMatchObject({ theme: 'ocean', uiStyle: 'lumen' });
     port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'dark', uiStyle: 'unknown' } });
-    expect(dataset).toMatchObject({ theme: 'dark', uiStyle: 'simple' });
+    expect(dataset).toMatchObject({ theme: 'dark', uiStyle: 'lumen' });
     port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'light' } });
-    expect(dataset).toMatchObject({ theme: 'light', uiStyle: 'simple' });
+    expect(dataset).toMatchObject({ theme: 'light', uiStyle: 'lumen' });
     bridge.dispose();
-    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'dark', uiStyle: 'anime' } });
-    expect(dataset).toMatchObject({ theme: 'light', uiStyle: 'simple' });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'dark', uiStyle: 'lumen' } });
+    expect(dataset).toMatchObject({ theme: 'light', uiStyle: 'lumen' });
   });
 
   it('applies glass on the real bridge and restores opaque defaults for a legacy update', async () => {
     const effects: SurfaceEffects = { material: 'glass', transparency: 61, motion: 'subtle', transparentBackground: true };
-    const { bridge, dataset, properties, port } = connectBridge(packageAppearance('graphite', 'glass', effects));
+    const { bridge, dataset, properties, port } = connectBridge(packageAppearance('dark', 'lumen', effects));
     await bridge.ready;
-    expect(dataset).toEqual({ theme: 'graphite', uiStyle: 'glass', material: 'glass', motion: 'subtle', shellBackground: 'true' });
+    expect(dataset).toEqual({ theme: 'dark', uiStyle: 'lumen', material: 'glass', motion: 'subtle', shellBackground: 'true' });
     expect(properties.get('--glass-opacity')).toBe('61%');
-    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('ocean', 'web', { ...effects, transparency: 100, motion: 'off', transparentBackground: false }) } });
-    expect(dataset).toEqual({ theme: 'ocean', uiStyle: 'web', material: 'glass', motion: 'off', shellBackground: 'false' });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('ocean', 'lumen', { ...effects, transparency: 100, motion: 'off', transparentBackground: false }) } });
+    expect(dataset).toEqual({ theme: 'ocean', uiStyle: 'lumen', material: 'glass', motion: 'off', shellBackground: 'false' });
     expect(properties.get('--glass-opacity')).toBe('100%');
     port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'light' } });
-    expect(dataset).toEqual({ theme: 'light', uiStyle: 'simple', material: 'solid', motion: 'off', shellBackground: 'false' });
+    expect(dataset).toEqual({ theme: 'light', uiStyle: 'lumen', material: 'solid', motion: 'off', shellBackground: 'false' });
     expect(properties.get('--glass-opacity')).toBe('78%');
     expect(port.start).toHaveBeenCalledOnce();
     expect(port.postMessage).toHaveBeenCalledOnce();
@@ -248,12 +247,12 @@ describe('module appearance updates', () => {
     const { bridge, dataset, properties, port } = connectBridge({ theme: 'light' });
     await bridge.ready;
     const before = { ...dataset };
-    port.onmessage!({ data: { type: 'theme', generation: 'stale', ...packageAppearance('dark', 'glass', effects) } });
-    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'invalid', uiStyle: 'glass', surfaceEffects: effects } });
+    port.onmessage!({ data: { type: 'theme', generation: 'stale', ...packageAppearance('dark', 'lumen', effects) } });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'invalid', uiStyle: 'lumen', surfaceEffects: effects } });
     expect(dataset).toEqual(before);
     expect(properties.get('--glass-opacity')).toBe('78%');
     bridge.dispose();
-    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('dark', 'glass', effects) } });
+    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('dark', 'lumen', effects) } });
     expect(dataset).toEqual(before);
     expect(properties.get('--glass-opacity')).toBe('78%');
   });

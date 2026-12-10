@@ -4,7 +4,7 @@
   "description": "Owned companion surface; read preferences, update one pet field, open its menu and main UI, move or hide itself.",
   "windows": ["companion"],
   "permissions": [
-    "allow-settings-get", "allow-companion-list-custom", "allow-companion-hide", "allow-companion-start-drag", "allow-companion-get-state", "allow-companion-ready",
+    "allow-settings-get", "allow-companion-list-custom", "allow-companion-hide", "allow-companion-start-drag", "allow-companion-set-hit-mask", "allow-companion-get-state", "allow-companion-ready",
     "allow-companion-update", "allow-companion-open-main",
     "core:event:allow-listen", "core:event:allow-unlisten",
     "allow-companion-menu-show", "allow-companion-menu-close"

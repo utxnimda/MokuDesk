@@ -10,9 +10,11 @@ import type {
   SwitchVersionsResponse,
   SwitchVersionTarget,
 } from './packages';
-import type { Personalization, PetPreferenceChange } from './personalization';
-export type { Personalization, PetSettings } from './personalization';
+import type { CompanionStageConfig, Personalization, PetPreferenceChange } from './personalization';
+export type { CompanionStageConfig, Personalization, PetSettings } from './personalization';
 import type { CompanionModel } from '../companions/contracts';
+import type { CompanionHitMask } from '../companions/hit-mask';
+export type { CompanionHitMask } from '../companions/hit-mask';
 import type { Appearance, UIStyle } from '../../../module-sdk/src/index';
 import type { ModuleSurfaceOptions } from '../../../module-sdk/src/module-surface';
 
@@ -69,6 +71,7 @@ export interface HostAdapter {
   addPackageScanDir(): Promise<Settings>;
   removePackageScanDir(path: string): Promise<Settings>;
   selectCompanion(modelId: string | null): Promise<Settings>;
+  configureCompanion?(config: CompanionStageConfig): Promise<Settings>;
   listCustomCompanions?(): Promise<CompanionModel[]>;
   deleteCustomCompanion?(id: string): Promise<CompanionModel[]>;
   installCustomCompanionFromModule?(token: string, exportId: string): Promise<CompanionModel>;
@@ -83,6 +86,7 @@ export interface HostAdapter {
   showCompanion(): Promise<void>;
   hideCompanion(menuGeneration?: number): Promise<void>;
   startCompanionDrag(): Promise<void>;
+  setCompanionHitMask?(mask: CompanionHitMask | null): Promise<void>;
   getCompanionState(): Promise<{ visible: boolean }>;
   companionReady(modelId: string): Promise<void>;
   subscribeSettingsChanged(callback: () => void): Promise<() => void>;
@@ -91,6 +95,11 @@ export interface HostAdapter {
   callWorker<T>(method: string, params?: Record<string, unknown>): Promise<T>;
   stopWorker(): Promise<void>;
   frontendReady(): Promise<void>;
+  startWindowDrag?(): Promise<void>;
+  minimizeWindow?(): Promise<void>;
+  toggleMaximizeWindow?(): Promise<boolean>;
+  isWindowMaximized?(): Promise<boolean>;
+  closeWindow?(): Promise<void>;
   listPackages(): Promise<PackageCatalog>;
   importPackage(): Promise<PackageCatalog>;
   scanPackageUpdates(): Promise<PackageUpdatesScan>;
@@ -137,6 +146,7 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     addPackageScanDir: () => request('modules_add_scan_dir'),
     removePackageScanDir: (path) => request('modules_remove_scan_dir', { path }),
     selectCompanion: (modelId) => request('companion_select', { modelId }),
+    configureCompanion: (config) => request('companion_configure', { config }),
     listCustomCompanions: () => request('companion_list_custom'),
     deleteCustomCompanion: (id) => request('companion_delete_custom', { id }),
     installCustomCompanionFromModule: (token, exportId) => request('companion_install_from_module', { token, exportId }),
@@ -151,6 +161,7 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     showCompanion: () => request('companion_show'),
     hideCompanion: (menuGeneration) => request('companion_hide', menuGeneration === undefined ? undefined : { menuGeneration }),
     startCompanionDrag: () => request('companion_start_drag'),
+    setCompanionHitMask: (mask) => request('companion_set_hit_mask', { mask }),
     getCompanionState: () => request('companion_get_state'),
     companionReady: (modelId) => request('companion_ready', { modelId }),
     subscribeSettingsChanged: (callback) => events ? events('settings-changed', callback) : Promise.resolve(() => {}),
@@ -159,6 +170,11 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     callWorker: (method, params = {}) => request('worker_call', { method, params }),
     stopWorker: () => request('worker_stop'),
     frontendReady: () => request('frontend_ready'),
+    startWindowDrag: () => request('window_start_drag'),
+    minimizeWindow: () => request('window_minimize'),
+    toggleMaximizeWindow: () => request('window_toggle_maximize'),
+    isWindowMaximized: () => request('window_is_maximized'),
+    closeWindow: () => request('window_close'),
     listPackages: () => request('modules_list'),
     importPackage: () => request('modules_import'),
     scanPackageUpdates: () => request('modules_scan_updates'),

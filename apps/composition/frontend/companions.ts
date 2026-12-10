@@ -1,20 +1,25 @@
 import type { CompanionCatalog } from '../../framework/frontend/src/companions/contracts';
-import amuLoop from '../../features/companion/assets/amu-01/loop.png';
-import amuStill from '../../features/companion/assets/amu-01/still.png';
-import amuThinking from '../../features/companion/assets/amu-01/thinking.webm';
+import amuStill from '../../features/companion/assets/amu-moon/still.png';
+import amuIdle from '../../features/companion/assets/amu-moon/idle.png';
+import amuWave from '../../features/companion/assets/amu-moon/wave.png';
+import amuWorking from '../../features/companion/assets/amu-moon/thinking.png';
 
 export const companions: CompanionCatalog = Object.freeze({
-  defaultId: 'amu-01',
+  defaultId: 'amu-moon',
   models: Object.freeze([
     Object.freeze({
-      id: 'amu-01',
-      label: '阿沐',
-      description: '骑行时陪伴你，也可以在电脑前托腮思考片刻。',
-      assets: Object.freeze({ idle: amuLoop, still: amuStill, thinking: amuThinking }),
-      actionMediaTypes: Object.freeze({ thinking: 'video' }),
-      videoFrames: Object.freeze({ thinking: Object.freeze({ count: 145, fps: 24 }) }),
-      actionDurationsMs: Object.freeze({ thinking: 6042 }),
-      primaryAction: 'thinking',
+      id: 'amu-moon',
+      label: '星月 阿沐',
+      description: '待机呼吸歪头、点击挥手打招呼，还可在电脑前专注使用 AI 工作。',
+      assets: Object.freeze({
+        idle: amuIdle,
+        still: amuStill,
+        wave: amuWave,
+        thinking: amuWorking,
+      }),
+      actionDurationsMs: Object.freeze({ wave: 2158, thinking: 4000 }),
+      actionLabels: Object.freeze({ thinking: 'AI 工作' }),
+      primaryAction: 'wave',
     }),
   ]),
 });

@@ -1,9 +1,9 @@
 ---
-description: Core OpenDesk 3-layer architecture, security boundaries, and delivery rules
+description: Core MokuDesk 3-layer architecture, security boundaries, and delivery rules
 alwaysApply: true
 ---
 
-# OpenDesk Architecture Boundaries
+# MokuDesk Architecture Boundaries
 
 - **Dependency direction**: `apps/composition/` wires framework + features. `apps/framework/` MUST NEVER import from `apps/features/` or `plugins/`. Modules depend only on `apps/framework/module-sdk/`.
 - **Three-layer ownership**:

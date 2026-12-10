@@ -556,7 +556,7 @@ class BilibiliAccount:
                 'POST',
                 '/x/v3/fav/folder/add',
                 cookies=cookies,
-                form={'title': clean, 'intro': 'OpenDesk 虚拟伙伴自动收藏夹', 'privacy': 0, 'csrf': cookies['bili_jct']},
+                form={'title': clean, 'intro': 'MokuDesk 虚拟伙伴自动收藏夹', 'privacy': 0, 'csrf': cookies['bili_jct']},
                 referer='https://www.bilibili.com/',
             )
             if res['code'] != 0:

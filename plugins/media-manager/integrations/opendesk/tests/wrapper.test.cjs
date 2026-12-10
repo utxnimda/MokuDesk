@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Use the OpenDesk root's locked TypeScript dependency, including when this test
+// Use the MokuDesk root's locked TypeScript dependency, including when this test
 // is invoked from another working directory.
 const hostRoot = process.env.OPENDESK_TEST_ROOT || process.argv[2];
 let typescript;
@@ -13,7 +13,7 @@ try {
     paths: hostRoot ? [path.resolve(hostRoot)] : [__dirname, process.cwd()],
   }));
 } catch (error) {
-  throw new Error('Set OPENDESK_TEST_ROOT to an OpenDesk checkout with locked TypeScript installed.', { cause: error });
+  throw new Error('Set OPENDESK_TEST_ROOT to an MokuDesk checkout with locked TypeScript installed.', { cause: error });
 }
 const source = fs.readFileSync(path.join(__dirname, '../frontend/main.ts'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));

@@ -1,10 +1,11 @@
 # 宠物资源说明
 
-## 内置角色：阿沐（`amu-01`）
+## 内置角色：星月 阿沐（`amu-moon`）
 
-- **默认循环（`idle`）**：768×768 RGBA APNG（`loop.png`，80 帧、24 FPS、约 3.333333 秒骑行循环）与同画布静态图（`still.png`）。
-- **托腮思考（`thinking`）**：768×768 透明前景 VP9 WebM（`thinking.webm`，145 帧、24 FPS、约 6.042 秒，单次播放以 `ended` 结束）与透明首帧（`thinking-still.png`）。前景保留人物与桌椅设备，去除背景墙面与物体间隙。
-- 详细参数、离线复现命令与 SHA-256 见 [SOURCES.md](../apps/features/companion/assets/amu-01/SOURCES.md) 与 [thinking-SOURCES.md](../apps/features/companion/assets/amu-01/thinking-SOURCES.md)。原视频与大型无损母版均不进入源码仓库或安装包。
+- **默认循环（`idle`）**：384×384 RGBA 透明 APNG（`idle.png`，42 帧、12 FPS、3.486 秒待机呼吸与歪头循环）与同画布静态图（`still.png`）。
+- **挥手打招呼（`wave`）**：384×384 RGBA 透明 APNG（`wave.png`，26 帧、12 FPS、2.158 秒）。
+- **AI 工作（`thinking`）**：384×384 RGBA 透明 APNG（`thinking.png`，48 帧、12 FPS、4.000 秒无缝循环），由星月 阿沐参考图生成电脑前使用 AI 工作动作视频，经边缘连通抠图与全局去绿溢色封装。
+- 详细参数与 SHA-256 见 [SOURCES.md](../apps/features/companion/assets/amu-moon/SOURCES.md)。原视频与中间产物不进入源码仓库或安装包。
 
 ## 素材制作规范
 

@@ -32,6 +32,10 @@ const extraActions = computed(() => companionExtraActions(props.model));
 const primaryAction = computed(() => companionPrimaryAction(props.model));
 const selectedAction = computed(() => companionSelectedAction(props.model, props.actionMode));
 const labels = { still: '静静陪伴', sleep: '休息中', walk: '活动一下', wave: '挥手', thinking: '托腮思考', idle: '陪伴中' };
+function actionLabel(action: CompanionAction | 'still'): string {
+  if (action === 'still') return labels.still;
+  return props.model.actionLabels?.[action] ?? labels[action];
+}
 const video = ref<HTMLVideoElement | null>(null);
 const avatar = ref<HTMLButtonElement | null>(null);
 const frame = shallowRef<CompanionPlaybackFrame>({ generation: 0, modelId: props.model.id, ...companionFrame(props.model, 'idle', allowAnimation.value), media: 'image', phase: 'loading' });
@@ -41,8 +45,8 @@ const playback = createCompanionPlayback((value) => {
   frame.value = value;
 }, showSelectedMode);
 const source = computed(() => frame.value.source);
-const status = computed(() => frame.value.phase === 'failed' ? '资源加载失败' : frame.value.phase !== 'playing' && frame.value.action !== 'idle' && frame.value.action !== 'still' ? '正在准备动作' : labels[frame.value.action]);
-const interactionHint = computed(() => primaryAction.value && allowAnimation.value ? `点击${labels[primaryAction.value]}，可拖动` : '可拖动');
+const status = computed(() => frame.value.phase === 'failed' ? '资源加载失败' : frame.value.phase !== 'playing' && frame.value.action !== 'idle' && frame.value.action !== 'still' ? '正在准备动作' : actionLabel(frame.value.action));
+const interactionHint = computed(() => primaryAction.value && allowAnimation.value ? `点击${actionLabel(primaryAction.value)}，可拖动` : '可拖动');
 const dimensions = computed(() => ({ '--pet-size': companionSize(props.size) + 'px', '--pet-width': Math.max(240, companionSize(props.size) + 80) + 'px' }));
 const greetings = ['我在这里，慢慢来。', '今天也给自己留一点空间。', '一起把小事做好。'];
 let greetingIndex = 0;
@@ -153,8 +157,8 @@ onBeforeUnmount(() => { playback.dispose(); releaseVideo(); clearBubble(); point
     <div v-if="bubble" class="companion-bubble" role="status">{{ bubble }}</div>
     <button ref="avatar" class="companion-avatar" :aria-label="model.label + '，' + status + '；' + interactionHint" :title="model.label + ' · ' + interactionHint" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerEnd" @pointercancel="onPointerEnd" @click="onAvatarClick">
       <span v-if="frame.phase === 'failed'" class="companion-image-error" role="alert">{{ frame.error }}</span>
-      <video v-else-if="frame.media === 'video'" :key="frame.generation" ref="video" :src="source" :aria-label="model.label + ' · ' + labels[frame.action]" :data-playback="frame.generation" :data-source="source" muted playsinline preload="auto" @loadeddata="onMediaLoaded" @ended="onVideoEnded" @error="onMediaError" />
-      <img v-else :key="frame.generation" :src="source" :alt="model.label" :data-playback="frame.generation" :data-source="source" draggable="false" decoding="async" @load="onMediaLoaded" @error="onMediaError" />
+      <video v-else-if="frame.media === 'video'" :key="frame.generation" ref="video" :src="source" crossorigin="anonymous" :aria-label="model.label + ' · ' + labels[frame.action]" :data-playback="frame.generation" :data-source="source" muted playsinline preload="auto" @loadeddata="onMediaLoaded" @ended="onVideoEnded" @error="onMediaError" />
+      <img v-else :key="frame.generation" :src="source" crossorigin="anonymous" :alt="model.label" :data-playback="frame.generation" :data-source="source" draggable="false" decoding="async" @load="onMediaLoaded" @error="onMediaError" />
     </button>
     <div class="companion-toolbar" role="group" :aria-label="model.label + '的互动'">
       <button :aria-label="animated ? '暂停宠物动画' : '继续宠物动画'" :title="animated ? '暂停动画' : '播放动画'" :aria-pressed="!animated" :disabled="!canAnimate" @click="togglePause"><Pause v-if="animated" :size="14" /><Play v-else :size="14" /></button>

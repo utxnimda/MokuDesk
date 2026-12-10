@@ -123,7 +123,7 @@ def _request(path):
             try:
                 sock.settimeout(_remaining(deadline))
                 connection.request('GET', path, headers={
-                    'Accept': 'application/json', 'User-Agent': 'OpenDesk-VirtualPartner',
+                    'Accept': 'application/json', 'User-Agent': 'MokuDesk-VirtualPartner',
                     'Accept-Encoding': 'identity',
                 })
                 # Check the absolute deadline throughout headers, chunks and payload reads.

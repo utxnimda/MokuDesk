@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "theme": "system",
-  "uiStyle": "simple",
+  "theme": "ocean",
+  "uiStyle": "lumen",
   "closeToTray": true,
   "personalization": {
     "pet": {
@@ -11,7 +11,9 @@
       "size": 160,
       "alwaysOnTop": true,
       "animated": true,
-      "actionMode": "idle"
+      "actionMode": "idle",
+      "stageEnabled": true,
+      "stageAction": "thinking"
     }
   },
   "packageUpdates": {

@@ -1,7 +1,7 @@
 param([string]$Executable)
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-if (-not $Executable) { $Executable = Join-Path $projectRoot 'dist\OpenDesk\OpenDesk.exe' }
+if (-not $Executable) { $Executable = Join-Path $projectRoot 'dist\MokuDesk\MokuDesk.exe' }
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
 $runRoot = Join-Path $projectRoot ('.local\smoke\' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
