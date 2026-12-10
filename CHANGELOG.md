@@ -2,6 +2,13 @@
 
 <!-- Generated from config/version.json by scripts/version.mjs. Do not edit directly. -->
 
+## 1.1.0 — 2026-12-11
+
+通用 AI 支持手动配置 HTTP 或 SOCKS5 代理，樱月星光主题改为更清淡的配色。
+
+- **通用 AI 连接 0.2.0**（调整，`core.shared-ai`）：可为 OpenAI 兼容 API 单独指定代理。连接检测、模型列表和流式回复共用所选网络路径，代理失败时不会改用直连。
+- **外观与个性化 0.2.0**（调整，`core.personalization`）：调淡樱月星光在虚幻炫光和分形深潜中的背景、玻璃卡片及光晕，保留淡樱色点缀。
+
 ## 1.0.0 — 2026-12-10
 
 MokuDesk 首个公开开源版本：提供轻薄三层桌面工作台宿主、9 套界面风格与 8 款独立配色、透明桌宠与动态自定义桌宠注册、通用 AI 连接及本地 .ndpkg 模块自动扫描更新能力。

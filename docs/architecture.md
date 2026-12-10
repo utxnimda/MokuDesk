@@ -4,7 +4,7 @@
 
 宿主设置通过 `ai.settings.get/save` 读写共享连接。Rust 在启动宿主 worker、启动或恢复受管模块 worker 时显式传入绝对的 `OPENDESK_AI_CONFIG_DIR`。框架 Python 库 `opendesk_worker.ai.SharedAI` 管理设置、凭据引用与文本传输；消费者只组装本次所需消息，分别管理对话历史。该目录是受信任本地 worker 的配置接口，进程独立不构成权限沙箱。[通用 AI 使用说明](shared-ai.md)
 
-MokuDesk 保持稳定的内部应用数据目录标识 `net.nimda.opendesk` 与 `OPENDESK_*` 协议环境变量，以便所有独立模块包长期向后兼容。
+MokuDesk 保持稳定的内部应用数据目录标识 `net.nimda.opendesk` 与 `OPENDESK_*` 协议环境变量。通用 AI 直连配置沿用格式 1，显式代理配置使用格式 2。宿主检测、模型查询、对话及工坊共享请求使用同一传输层。工坊通过 `SharedAI.api_snapshot()` 在一次加锁读取中取得匹配的服务地址、凭据、模型与代理，仅限 worker 内使用。未升级的页签无法读取格式 2，避免绕过代理。
 
 ## 三层责任
 

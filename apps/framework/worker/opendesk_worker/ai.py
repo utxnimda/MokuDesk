@@ -1,6 +1,7 @@
 """Shared, user-selected AI connection. Only the host registers the settings writer."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ import opendesk_worker.ai_acp as ai_acp
 from .ai_errors import AiError
 from .ai_http import (
     API_TEST_CONNECT_TIMEOUT, API_TEST_TIMEOUT, MODEL_LIST_TIMEOUT, REPLY_TIMEOUT,
-    _base_url, _check_active, _check_key, _model, list_models_http, reply_http, request_body,
+    _base_url, _check_active, _check_key, _model, list_models_http, normalize_proxy_url, reply_http, request_body,
 )
 from .ai_storage import MISSING, config_lock, read_json, write_json
 from .protocol import ProtocolError
@@ -26,6 +27,15 @@ _DEFAULT = {
     'schemaVersion': 1, 'revision': None, 'provider': 'api',
     'baseUrl': 'https://api.openai.com/v1', 'model': '', 'credentialRef': None,
 }
+
+
+@dataclass(frozen=True)
+class ApiConnection:
+    """Worker-only snapshot for consumers with their own OpenAI-compatible endpoints."""
+    base_url: str
+    api_key: str = field(repr=False)
+    model: str
+    proxy_url: str
 
 
 def _agent_directory(value):
@@ -61,8 +71,17 @@ class SharedAI:
         if state is MISSING:
             return {**_DEFAULT, 'agentDirectories': empty_dirs}
         try:
-            if (not isinstance(state, dict) or set(state) - {'agentDirectories'} != set(_DEFAULT)
-                    or type(state['schemaVersion']) is not int or state['schemaVersion'] != 1
+            if (not isinstance(state, dict) or type(state.get('schemaVersion')) is not int
+                    or state['schemaVersion'] not in (1, 2)):
+                raise ValueError
+            # Old consumers must reject a proxied connection instead of silently going direct.
+            expected = set(_DEFAULT)
+            if state['schemaVersion'] == 2:
+                expected.add('proxyUrl')
+                proxy = state.get('proxyUrl')
+                if not proxy or normalize_proxy_url(proxy) != proxy:
+                    raise ValueError
+            if (set(state) - {'agentDirectories'} != expected
                     or state['provider'] not in PROVIDERS
                     or not isinstance(state['revision'], str) or not re.fullmatch('[a-f0-9]{32}', state['revision'])
                     or _base_url(state['baseUrl']) != state['baseUrl']):
@@ -90,6 +109,7 @@ class SharedAI:
         available = {provider: _acp_available(provider, directories) for provider in _AGENTS}
         provider = state['provider']
         return {'provider': provider, 'baseUrl': state['baseUrl'], 'model': state['model'],
+                'proxyUrl': state.get('proxyUrl', ''),
                 'hasKey': has_key, 'configured': has_key if provider == 'api' else available[provider],
                 'available': available, 'agentDirectories': directories}
 
@@ -99,10 +119,10 @@ class SharedAI:
 
     def save(self, params):
         if not isinstance(params, dict) or params.get('provider') not in PROVIDERS:
-            raise AiError('INVALID_PROVIDER', '请选择 API 直连、Cursor ACP 或 Codex ACP。')
+            raise AiError('INVALID_PROVIDER', '请选择 OpenAI 兼容 API、Cursor ACP 或 Codex ACP。')
         provider = params['provider']
         required = {'provider', 'baseUrl'} if provider == 'api' else {'provider'}
-        optional = {'apiKey', 'model'} if provider == 'api' else {'directory'}
+        optional = {'apiKey', 'model', 'proxyUrl'} if provider == 'api' else {'directory'}
         if not required <= set(params) <= required | optional:
             raise AiError('INVALID_PARAMS', '连接参数与选中的 AI 服务不匹配。')
         with config_lock(self._lock):
@@ -111,7 +131,8 @@ class SharedAI:
             new_ref = None
             if provider == 'api':
                 base_url = _base_url(params['baseUrl'])
-                raw_model = params.get('model')
+                proxy = normalize_proxy_url(params.get('proxyUrl', state.get('proxyUrl', '')))
+                raw_model = params.get('model', state['model'] if base_url == state['baseUrl'] else '')
                 if raw_model is None or (isinstance(raw_model, str) and not raw_model.strip()):
                     model = ''
                 else:
@@ -126,6 +147,11 @@ class SharedAI:
                 elif base_url != state['baseUrl'] or not self._vault.has(old_ref):
                     raise AiError('KEY_REQUIRED', '请为此 API 地址输入 Key。')
                 state.update(baseUrl=base_url, model=model, credentialRef=new_ref or old_ref)
+                if proxy:
+                    state.update(schemaVersion=2, proxyUrl=proxy)
+                else:
+                    state.pop('proxyUrl', None)
+                    state['schemaVersion'] = 1
             elif 'directory' in params:
                 state['agentDirectories'][provider] = _agent_directory(params['directory'])
             state.update(provider=provider, revision=uuid4().hex)
@@ -165,9 +191,17 @@ class SharedAI:
         except (SecretStoreError, OSError, AiError, ValueError):
             raise AiError('KEY_UNAVAILABLE', '无法读取通用 AI 的 Key，请重新保存。') from None
 
+    def api_snapshot(self) -> ApiConnection:
+        """Read the endpoint, proxy and matching secret under the same configuration lock."""
+        with config_lock(self._lock):
+            state = self._read()
+            if state['provider'] != 'api':
+                raise AiError('SHARED_AI_NOT_API', '请在「设置 → 通用 AI」选择 OpenAI 兼容 API。')
+            return ApiConnection(state['baseUrl'], self._read_api_key(state), state['model'], state.get('proxyUrl', ''))
+
     def test_api(self, params, cancelled=None) -> dict:
-        if not isinstance(params, dict) or not {'baseUrl'} <= set(params) <= {'baseUrl', 'apiKey'}:
-            raise AiError('INVALID_PARAMS', '检测参数无效，仅接受 API 基础地址和可选的 API Key。')
+        if not isinstance(params, dict) or not {'baseUrl'} <= set(params) <= {'baseUrl', 'apiKey', 'proxyUrl'}:
+            raise AiError('INVALID_PARAMS', '检测参数无效，仅接受 API 基础地址、API Key 和代理地址。')
         base_url = _base_url(params['baseUrl'])
         raw_key = params.get('apiKey')
         _check_key(raw_key)
@@ -175,15 +209,16 @@ class SharedAI:
         started = time.monotonic()
         deadline = started + API_TEST_TIMEOUT
         _check_active(stop, deadline, '连接可用性检测')
-        if raw_key:
+        with config_lock(self._lock):
+            state = self._read()
+            proxy = normalize_proxy_url(params.get('proxyUrl', state.get('proxyUrl', '')))
             key = raw_key
-        else:
-            with config_lock(self._lock):
-                state = self._read()
+            if not key:
                 if base_url != state['baseUrl'] or not self._vault.has(state['credentialRef']):
                     raise AiError('KEY_REQUIRED', '请为此 API 地址输入 Key 后再检测可用性。')
                 key = self._read_api_key(state)
-        models = list_models_http(base_url, key, stop, deadline, connect_timeout=API_TEST_CONNECT_TIMEOUT)
+        models = list_models_http(base_url, key, stop, deadline, connect_timeout=API_TEST_CONNECT_TIMEOUT,
+                                  proxy_url=proxy)
         latency_ms = max(1, int((time.monotonic() - started) * 1000))
         return {
             'ok': True,
@@ -203,7 +238,7 @@ class SharedAI:
                 return []
             base_url = state['baseUrl']
             key = self._read_api_key(state)
-        return list_models_http(base_url, key, stop, deadline)
+        return list_models_http(base_url, key, stop, deadline, proxy_url=state.get('proxyUrl', ''))
 
     def reply(self, messages, on_delta, cancelled, *, expected_target=None, model=None):
         deadline = time.monotonic() + REPLY_TIMEOUT
@@ -221,7 +256,8 @@ class SharedAI:
             else:
                 body = request_body(effective_model or state['provider'], messages)
         if state['provider'] == 'api':
-            return reply_http(state['baseUrl'], key, body, on_delta, cancelled, deadline)
+            return reply_http(state['baseUrl'], key, body, on_delta, cancelled, deadline,
+                              proxy_url=state.get('proxyUrl', ''))
         directory = state['agentDirectories'][state['provider']]
         if directory:
             return ai_acp.reply_acp(state['provider'], messages, on_delta, cancelled, directory=directory)

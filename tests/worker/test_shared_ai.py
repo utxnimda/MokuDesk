@@ -107,6 +107,74 @@ class SharedAiTests(unittest.TestCase):
         cleared = self.ai.save({'provider': 'cursor', 'directory': ' '})
         self.assertEqual(cleared['agentDirectories'], {'cursor': '', 'codex': codex_dir})
 
+    def test_proxy_probe_is_a_draft_and_saved_route_is_used_by_other_workers(self):
+        self.ai.save(dict(self.api, apiKey='fixture-secret'))
+        metadata = self.path / 'settings.json'
+        previous = metadata.read_bytes()
+        self.assertEqual(json.loads(previous)['schemaVersion'], 1)
+        self.assertNotIn('proxyUrl', json.loads(previous))
+        target = self.ai.target()
+        proxy = 'http://127.0.0.1:7890'
+        draft = {'baseUrl': self.api['baseUrl'], 'proxyUrl': proxy + '/'}
+        with patch('opendesk_worker.ai.list_models_http', return_value=['fixture']) as catalog:
+            self.assertTrue(self.ai.test_api(draft)['ok'])
+            self.assertEqual(catalog.call_args.kwargs['proxy_url'], proxy)
+            self.assertEqual(catalog.call_args.args[1], 'fixture-secret')
+            self.assertEqual(metadata.read_bytes(), previous)
+            self.assertEqual(self.ai.public()['proxyUrl'], '')
+            saved = self.ai.save(dict(draft, provider='api'))
+            self.assertEqual(saved['proxyUrl'], proxy)
+            self.assertEqual(saved['model'], 'fixture')
+            self.assertEqual(json.loads(metadata.read_bytes())['schemaVersion'], 2)
+            self.assertNotEqual(self.ai.target(), target)
+            self.assertEqual(len(self.vault.keys), 1)
+            other = SharedAI(self.path, vault=self.vault)
+            self.assertEqual(other.api_snapshot().proxy_url, proxy)
+            self.assertNotIn('fixture-secret', repr(other.api_snapshot()))
+            self.assertEqual(other.list_models(), ['fixture'])
+            self.assertEqual(catalog.call_args.kwargs['proxy_url'], proxy)
+            other.test_api({'baseUrl': self.api['baseUrl'], 'proxyUrl': ''})
+            self.assertEqual(catalog.call_args.kwargs['proxy_url'], '')
+            self.assertEqual(other.public()['proxyUrl'], proxy)
+        with patch('opendesk_worker.ai.reply_http', return_value='ok') as reply:
+            messages = [{'role': 'user', 'content': 'hello'}]
+            with self.assertRaises(AiError) as stale:
+                other.reply(messages, print, threading.Event(), expected_target=target)
+            self.assertEqual(stale.exception.code, 'CONNECTION_CHANGED')
+            reply.assert_not_called()
+            other.reply(messages, print, threading.Event())
+            self.assertEqual(reply.call_args.kwargs['proxy_url'], proxy)
+            self.assertNotIn(proxy.encode(), reply.call_args.args[2])
+        self.ai.save({'provider': 'cursor'})
+        with self.assertRaises(AiError):
+            other.api_snapshot()
+        self.assertEqual(self.ai.save(self.api)['proxyUrl'], proxy)
+        self.ai.save(dict(self.api, proxyUrl=''))
+        direct = json.loads(metadata.read_bytes())
+        self.assertNotIn('proxyUrl', direct)
+        self.assertEqual(direct['schemaVersion'], 1)
+        self.assertEqual(direct['credentialRef'], json.loads(previous)['credentialRef'])
+
+    def test_proxy_validation_precedes_key_rotation_and_malformed_routes_never_fall_back(self):
+        self.ai.save(dict(self.api, apiKey='old', proxyUrl='socks5://localhost:1080'))
+        metadata = self.path / 'settings.json'
+        old, keys = metadata.read_bytes(), self.vault.keys.copy()
+        with patch('opendesk_worker.ai.list_models_http') as request:
+            for url in ('http://user:password@host:8080', None, 'https://bad/path', '  '):
+                for action, params in ((self.ai.save, self.api), (self.ai.test_api, {'baseUrl': self.api['baseUrl']})):
+                    with self.assertRaises(AiError) as bad:
+                        action(dict(params, proxyUrl=url, apiKey='new'))
+                    self.assertEqual(bad.exception.code, 'INVALID_PROXY')
+                    self.assertNotIn('password', str(bad.exception))
+            self.assertEqual(metadata.read_bytes(), old)
+            self.assertEqual(self.vault.keys, keys)
+            for invalid in ({'proxyUrl': ''}, {'proxyUrl': 'not-a-proxy'}, {'schemaVersion': 1}):
+                metadata.write_text(json.dumps({**json.loads(old), **invalid}), encoding='utf8')
+                with self.assertRaises(AiError) as bad:
+                    self.ai.list_models()
+                self.assertEqual(bad.exception.code, 'CONFIG_FORMAT')
+            request.assert_not_called()
+
     def test_failed_rotation_and_future_format_cannot_replace_a_working_secret(self):
         self.ai.save(dict(self.api, apiKey='first'))
         metadata = self.path / 'settings.json'

@@ -705,15 +705,15 @@ class CompanionStudioService:
             prompt = plan['videoPrompt'] if engine == 'free_video' else plan['spritePrompt']
 
         if engine == 'shared_sprite':
-            base_url, api_key, saved_model = load_shared_ai_connection()
-            image_model = str(p.get('imageModel') or saved_model or '').strip()
+            api = load_shared_ai_connection()
+            image_model = str(p.get('imageModel') or api.model or '').strip()
             if not image_model:
                 raise StudioProviderError('IMAGE_MODEL_REQUIRED', '请先选择或填写用于生成动作精灵表的图像模型 ID（如 gpt-image-1 / gemini-2.5-flash-image）。')
             api_mode = str(p.get('apiMode') or 'edits')
             if api_mode not in ('edits', 'chat_image', 'generations'):
                 api_mode = 'edits'
             sheet = generate_sprite_image(
-                base_url=base_url, api_key=api_key, model=image_model,
+                base_url=api.base_url, api_key=api.api_key, model=image_model, proxy_url=api.proxy_url,
                 image_path=char_path, prompt=prompt, api_mode=api_mode,
                 cancelled=job.cancelled, on_progress=lambda m: set_step(m, 45),
             )

@@ -118,59 +118,60 @@
   color-scheme: light;
 }
 
+/* Use the same palette for the preview, module pages and the host's glass surfaces. */
 :root[data-theme="sakura"],
+:root[data-theme="sakura"][data-ui-style],
 [data-theme-preview="sakura"] {
-  --bg: #fbf2f7;
+  --bg: #f7f7f9;
   --bg-ambient:
-    radial-gradient(ellipse at 16% 14%, rgba(251, 207, 232, 0.56), transparent 54%),
-    radial-gradient(ellipse at 86% 20%, rgba(221, 214, 254, 0.50), transparent 52%),
-    radial-gradient(ellipse at 70% 88%, rgba(254, 215, 170, 0.30), transparent 46%),
-    linear-gradient(180deg, #fdf5f9 0%, #f7ebf3 100%);
-  --surface: rgba(255, 255, 255, 0.86);
-  --surface-soft: rgba(254, 247, 251, 0.86);
-  --text: #2a1f2d;
-  --muted: #5c4960;
-  --border: rgba(219, 39, 119, 0.20);
-  --control-border: rgba(190, 24, 93, 0.32);
-  --accent: #c0266e;
-  --accent-hover: #9d1757;
-  --accent-soft: rgba(219, 39, 119, 0.12);
-  --accent-gradient: linear-gradient(110deg, #db2777 0%, #8b5cf6 56%, #ec4899 100%);
-  --accent-glow: rgba(219, 39, 119, 0.28);
+    radial-gradient(ellipse at 16% 14%, rgba(248, 196, 210, 0.25), transparent 38%),
+    radial-gradient(ellipse at 86% 20%, rgba(208, 217, 239, 0.30), transparent 46%),
+    linear-gradient(180deg, #fdfcfc 0%, #f2f3f6 100%);
+  --surface: rgba(255, 255, 255, 0.90);
+  --surface-soft: rgba(248, 248, 250, 0.88);
+  --text: #282735;
+  --muted: #49495b;
+  --border: rgba(86, 84, 110, 0.20);
+  --control-border: rgba(86, 84, 110, 0.38);
+  --accent: #a3395e;
+  --accent-hover: #842747;
+  --accent-soft: rgba(198, 78, 115, 0.10);
+  --accent-gradient: linear-gradient(110deg, #ac3d62 0%, #954568 56%, #76507f 100%);
+  --accent-glow: rgba(166, 65, 97, 0.20);
   --on-accent: #ffffff;
-  --sidebar: #f6e7f0;
-  --sidebar-text: #453449;
-  --sidebar-active: rgba(219, 39, 119, 0.14);
+  --sidebar: #f5f5f8;
+  --sidebar-text: #393949;
+  --sidebar-active: var(--accent-soft);
   --hero-bg: rgba(255, 255, 255, 0.86);
-  --hero-line: rgba(236, 72, 153, 0.32);
-  --shadow: 0 12px 32px rgba(96, 32, 70, 0.08);
-  --selection: rgba(219, 39, 119, 0.24);
-  --art-back: #ec4899;
-  --art-small: #a78bfa;
-  --art-dot: #f472b6;
-  --sidebar-strong: #2a1f2d;
-  --sidebar-muted: #5c4960;
-  --sidebar-label: #5c4960;
-  --sidebar-line: rgba(219, 39, 119, 0.18);
-  --sidebar-hover: rgba(219, 39, 119, 0.10);
-  --sidebar-hover-text: #9d1757;
-  --sidebar-selected-text: #9d1757;
-  --sidebar-selected-border: rgba(219, 39, 119, 0.40);
-  --sidebar-arrow: #c0266e;
+  --hero-line: rgba(173, 80, 108, 0.24);
+  --shadow: 0 12px 32px rgba(42, 44, 72, 0.08);
+  --selection: rgba(198, 78, 115, 0.22);
+  --art-back: #cf708d;
+  --art-small: #9396bd;
+  --art-dot: #e6a4b7;
+  --sidebar-strong: var(--text);
+  --sidebar-muted: var(--muted);
+  --sidebar-label: var(--muted);
+  --sidebar-line: var(--border);
+  --sidebar-hover: rgba(198, 78, 115, 0.07);
+  --sidebar-hover-text: var(--accent-hover);
+  --sidebar-selected-text: var(--accent-hover);
+  --sidebar-selected-border: rgba(173, 80, 108, 0.40);
+  --sidebar-arrow: var(--accent);
   --brand-mark-bg: #ffffff;
-  --brand-mark-text: #c0266e;
-  --brand-mark-border: rgba(219, 39, 119, 0.30);
-  --sidebar-note-icon: #5c4960;
-  --sidebar-note-text: #5c4960;
-  --sidebar-note-arrow: #5c4960;
-  --sidebar-version-text: #5c4960;
-  --sidebar-version-muted: #5c4960;
-  --sidebar-strong-hover: #9d1757;
-  --sidebar-version-number: #9d1757;
+  --brand-mark-text: var(--accent);
+  --brand-mark-border: rgba(173, 80, 108, 0.30);
+  --sidebar-note-icon: var(--muted);
+  --sidebar-note-text: var(--muted);
+  --sidebar-note-arrow: var(--muted);
+  --sidebar-version-text: var(--muted);
+  --sidebar-version-muted: var(--muted);
+  --sidebar-strong-hover: var(--accent-hover);
+  --sidebar-version-number: var(--accent-hover);
   --sidebar-dirty: #b45309;
-  --focus: #c0266e;
-  --empty-icon: #c0266e;
-  --card-index: #9d1757;
+  --focus: var(--accent);
+  --empty-icon: var(--accent);
+  --card-index: var(--accent-hover);
   --secondary-bg: rgba(255, 255, 255, 0.90);
   color-scheme: light;
 }

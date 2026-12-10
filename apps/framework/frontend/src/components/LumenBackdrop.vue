@@ -25,11 +25,11 @@ const PALETTES: Record<Appearance, ShaderPalette> = {
     darkMode: 0,
   },
   sakura: {
-    baseA: [0.992, 0.948, 0.972],
-    baseB: [0.945, 0.910, 0.992],
-    ribbonA: [0.96, 0.50, 0.74],
-    ribbonB: [0.68, 0.52, 0.98],
-    warm: [1.0, 0.78, 0.62],
+    baseA: [0.995, 0.990, 0.986],
+    baseB: [0.94, 0.95, 0.97],
+    ribbonA: [0.99, 0.83, 0.86],
+    ribbonB: [0.81, 0.85, 0.94],
+    warm: [1.0, 0.95, 0.85],
     darkMode: 0,
   },
   light: {

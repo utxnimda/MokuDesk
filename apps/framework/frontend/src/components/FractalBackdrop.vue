@@ -49,14 +49,14 @@ const PALETTES: Record<Appearance, EyeOfGodPalette> = {
     jewelC: [0.24, 0.28, 0.84],   // cobalt indigo
     jewelD: [0.14, 0.76, 0.58],   // seafoam emerald
   },
-  // Sakura Eye: Deep Plum Midnight -> Cherry Rose -> Pearl Blush White -> Wisteria Violet -> Cyan Starlight
+  // Sakura Eye: slate and moonstone bands with a narrow cherry blossom accent.
   sakura: {
-    velvet: [0.072, 0.024, 0.115],
-    white:  [1.00, 0.955, 0.980],
-    jewelA: [0.92, 0.24, 0.56],   // vibrant sakura crimson-rose
-    jewelB: [0.58, 0.26, 0.92],   // royal wisteria violet
-    jewelC: [0.22, 0.18, 0.76],   // midnight periwinkle
-    jewelD: [0.06, 0.78, 0.82],   // contrasting turquoise star accent
+    velvet: [0.10, 0.12, 0.19],
+    white:  [1.00, 0.99, 0.98],
+    jewelA: [0.67, 0.80, 0.91],
+    jewelB: [0.48, 0.48, 0.72],
+    jewelC: [0.30, 0.38, 0.59],
+    jewelD: [0.91, 0.49, 0.61],
   },
   // Crisp Porcelain Eye: Deep Prussian -> Cobalt -> Pure White -> Jade Teal -> Amethyst
   light: {

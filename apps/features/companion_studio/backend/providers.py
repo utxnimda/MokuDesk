@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import ssl
 import threading
 import time
 from urllib.parse import urlsplit
@@ -16,9 +15,9 @@ from uuid import uuid4
 
 from PIL import Image
 
-from opendesk_worker.ai import SharedAI
+from opendesk_worker.ai import ApiConnection, SharedAI
 from opendesk_worker.ai_errors import AiError
-from opendesk_worker.ai_http import _base_url, _check_active, _check_key, _ResponseInput, list_models_http
+from opendesk_worker.ai_http import _base_url, _check_active, _check_key, _ResponseInput, api_connection, list_models_http
 from opendesk_worker.ai_storage import MISSING, config_lock, read_json, write_json
 from opendesk_worker.secrets import SecretStoreError, WindowsSecretStore
 
@@ -198,35 +197,34 @@ def _http_request(
     cancelled: threading.Event,
     deadline: float,
     max_bytes: int = MAX_IMAGE_WIRE,
+    *, proxy_url: str = '',
 ) -> tuple[int, str, bytes]:
     parsed = urlsplit(base_url)
-    transport = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
-    host = '127.0.0.1' if parsed.scheme == 'http' and parsed.hostname == 'localhost' else parsed.hostname
-    conn = transport(host, port=parsed.port, timeout=HTTP_CONNECT_TIMEOUT)
     check = lambda: _check_active(cancelled, deadline, action='模型生成')
     try:
         check()
-        conn.connect()
-        check()
-        full_path = parsed.path.rstrip('/') + path
-        conn.request(method, full_path, body, headers)
-        conn.sock.setblocking(False)
-        with http.client.HTTPResponse(_ResponseInput(conn.sock, check), method=method) as resp:
-            resp.begin()
+        with api_connection(base_url, connect_timeout=HTTP_CONNECT_TIMEOUT,
+                            proxy_url=proxy_url, check_active=check) as conn:
             check()
-            ctype = resp.getheader('Content-Type') or ''
-            chunks = []
-            total = 0
-            while True:
+            full_path = parsed.path.rstrip('/') + path
+            conn.request(method, full_path, body, headers)
+            conn.sock.setblocking(False)
+            with http.client.HTTPResponse(_ResponseInput(conn.sock, check), method=method) as resp:
+                resp.begin()
                 check()
-                part = resp.read(65536)
-                if not part:
-                    break
-                total += len(part)
-                if total > max_bytes:
-                    raise StudioProviderError('RESPONSE_TOO_LARGE', '上游返回的媒体体积超过安全上限。')
-                chunks.append(part)
-            return resp.status, ctype, b''.join(chunks)
+                ctype = resp.getheader('Content-Type') or ''
+                chunks = []
+                total = 0
+                while True:
+                    check()
+                    part = resp.read(65536)
+                    if not part:
+                        break
+                    total += len(part)
+                    if total > max_bytes:
+                        raise StudioProviderError('RESPONSE_TOO_LARGE', '上游返回的媒体体积超过安全上限。')
+                    chunks.append(part)
+                return resp.status, ctype, b''.join(chunks)
     except AiError as exc:
         raise StudioProviderError(exc.code, str(exc)) from None
     except StudioProviderError:
@@ -235,11 +233,10 @@ def _http_request(
         raise StudioProviderError('TIMEOUT', '连接模型服务超时，请稍后重试。') from None
     except (http.client.HTTPException, OSError) as exc:
         raise StudioProviderError('NETWORK', f'请求模型服务失败：{type(exc).__name__}') from None
-    finally:
-        conn.close()
 
 
-def _download_media_url(url: str, cancelled: threading.Event, deadline: float, max_bytes: int = MAX_VIDEO_WIRE) -> bytes:
+def _download_media_url(url: str, cancelled: threading.Event, deadline: float,
+                        max_bytes: int = MAX_VIDEO_WIRE, *, proxy_url: str = '') -> bytes:
     parsed = urlsplit(url)
     if parsed.scheme not in ('https', 'http') or not parsed.hostname:
         raise StudioProviderError('INVALID_MEDIA_URL', '模型返回的媒体链接格式无效。')
@@ -249,7 +246,7 @@ def _download_media_url(url: str, cancelled: threading.Event, deadline: float, m
     path = (parsed.path or '/') + (f'?{parsed.query}' if parsed.query else '')
     status, _ctype, body = _http_request(
         base, 'GET', path, {'User-Agent': 'MokuDesk-CompanionStudio/1.0', 'Accept': '*/*'}, None,
-        cancelled, deadline, max_bytes=max_bytes,
+        cancelled, deadline, max_bytes=max_bytes, proxy_url=proxy_url,
     )
     if status != 200:
         raise StudioProviderError('DOWNLOAD_FAILED', f'下载模型生成结果失败（HTTP {status}）。')
@@ -271,33 +268,21 @@ def _image_to_data_url(image_path: Path, *, max_side: int = 768, fmt: str = 'JPE
     return f'data:{mime};base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
 
 
-def load_shared_ai_connection() -> tuple[str, str, str]:
-    """Read user's MokuDesk Shared AI OpenAI-compatible base_url, api_key, and optional saved model."""
+def load_shared_ai_connection() -> ApiConnection:
     try:
-        shared = SharedAI()
-        pub = shared.public()
-        if pub.get('provider') != 'api' or not pub.get('configured'):
-            raise StudioProviderError(
-                'SHARED_AI_NOT_API',
-                '请先在 MokuDesk「设置 → 通用 AI」配置 OpenAI 兼容 API 地址与 Key。',
-            )
-        with config_lock(shared._lock):
-            state = shared._read()
-            key = shared._vault.load(state['credentialRef'])
-        return state['baseUrl'], key, state.get('model') or ''
-    except StudioProviderError:
-        raise
-    except (AiError, SecretStoreError) as exc:
-        raise StudioProviderError('SHARED_AI_ERROR', str(exc)) from None
+        return SharedAI().api_snapshot()
+    except AiError as exc:
+        raise StudioProviderError(exc.code, str(exc)) from None
 
 
 def list_shared_ai_models() -> dict:
-    base_url, key, saved_model = load_shared_ai_connection()
+    api = load_shared_ai_connection()
     try:
-        models = list_models_http(base_url, key, threading.Event(), time.monotonic() + 15)
+        models = list_models_http(api.base_url, api.api_key, threading.Event(), time.monotonic() + 15,
+                                  proxy_url=api.proxy_url)
     except AiError as exc:
         raise StudioProviderError(exc.code, str(exc)) from None
-    return {'baseUrl': base_url, 'savedModel': saved_model, 'models': models}
+    return {'baseUrl': api.base_url, 'savedModel': api.model, 'models': models}
 
 
 def build_default_prompts(action_id: str, action_hint: str, cols: int, rows: int, bg_mode: str) -> dict:
@@ -345,8 +330,8 @@ def plan_action_with_shared_ai(
 ) -> dict:
     """Ask user's MokuDesk Shared AI model (vision if supported, graceful text fallback) to write a precision prompt."""
     fallback = build_default_prompts(action_id, action_hint, cols, rows, bg_mode)
-    base_url, key, saved_model = load_shared_ai_connection()
-    model = (text_model or saved_model).strip()
+    api = load_shared_ai_connection()
+    model = (text_model or api.model).strip()
     if not model:
         return fallback
     preset = ACTION_PRESETS.get(action_id, ACTION_PRESETS['idle'])
@@ -381,11 +366,14 @@ def plan_action_with_shared_ai(
             'max_tokens': 1200,
         }).encode('utf-8')
         headers = {
-            'Authorization': f'Bearer {key}',
+            'Authorization': f'Bearer {api.api_key}',
             'Content-Type': 'application/json',
             'Accept': 'application/json',
         }
-        status, _ctype, body = _http_request(base_url, 'POST', '/chat/completions', headers, payload, cancelled, deadline, max_bytes=2 * 1024 * 1024)
+        status, _ctype, body = _http_request(
+            api.base_url, 'POST', '/chat/completions', headers, payload, cancelled, deadline,
+            max_bytes=2 * 1024 * 1024, proxy_url=api.proxy_url,
+        )
         if status != 200:
             raise StudioProviderError('PLAN_HTTP', f'HTTP {status}')
         parsed = json.loads(body.decode('utf-8', 'replace'))
@@ -397,10 +385,14 @@ def plan_action_with_shared_ai(
     raw_text = ''
     try:
         raw_text = call_chat(True)
-    except StudioProviderError:
+    except StudioProviderError as error:
+        if error.code != 'PLAN_HTTP':
+            raise
         try:
             raw_text = call_chat(False)
-        except StudioProviderError:
+        except StudioProviderError as error:
+            if error.code != 'PLAN_HTTP':
+                raise
             return fallback
 
     match = re.search(r'\{[\s\S]*\}', raw_text)
@@ -421,7 +413,8 @@ def plan_action_with_shared_ai(
     }
 
 
-def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, deadline: float) -> bytes:
+def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, deadline: float,
+                                   *, proxy_url: str = '') -> bytes:
     # Standard OpenAI /images/generations & /images/edits response: {"data": [{"b64_json": ...} | {"url": ...}]}
     data_list = parsed.get('data') or parsed.get('images')
     if isinstance(data_list, list) and data_list:
@@ -434,7 +427,7 @@ def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, dea
             if isinstance(url, str) and url:
                 if url.startswith('data:image/'):
                     return base64.b64decode(url.split(',', 1)[1])
-                return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE)
+                return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE, proxy_url=proxy_url)
 
     # Multimodal chat completion response (e.g. Gemini image / OpenRouter image output)
     choices = parsed.get('choices')
@@ -447,7 +440,7 @@ def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, dea
             if isinstance(url, str):
                 if url.startswith('data:image/'):
                     return base64.b64decode(url.split(',', 1)[1])
-                return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE)
+                return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE, proxy_url=proxy_url)
         content = msg.get('content')
         if isinstance(content, list):
             for part in content:
@@ -458,7 +451,7 @@ def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, dea
                     if url.startswith('data:image/'):
                         return base64.b64decode(url.split(',', 1)[1])
                     if url.startswith('http'):
-                        return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE)
+                        return _download_media_url(url, cancelled, deadline, max_bytes=MAX_IMAGE_WIRE, proxy_url=proxy_url)
                 if part.get('inline_data') and isinstance(part['inline_data'].get('data'), str):
                     return base64.b64decode(part['inline_data']['data'])
         if isinstance(content, str):
@@ -467,7 +460,7 @@ def _extract_image_bytes_from_json(parsed: dict, cancelled: threading.Event, dea
                 return base64.b64decode(re.sub(r'\s+', '', m_data.group(1)))
             m_url = re.search(r'https://[^\s)"\'>]+\.(?:png|jpg|jpeg|webp)(?:\?[^\s)"\'>]*)?', content, re.I)
             if m_url:
-                return _download_media_url(m_url.group(0), cancelled, deadline, max_bytes=MAX_IMAGE_WIRE)
+                return _download_media_url(m_url.group(0), cancelled, deadline, max_bytes=MAX_IMAGE_WIRE, proxy_url=proxy_url)
 
     raise StudioProviderError('IMAGE_MISSING', '模型已返回响应，但未包含可解析的图像数据，请确认所选模型支持生图或切换接口模式。')
 
@@ -497,6 +490,7 @@ def generate_sprite_image(
     prompt: str,
     api_mode: str,
     cancelled: threading.Event,
+    proxy_url: str = '',
     on_progress=None,
 ) -> Image.Image:
     """Generate a sprite sheet via OpenAI-compatible /images/edits, /chat/completions, or /images/generations."""
@@ -521,7 +515,7 @@ def generate_sprite_image(
             ('image', 'character.png', 'image/png', png_bytes),
         )
         headers = {**auth_headers, 'Content-Type': ctype}
-        status, resp_ct, raw = _http_request(base_url, 'POST', '/images/edits', headers, body, cancelled, deadline)
+        status, resp_ct, raw = _http_request(base_url, 'POST', '/images/edits', headers, body, cancelled, deadline, proxy_url=proxy_url)
     elif api_mode == 'chat_image':
         img_url = _image_to_data_url(image_path, max_side=768, fmt='PNG')
         payload = json.dumps({
@@ -535,7 +529,7 @@ def generate_sprite_image(
             }],
         }).encode('utf-8')
         headers = {**auth_headers, 'Content-Type': 'application/json'}
-        status, resp_ct, raw = _http_request(base_url, 'POST', '/chat/completions', headers, payload, cancelled, deadline)
+        status, resp_ct, raw = _http_request(base_url, 'POST', '/chat/completions', headers, payload, cancelled, deadline, proxy_url=proxy_url)
     else:
         payload = json.dumps({
             'model': model,
@@ -544,7 +538,7 @@ def generate_sprite_image(
             'size': '1024x1024',
         }).encode('utf-8')
         headers = {**auth_headers, 'Content-Type': 'application/json'}
-        status, resp_ct, raw = _http_request(base_url, 'POST', '/images/generations', headers, payload, cancelled, deadline)
+        status, resp_ct, raw = _http_request(base_url, 'POST', '/images/generations', headers, payload, cancelled, deadline, proxy_url=proxy_url)
 
     if status != 200:
         err_detail = ''
@@ -562,7 +556,7 @@ def generate_sprite_image(
         img_bytes = raw
     else:
         parsed = json.loads(raw.decode('utf-8', 'replace'))
-        img_bytes = _extract_image_bytes_from_json(parsed, cancelled, deadline)
+        img_bytes = _extract_image_bytes_from_json(parsed, cancelled, deadline, proxy_url=proxy_url)
 
     try:
         with Image.open(io.BytesIO(img_bytes)) as im:

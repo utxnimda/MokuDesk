@@ -4,14 +4,19 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
+from opendesk_worker.ai import ApiConnection
+from opendesk_worker.ai_errors import AiError
 
+from apps.features.companion_studio.backend import providers
 from apps.features.companion_studio.backend.imaging import (
     align_and_encode_apng,
     matte_frame,
@@ -94,6 +99,44 @@ class CompanionStudioTests(unittest.TestCase):
         self.assertEqual(fin['bytes'], len(raw))
         return uid
 
+    def test_shared_proxy_reaches_catalog_planning_image_and_credential_free_download(self):
+        api = ApiConnection('https://model.invalid/v1', 'fake-secret', 'test-model', 'http://localhost:7890')
+        image = self.root / 'test.png'
+        image.write_bytes(make_chroma_sprite_sheet())
+        stop = threading.Event()
+        url = 'https://cdn.invalid/image.png'
+        with patch.dict(os.environ, {'OPENDESK_AI_CONFIG_DIR': str(self.root / 'shared')}), \
+             patch.object(providers.SharedAI, 'api_snapshot', return_value=api), \
+             patch.object(providers, 'list_models_http', return_value=['test-model']) as catalog, \
+             patch.object(providers, '_http_request', side_effect=[
+                 (200, 'application/json', b'{"choices":[{"message":{"content":"{}"}}]}'),
+                 (200, 'application/json', json.dumps({'data': [{'url': url}]}).encode()),
+                 (200, 'image/png', image.read_bytes()),
+             ]) as request:
+            self.assertEqual(providers.list_shared_ai_models()['models'], ['test-model'])
+            self.assertEqual(catalog.call_args.kwargs['proxy_url'], api.proxy_url)
+            providers.plan_action_with_shared_ai(image, 'idle', '', 3, 2, 'green', '', stop)
+            providers.generate_sprite_image(base_url=api.base_url, api_key=api.api_key, model=api.model,
+                                            proxy_url=api.proxy_url, image_path=image, prompt='test',
+                                            api_mode='generations', cancelled=stop)
+            self.assertEqual([call.args[2] for call in request.call_args_list],
+                             ['/chat/completions', '/images/generations', '/image.png'])
+            for call in request.call_args_list:
+                self.assertEqual(call.kwargs['proxy_url'], api.proxy_url)
+            self.assertNotIn('Authorization', request.call_args.args[3])
+
+    def test_proxy_failure_does_not_silently_replace_planning_with_a_template(self):
+        api = ApiConnection('https://model.invalid', 'fake', 'test', 'socks5://localhost:1080')
+        image = self.root / 'test.png'
+        image.write_bytes(make_chroma_sprite_sheet())
+        with patch.object(providers, 'load_shared_ai_connection', return_value=api), \
+             patch.object(providers, 'api_connection', side_effect=AiError('API_PROXY', 'proxy failed')) as connect, \
+             self.assertRaises(providers.StudioProviderError) as failed:
+            providers.plan_action_with_shared_ai(image, 'idle', '', 3, 2, 'green', '', threading.Event())
+        self.assertEqual(failed.exception.code, 'API_PROXY')
+        connect.assert_called_once()
+        self.assertEqual(connect.call_args.kwargs['proxy_url'], api.proxy_url)
+
     def test_border_flood_fill_matting_preserves_interior_and_encodes_transparent_apng(self):
         sheet_bytes = make_chroma_sprite_sheet(3, 2, 128)
         with Image.open(io.BytesIO(sheet_bytes)) as sheet:
@@ -132,8 +175,9 @@ class CompanionStudioTests(unittest.TestCase):
 
         # Mock Shared AI sprite-sheet generation -> run async job -> poll to completion
         sheet_img = Image.open(io.BytesIO(make_chroma_sprite_sheet(3, 2, 128))).convert('RGBA')
-        with patch('apps.features.companion_studio.backend.service.load_shared_ai_connection', return_value=('https://api.example/v1', 'sk-test', 'gpt-image-1')), \
-             patch('apps.features.companion_studio.backend.service.generate_sprite_image', return_value=sheet_img):
+        api = ApiConnection('https://api.example/v1', 'sk-test', 'gpt-image-1', 'http://localhost:7890')
+        with patch('apps.features.companion_studio.backend.service.load_shared_ai_connection', return_value=api), \
+             patch('apps.features.companion_studio.backend.service.generate_sprite_image', return_value=sheet_img) as generate:
             started = self.svc.job_start({
                 'projectId': pid,
                 'actionId': 'idle',
@@ -154,6 +198,7 @@ class CompanionStudioTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertEqual(polled['status'], 'completed', polled.get('error'))
+            self.assertEqual(generate.call_args.kwargs['proxy_url'], api.proxy_url)
             self.assertEqual(polled['result']['meta']['frameCount'], 10)
 
         # Also generate a second action ('wave') via local sprite sheet upload

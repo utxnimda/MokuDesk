@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from .ai_errors import AiError
+from .ai_proxy import connect_tunnel, is_loopback, normalize_proxy_url
 
 
 def _base_url(value: str) -> str:
@@ -32,7 +33,7 @@ def _base_url(value: str) -> str:
         address = None
     if address is None and not re.fullmatch(r'[a-zA-Z0-9.-]+', host):
         raise invalid
-    if parsed.scheme == 'http' and not (host == 'localhost' or (address and address.is_loopback)):
+    if parsed.scheme == 'http' and not is_loopback(host):
         raise AiError('INVALID_ENDPOINT', '远程模型地址需要 HTTPS，本机回环地址可以使用 HTTP。')
     if '%' in host or not re.fullmatch(r'[/a-zA-Z0-9._~-]*', parsed.path) or any(p in ('.', '..') for p in parsed.path.split('/')):
         raise invalid
@@ -96,37 +97,58 @@ class _ResponseInput(io.RawIOBase):
 
 
 @contextmanager
-def _api_response(base_url, method, path, headers, check_active, body=None, connect_timeout=CONNECT_TIMEOUT):
-    parsed = urlsplit(base_url)
-    transport = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
-    host = '127.0.0.1' if parsed.scheme == 'http' and parsed.hostname == 'localhost' else parsed.hostname
-    connection = transport(host, port=parsed.port, timeout=connect_timeout)
+def api_connection(base_url, *, connect_timeout, proxy_url='', check_active=None):
+    """Yield a connected origin connection. Callers supply origin-form request paths."""
+    parsed = urlsplit(_base_url(base_url))
+    proxy = normalize_proxy_url(proxy_url)
+    host = '127.0.0.1' if parsed.scheme == 'http' and parsed.hostname.rstrip('.') == 'localhost' else parsed.hostname
+    if check_active:
+        check_active()
+    # An explicit port prevents http.client from parsing the last IPv6 field as a port.
+    if parsed.scheme == 'https':
+        context = ssl.create_default_context()
+        context.set_alpn_protocols(['http/1.1'])
+        connection = http.client.HTTPSConnection(host, parsed.port or 443, timeout=connect_timeout, context=context)
+    else:
+        connection = http.client.HTTPConnection(host, parsed.port or 80, timeout=connect_timeout)
     try:
-        check_active()
-        connection.connect()
-        check_active()
-        connection.request(method, parsed.path + path, body, headers)
-        connection.sock.setblocking(False)
-        with http.client.HTTPResponse(_ResponseInput(connection.sock, check_active), method=method) as response:
-            response.begin()
+        if parsed.scheme == 'https' and proxy and not is_loopback(host):
+            # A closed tunnel must never cause http.client to reconnect directly.
+            connection.auto_open = False
+            connection.sock = connect_tunnel(proxy, host, connection.port, connect_timeout, context, check_active)
+        else:
+            connection.connect()
+        if check_active:
             check_active()
-            if response.status in (401, 403):
-                raise AiError('API_HTTP', f'API Key 无效或没有访问权限（HTTP {response.status}），请检查密钥与余额。')
-            if response.status == 404:
-                raise AiError('API_HTTP', '服务商未找到此接口路径（HTTP 404），请检查 API 基础地址（例如是否需要 /v1）。')
-            if response.status == 429:
-                raise AiError('API_HTTP', '请求过于频繁或额度不足（HTTP 429），请检查账户配额或稍后重试。')
-            if response.status != 200:
-                raise AiError('API_HTTP', f'模型服务返回 HTTP {response.status}，请检查地址、Key 和账户权限。')
-            yield response
+        yield connection
+    finally:
+        connection.close()
+
+
+@contextmanager
+def _api_response(base_url, method, path, headers, check_active, body=None, connect_timeout=CONNECT_TIMEOUT, *, proxy_url=''):
+    try:
+        with api_connection(base_url, connect_timeout=connect_timeout, proxy_url=proxy_url, check_active=check_active) as connection:
+            connection.request(method, urlsplit(base_url).path.rstrip('/') + path, body, headers)
+            connection.sock.setblocking(False)
+            with http.client.HTTPResponse(_ResponseInput(connection.sock, check_active), method=method) as response:
+                response.begin()
+                check_active()
+                if response.status in (401, 403):
+                    raise AiError('API_HTTP', f'API Key 无效或没有访问权限（HTTP {response.status}），请检查密钥与余额。')
+                if response.status == 404:
+                    raise AiError('API_HTTP', '服务商未找到此接口路径（HTTP 404），请检查 API 基础地址（例如是否需要 /v1）。')
+                if response.status == 429:
+                    raise AiError('API_HTTP', '请求过于频繁或额度不足（HTTP 429），请检查账户配额或稍后重试。')
+                if response.status != 200:
+                    raise AiError('API_HTTP', f'模型服务返回 HTTP {response.status}，请检查地址、Key 和账户权限。')
+                yield response
     except TimeoutError:
         check_active()
         raise AiError('API_TIMEOUT', '连接模型服务超时，请检查网络后重试。') from None
     except (http.client.HTTPException, OSError):
         check_active()
         raise AiError('API_NETWORK', '未收到完整响应，请检查网络和模型服务。') from None
-    finally:
-        connection.close()
 
 
 def _events(response, cancelled, deadline):
@@ -209,19 +231,19 @@ def request_body(model, messages):
     return body
 
 
-def reply_http(base_url, key, body, on_delta, cancelled, deadline):
+def reply_http(base_url, key, body, on_delta, cancelled, deadline, *, proxy_url=''):
     headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + key}
     with _api_response(base_url, 'POST', '/chat/completions', headers,
-                       lambda: _check_active(cancelled, deadline), body) as response:
+                       lambda: _check_active(cancelled, deadline), body, proxy_url=proxy_url) as response:
         if response.headers.get_content_type() != 'text/event-stream':
             raise AiError('API_PROTOCOL', '此地址未返回 Chat Completions 流式响应。')
         return _receive(response, on_delta, cancelled, deadline)
 
 
-def list_models_http(base_url, key, cancelled, deadline, *, connect_timeout=CONNECT_TIMEOUT) -> list[str]:
+def list_models_http(base_url, key, cancelled, deadline, *, connect_timeout=CONNECT_TIMEOUT, proxy_url='') -> list[str]:
     headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + key}
     check = lambda: _check_active(cancelled, deadline, '模型列表查询')
-    with _api_response(base_url, 'GET', '/models', headers, check, connect_timeout=connect_timeout) as response:
+    with _api_response(base_url, 'GET', '/models', headers, check, connect_timeout=connect_timeout, proxy_url=proxy_url) as response:
         limit_err = AiError('API_LIMIT', '服务商返回的模型列表过大，请手动填写模型 ID。')
         if response.length is not None and response.length > MAX_MODELS_BYTES:
             raise limit_err
