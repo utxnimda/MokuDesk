@@ -133,7 +133,7 @@ class DoubanNetworkTest(unittest.TestCase):
         request = build.return_value.open.call_args.args[0]
         self.assertEqual(request.full_url, 'https://movie.douban.com/subject/1292052/')
         self.assertEqual(request.get_method(), 'GET')
-        self.assertIn('Nimda', request.get_header('User-agent'))
+        self.assertIn('MokuDesk', request.get_header('User-agent'))
         self.assertNotIn('Mozilla', request.get_header('User-agent'))
         self.assertIsNone(request.get_header('Cookie'))
         self.assertIsNone(request.get_header('Authorization'))

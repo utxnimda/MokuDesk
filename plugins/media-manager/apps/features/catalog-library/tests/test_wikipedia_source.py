@@ -212,7 +212,7 @@ class WikipediaNetworkTest(unittest.TestCase):
         self.assertEqual(parsed.netloc, "zh.wikipedia.org")
         self.assertEqual(parsed.path, "/w/api.php")
         self.assertEqual(parse_qs(parsed.query)["action"], ["query"])
-        self.assertIn("Nimda", request.get_header("User-agent"))
+        self.assertIn("MokuDesk", request.get_header("User-agent"))
         self.assertIsInstance(build.call_args.args[0], wiki._NoRedirects)
 
     def test_redirect_rejected(self):
