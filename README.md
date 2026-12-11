@@ -5,7 +5,7 @@
 
 面向 Windows 的本地化、版本化桌面工具台框架（**Tauri 2 + Vue 3 / TypeScript + Python Worker**）。宿主只负责窗口、主题、通用 AI、透明桌面宠物与 `.ndpkg` 生命周期，业务能力作为独立版本化模块按需插拔。
 
-> 当前版本：**`v1.0.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
+> 当前版本：**`v1.2.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
 
 ---
 

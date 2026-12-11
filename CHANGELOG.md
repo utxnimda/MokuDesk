@@ -2,6 +2,14 @@
 
 <!-- Generated from config/version.json by scripts/version.mjs. Do not edit directly. -->
 
+## 1.2.0 — 2026-12-11
+
+星月 阿沐新增 3D 吃饭与用电脑循环动图及透明度滑块，新增深度磨砂玻璃、5 款动态 3D/4D 图形与纯净背景全屏展示，升级模块 SDK 外观协商与纯 CSS 共享视觉套件并退役旧测试模块。
+
+- **透明桌面宠物 0.2.0**（调整，`core.companion`）：默认角色星月 阿沐新增 3D 质感吃饭（eat）与新版用电脑（thinking）透明循环动图；新增 25%–100% 连续拖动透明度滑块并修复右键菜单按钮裁切与透字。
+- **外观与个性化 0.3.0**（调整，`core.personalization`）：新增可叠加在全部配色之上的深度磨砂玻璃开关，推出 5 款实时 3D/4D 动态图形（星轨星盘、莫比乌斯结、极光音律、星云漩涡、四维超立方），支持角色避让微缩角标与纯净背景全屏展示。
+- **页签包与版本管理 0.2.0**（调整，`core.module-packages`）：在 @opendesk/module-sdk 新增 bridge.host.appearance 外观协商（支持透出宿主 WebGL2 动态背景）与零框架依赖纯 CSS lumen-kit.css 套件，并退役移除 test-lab 与旧测试脚本。
+
 ## 1.1.0 — 2026-12-11
 
 通用 AI 支持手动配置 HTTP 或 SOCKS5 代理，樱月星光主题改为更清淡的配色。
