@@ -53,7 +53,7 @@ SVN 数据统一放在仓库的 Manager/MokuDesk 下，每个插件使用独立�
 
 规范环境变量为 MEDIA_MANAGER_APPLICATION_ROOT / MEDIA_MANAGER_WORKSPACE_ROOT；旧 NIMDA_* 仅在规范名缺失时读取，同时配置不同路径会报错。新启动配置不存在才查旧 nimda-desktop.yaml；存在但损坏或版本未知时拒绝加载。新构建 Python 使用 OPENDESK_MEDIA_MANAGER_PYTHON 或 .local/dev.json 的 mediaManagerPython，旧键仍可兼容。
 
-嵌入页签、弹出窗口和独立 EXE 的区别及建议见[应用接入与展示模式](application-modes.md)。本轮审查的修复范围见[作品管理器代码审查](media-manager-review.md)。
+嵌入页签、弹出窗口和独立 EXE 的区别及建议见[应用接入与展示模式](application-modes.md)。
 
 ## 本机运行与公开分发
 

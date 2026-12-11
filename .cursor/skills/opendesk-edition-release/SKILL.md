@@ -26,7 +26,7 @@ disable-model-invocation: true
 - [ ] Step 5: 干净构建：npm run build 与 npm run plugin:ops -- build --id <id>
 - [ ] Step 6: 隔离暂存：npm run plugin:ops -- stage --target app 与 npm run plugin:ops -- stage --target module --id <id>
 - [ ] Step 7: 打注解标签（v<ver> 与 modules/<id>/v<ver>）并原子推送，使用 gh release create --verify-tag 发布
-- [ ] Step 8: 远端回下全部附件到全新临时目录逐字节核验 SHA-256，更新 docs/downloads.md 与 docs/verification.md
+- [ ] Step 8: 远端回下全部附件到全新临时目录逐字节核验 SHA-256，更新 docs/downloads.md
 ```
 
 ## 硬性约束

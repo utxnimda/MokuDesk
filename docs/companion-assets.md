@@ -1,26 +1,43 @@
-# 宠物资源说明
+# 桌宠资源与「桌宠工坊」说明
 
-## 内置角色：星月 阿沐（`amu-moon`）
+## 1. 内置角色：星月 阿沐（`amu-moon`）
 
-- **默认循环（`idle`）**：384×384 RGBA 透明 APNG（`idle.png`，42 帧、12 FPS、3.486 秒待机呼吸与歪头循环）与同画布静态图（`still.png`）。
-- **挥手打招呼（`wave`）**：384×384 RGBA 透明 APNG（`wave.png`，26 帧、12 FPS、2.158 秒）。
-- **AI 工作（`thinking`）**：384×384 RGBA 透明 APNG（`thinking.png`，48 帧、12 FPS、4.000 秒无缝循环），由星月 阿沐参考图生成电脑前使用 AI 工作动作视频，经边缘连通抠图与全局去绿溢色封装。
-- 详细参数与 SHA-256 见 [SOURCES.md](../apps/features/companion/assets/amu-moon/SOURCES.md)。原视频与中间产物不进入源码仓库或安装包。
+所有动作统一为 `384×384` RGBA 透明 APNG，共享同一包围盒与脚底基线（切换零抖动）：
 
-## 素材制作规范
+- **待机循环（`idle`）**：`idle.png`（42 帧、12 FPS）及静态图 `still.png`。
+- **挥手打招呼（`wave`）**：`wave.png`（26 帧、12 FPS）。
+- **AI 工作 / 用电脑（`thinking`）**：`thinking.png`（48 帧、12 FPS、4.0s 无缝循环）。
+- **开心吃饭（`eat`）**：`eat.png`（48 帧、12 FPS、4.0s 无缝循环）。
 
-1. 核对角色构图、动作区间、源帧率与循环要求；基础 `still` 与 `idle` 必需，其他额外动作（`walk` / `wave` / `sleep` / `thinking`）仅在独立素材实际存在时显示入口，不得用已有循环冒充多动作。
-2. 同角色所有动作与静态图共享同一联合包围盒与贴底基线，确保暂停与点击互动切换时无像素跳动。
-3. 透明 APNG 使用 Pillow 封装时必设 `disposal=1`（`APNG_DISPOSE_OP_BACKGROUND`）与 `blend=0`，并在棋盘底、浅色底、深色底以及 96 / 160 / 256 px 真实尺寸下核验边缘。
-4. 源码遵循仓库根 `LICENSE`（MIT）；人物立绘与动图素材版权归原作者所有，未经授权不得单独提取作商业再分发。
+> 详细帧区间与 SHA-256 见 [SOURCES.md](../apps/features/companion/assets/amu-moon/SOURCES.md)；原始视频与中间帧不进入 Git。
 
-## 动态自定义桌宠与「桌宠工坊」（`companion-studio`）
+---
 
-宿主提供 `<data_root>/companions/<custom-id>/` 动态自定义桌宠目录与只读回环随机 nonce 资源服务，主界面、独立桌面宠物窗和右键菜单窗在 `companions-changed` 事件下实时同步加载，无需重编译宿主。
+## 2. 透明素材制作硬规范
 
-独立页签包 **`companion-studio`（「桌宠工坊」）**（`apps/features/companion_studio`）通过模块 SDK 可选 `companions` 能力与宿主交互，支持将一张角色立绘经由：
-1. **通用 AI API**（复用宿主已配置 API，可选视觉模型先写分镜提示词，再生成动作精灵表）；
-2. **免费开源模型渠道**（智谱 `cogvideox-flash` / `cogview-3-flash`、硅基流动 `FLUX.1-schnell` / `Kolors` / `Wan2.1-I2V`、魔搭及自定义兼容接口，Key 由独立 Windows DPAPI 命名空间托管）；
-3. **本地参考视频 / 精灵表直转**（系统 `ffmpeg` 解帧 + 纯 Pillow 边缘连通抠图、脚底基线对齐与 `disposal=1` 透明 APNG 封装）。
+- **必需与可选动作**
+  - `still.png` 与 `idle.png` 必需；额外动作必须有独立素材文件，禁止复用同一文件冒充多动作。
+- **APNG 透明封装参数**
+  - 使用 Pillow 封装必须设置 `disposal=1`（`APNG_DISPOSE_OP_BACKGROUND`）与 `blend=0`。
+  - 误用 `disposal=2` 会导致透明帧残影或跳帧。
+- **多底色与多尺寸验收**
+  - 交付前须在棋盘底、浅色底、深色底以及 `96 / 160 / 256 px` 实际尺寸下检查边缘溢色。
+- **版权边界**
+  - 源码按仓库 MIT 许可开源；内置人物立绘与动图仅限本项目演示与个人本地使用，禁作商业提取。
 
-生成后支持在棋盘格/浅/深三种底色和 96/160/256 px 真实尺寸下验收、零 AI 成本重新调整抠图参数与帧率，并一键注册到 MokuDesk 桌宠列表。
+---
+
+## 3. 动态自定义桌宠与「桌宠工坊」（`companion-studio`）
+
+宿主监听 `<data_root>/companions/<custom-id>/` 并提供只读回环 nonce 资源服务，注册后主工作台、桌面悬浮窗与右键菜单实时同步换人，无需重启宿主。
+
+独立页签 **`companion-studio`** 支持 3 种制作方式：
+
+- **通用 AI API 生成**
+  - 复用宿主通用 AI 连接，可选视觉模型先写分镜提示词再生成动作精灵表。
+- **免费开源模型渠道**
+  - 支持智谱 `cogvideox-flash`、硅基流动 `FLUX.1-schnell / Wan2.1-I2V`、魔搭及自定义兼容接口。
+  - 渠道 API Key 由独立 Windows DPAPI 命名空间加密托管。
+- **本地参考视频 / 精灵表直转**
+  - 调用系统 `ffmpeg` 解帧，通过纯 Pillow 边缘连通抠图、去溢色、基线对齐直接封装透明 APNG。
+  - 支持零 AI 成本实时重调色差容差、羽化与帧率，一键注册到 MokuDesk 桌宠列表。

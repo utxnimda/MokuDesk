@@ -1,6 +1,6 @@
 # MokuDesk 发布手册
 
-本手册描述可重复执行的公开交付流程。实际发布版本、下载地址及校验结果分别记录在 [下载索引](downloads.md) 和 [验证记录](verification.md)。版本规则见 [版本维护](versioning.md)，包格式见 [模块包契约](module-packages.md)。
+本手册描述可重复执行的公开交付流程。实际发布版本、下载地址及校验结果统一记录在 [下载索引](downloads.md)。版本规则见 [版本维护](versioning.md)，包格式见 [模块包契约](module-packages.md)。
 
 ## 1. 公开范围以白名单为准
 
@@ -74,4 +74,4 @@ gh release create $appTag @appFiles --repo $releaseRepo --verify-tag --title 'Mo
 
 ## 5. 远端回下核验与更新索引
 
-发布后将全部远端附件下载到全新本地临时目录，逐一核对字节大小与 SHA-256 与暂存清单一致，再更新 `docs/downloads.md` 与 `docs/verification.md` 并单独提交推送（不移动已发布标签）。
+发布后将全部远端附件下载到全新本地临时目录，逐一核对字节大小与 SHA-256 与暂存清单一致，再更新 `docs/downloads.md` 并单独提交推送（不移动已发布标签）。

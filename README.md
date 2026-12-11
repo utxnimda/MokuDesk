@@ -8,7 +8,7 @@
 - 宿主负责桌面视口、光场风格、通用 AI 密钥与代理托管、透明桌面宠物及 `.ndpkg` 生命周期。
 - 所有业务能力均作为独立版本化插件按需插拔，不绑死主程序。
 
-> 当前版本：**`v1.2.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [B站完整介绍脚本](docs/bilibili-intro-guide.md) · [文档导航](#文档导航)
+> 当前版本：**`v1.2.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
 
 ---
 
@@ -119,9 +119,9 @@ npm run plugin:ops -- list              # 查看全部公开插件版本与构�
 
 ## 文档导航
 
-- **协作与架构**：[AGENTS.md](AGENTS.md) · [工程原则](docs/principles.md) · [架构与边界](docs/architecture.md) · [数据与资源规范](docs/data-and-resources.md) · [AI Rules & Skills](.cursor/)
-- **模块与生态**：[添加模块](docs/adding-a-module.md) · [模块包契约](docs/module-packages.md) · [DeepSeek Harness](docs/deepseek-harness.md) · [虚拟伙伴](docs/virtual-partner.md) · [桌宠资源](docs/companion-assets.md) · [通用 AI](docs/shared-ai.md)
-- **版本与发布**：[下载索引](docs/downloads.md) · [版本维护](docs/versioning.md) · [发布手册](docs/releasing.md) · [验证记录](docs/verification.md) · [B站介绍视频分镜](docs/bilibili-intro-guide.md)
+- **使用与下载**：[下载索引](docs/downloads.md) · [通用 AI 连接](docs/shared-ai.md) · [DeepSeek Harness](docs/deepseek-harness.md) · [虚拟伙伴](docs/virtual-partner.md) · [桌宠资源](docs/companion-assets.md)
+- **开发与架构**：[添加模块](docs/adding-a-module.md) · [架构与边界](docs/architecture.md) · [模块包契约](docs/module-packages.md) · [数据与资源规范](docs/data-and-resources.md) · [工程原则](docs/principles.md)
+- **协作入口**：[AGENTS.md](AGENTS.md) · [AI Rules & Skills](.cursor/)
 
 ## 许可与合规说明
 

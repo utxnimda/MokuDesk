@@ -25,7 +25,7 @@
    - 托管隔离 `DSH_HOME/skills/opendesk-workbench/SKILL.md` 自动内置 MokuDesk 跨页签路由决策协议；
    - 声明 `tools.describe` v1/v2 协商的业务模块均可通过 `moduleToolsV2` 暴露受控参数化只读工具与逐次审批写工具。
    - 对于未声明 `tools.describe` 的页签，DSH 不能越过宿主工具目录直接调用其模块内 RPC。
-6. **本地源码仓双 ACP 模型接入**（位于独立平级仓库 `D:\MyWorkspace\deepseek-harness`，不混入 MokuDesk Git）：
+6. **本地源码仓双 ACP 模型接入**（位于独立平级仓库 `<workspace>/deepseek-harness`，不混入 MokuDesk Git）：
    - `@deepseek-ai/dsh-llm-cursor-cli`：`Cursor CLI (ACP)` 常驻主模型（45 条含 `1M`/`500K`/`300K`/`272K` 上下文选项的模型条目与推理档位）+ `subagent_cursor`；
    - `@deepseek-ai/dsh-llm-workbuddy-acp`：`WorkBuddy (ACP)` 常驻主模型（30 条模型与思考档位）+ `subagent_workbuddy`。
 
