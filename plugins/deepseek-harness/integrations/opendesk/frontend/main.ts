@@ -3,7 +3,7 @@ import { createModuleBridge } from '@opendesk/module-sdk';
 import App from './App.vue';
 import './style.css';
 
-const bridge = createModuleBridge();
+const bridge = createModuleBridge({ backdrop: 'transparent' });
 const app = createApp(App, { bridge });
 app.mount('#app');
 

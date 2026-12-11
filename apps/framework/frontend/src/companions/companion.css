@@ -2,7 +2,7 @@
 .companion-overlay { position: fixed; inset: 0; z-index: 70; pointer-events: none; overflow: hidden; }
 .companion-overlay-position { position: absolute; display: flex; align-items: end; justify-content: center; pointer-events: none; }
 .companion-pet { position: relative; width: min(100%, var(--pet-width)); height: calc(var(--pet-size) + 88px); max-width: 100%; flex: 0 0 auto; pointer-events: none; user-select: none; }
-.companion-avatar { position: absolute; bottom: 35px; left: 50%; width: var(--pet-size); height: var(--pet-size); transform: translateX(-50%); display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: grab; pointer-events: auto; touch-action: none; -webkit-user-drag: none; border-radius: 28px; }
+.companion-avatar { position: absolute; bottom: 35px; left: 50%; width: var(--pet-size); height: var(--pet-size); transform: translateX(-50%); display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: grab; pointer-events: auto; touch-action: none; -webkit-user-drag: none; border-radius: 28px; opacity: var(--pet-opacity, 1); transition: opacity .15s ease; }
 .companion-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: -9px; }
 .companion-avatar img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: center bottom; pointer-events: none; }
 .companion-pet.is-dragging .companion-avatar { cursor: grabbing; }
@@ -27,4 +27,4 @@ html[data-surface="companion"] .desktop-companion { display: flex; align-items: 
 .desktop-companion-message p { margin: 6px 0 10px; }
 .desktop-companion-message > div { display: flex; gap: 8px; flex-wrap: wrap; }
 .desktop-companion-message button { border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface-soft); color: var(--text); padding: 5px 8px; font-size: 11px; }
-@media (prefers-reduced-motion: reduce) { .companion-toolbar { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .companion-avatar, .companion-toolbar { transition: none; } }

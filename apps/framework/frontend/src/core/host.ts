@@ -17,9 +17,11 @@ import type { CompanionHitMask } from '../companions/hit-mask';
 export type { CompanionHitMask } from '../companions/hit-mask';
 import type { Appearance, UIStyle } from '../../../module-sdk/src/index';
 import type { ModuleSurfaceOptions } from '../../../module-sdk/src/module-surface';
+import type { StageVisual } from './stage-visuals';
 
 export type Theme = 'system' | Appearance;
 export type { UIStyle } from '../../../module-sdk/src/index';
+export type { StageVisual } from './stage-visuals';
 
 export interface PackageUpdateSettings {
   autoPrompt: boolean;
@@ -30,6 +32,8 @@ export interface Settings {
   schemaVersion: 1;
   theme: Theme;
   uiStyle: UIStyle;
+  frostedGlass: boolean;
+  stageVisual: StageVisual;
   closeToTray: boolean;
   personalization: Personalization;
   packageUpdates: PackageUpdateSettings;
@@ -141,7 +145,8 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     getInfo: () => request('host_info'),
     getSettings: () => request('settings_get'),
     saveSettings: (settings) => request('settings_save', { settings }),
-    saveAppearance: ({ theme, uiStyle, closeToTray }) => request('settings_save_appearance', { theme, uiStyle, closeToTray }),
+    saveAppearance: ({ theme, uiStyle, frostedGlass = false, stageVisual = 'orbit', closeToTray }) =>
+      request('settings_save_appearance', { theme, uiStyle, frostedGlass, stageVisual, closeToTray }),
     savePackageUpdates: (autoPrompt) => request('settings_save_package_updates', { autoPrompt }),
     addPackageScanDir: () => request('modules_add_scan_dir'),
     removePackageScanDir: (path) => request('modules_remove_scan_dir', { path }),

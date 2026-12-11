@@ -22,7 +22,7 @@ const popup = element<HTMLButtonElement>('popup');
 const retry = element<HTMLButtonElement>('retry');
 const workspace = element<HTMLInputElement>('workspace');
 const configure = element<HTMLButtonElement>('configure');
-const bridge = createModuleBridge();
+const bridge = createModuleBridge({ backdrop: 'transparent' });
 let connected = false;
 let working = false;
 let polling = false;
@@ -32,6 +32,22 @@ let frame: HTMLIFrameElement | null = null;
 let serviceOrigin = '';
 let operationError = '';
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let stopAppearance: (() => void) | undefined;
+
+function pushAppearanceToInner() {
+  if (!frame?.contentWindow || !serviceOrigin) return;
+  const snap = bridge.host.appearance?.getSnapshot();
+  const theme = snap?.theme ?? document.documentElement.dataset.theme ?? 'ocean';
+  const frosted = snap?.frosted ?? document.documentElement.dataset.frosted === 'true';
+  try {
+    frame.contentWindow.postMessage(
+      { type: 'mokudesk:appearance', theme, frosted, transparentHost: true },
+      serviceOrigin,
+    );
+  } catch {
+    // Inner web app may still be initializing; frame load handler retries automatically.
+  }
+}
 
 function showError(message: string) {
   error.textContent = message;
@@ -66,6 +82,7 @@ function render(status: SessionStatus) {
     frame.title = '作品管理器';
     frame.referrerPolicy = 'no-referrer';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox');
+    frame.addEventListener('load', pushAppearanceToInner);
     frame.src = url.href;
     viewport.appendChild(frame);
   }
@@ -127,12 +144,17 @@ function schedulePoll() {
 
 void bridge.ready.then(async () => {
   connected = true;
+  stopAppearance = bridge.host.appearance?.onChange(() => {
+    pushAppearanceToInner();
+  });
   await refresh();
+  pushAppearanceToInner();
   schedulePoll();
 }).catch(cause => { state.textContent = '连接失败'; showError(errorMessage(cause)); });
 
 window.addEventListener('pagehide', () => {
   disposed = true;
   if (pollTimer) clearTimeout(pollTimer);
+  stopAppearance?.();
   bridge.dispose();
 }, { once: true });

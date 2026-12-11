@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ue-launcher",
   "label": "UE 启动器",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",

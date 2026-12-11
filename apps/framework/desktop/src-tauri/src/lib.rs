@@ -276,6 +276,7 @@ async fn companion_configure(
     state: State<'_, AppState>,
 ) -> Result<Settings, String> {
     validate_command_request(window.label(), &["main"], request.body(), &["config"])?;
+    let window_unchanged = config.model_id.is_none() && config.desktop_enabled.is_none();
     let _guard = state.companion_show_lock.lock().await;
     let saved = record_settings_write(
         &state,
@@ -286,7 +287,15 @@ async fn companion_configure(
     let applied = if !pet.enabled {
         companion::hide(&app)
     } else if pet.mode == PetMode::Desktop {
-        companion::show(&app, pet)
+        if window_unchanged
+            && app
+                .get_webview_window(companion::LABEL)
+                .is_some_and(|w| w.is_visible().unwrap_or(false))
+        {
+            Ok(())
+        } else {
+            companion::show(&app, pet)
+        }
     } else {
         companion::hide(&app)
     };
@@ -332,6 +341,7 @@ async fn companion_update(
         menu_generation,
     )?;
     let recall_in_app = matches!(change, CompanionChange::Mode(PetMode::InApp));
+    let opacity_only = matches!(change, CompanionChange::Opacity(_));
     let _guard = state.companion_show_lock.lock().await;
     authorize_companion_menu_action(&app, &state, menu_generation).await?;
     let saved = record_settings_write(
@@ -345,7 +355,15 @@ async fn companion_update(
     } else if !pet.enabled {
         companion::hide(&app)
     } else if pet.mode == PetMode::Desktop {
-        companion::show(&app, pet)
+        if opacity_only
+            && app
+                .get_webview_window(companion::LABEL)
+                .is_some_and(|w| w.is_visible().unwrap_or(false))
+        {
+            Ok(())
+        } else {
+            companion::show(&app, pet)
+        }
     } else {
         companion::hide(&app)
     };
@@ -356,6 +374,8 @@ async fn companion_update(
 fn settings_save_appearance(
     theme: Theme,
     ui_style: UiStyle,
+    frosted_glass: bool,
+    stage_visual: settings::StageVisual,
     close_to_tray: bool,
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
@@ -366,14 +386,14 @@ fn settings_save_appearance(
         window.label(),
         &["main"],
         request.body(),
-        &["theme", "uiStyle", "closeToTray"],
+        &["theme", "uiStyle", "frostedGlass", "stageVisual", "closeToTray"],
     )?;
     let saved = record_settings_write(
         &state,
         "settings.save_appearance",
         state
             .settings
-            .save_appearance(theme, ui_style, close_to_tray),
+            .save_appearance(theme, ui_style, frosted_glass, stage_visual, close_to_tray),
     )?;
     complete_settings_change(&app, &state, saved, Ok(()))
 }
@@ -1530,6 +1550,7 @@ mod startup_tests {
                     mode: personalization::PetMode::InApp,
                     model_id: Some("sample-companion".into()),
                     size: 208,
+                    opacity: 100,
                     always_on_top: false,
                     animated: false,
                     action_mode: personalization::PetActionMode::Idle,

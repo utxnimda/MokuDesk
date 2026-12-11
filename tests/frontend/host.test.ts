@@ -16,7 +16,7 @@ describe('host adapter boundary', () => {
     await expect(host.closeCompanionMenu(1)).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.companionReady('example-model')).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.getSettings()).rejects.toThrow(BROWSER_UNAVAILABLE);
-    await expect(host.saveSettings({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } })).rejects.toThrow(BROWSER_UNAVAILABLE);
+    await expect(host.saveSettings({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', frostedGlass: false, stageVisual: 'orbit', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } })).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.savePackageUpdates(false)).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.addPackageScanDir()).rejects.toThrow(BROWSER_UNAVAILABLE);
     await expect(host.removePackageScanDir('D:/packages')).rejects.toThrow(BROWSER_UNAVAILABLE);
@@ -67,13 +67,15 @@ describe('host adapter boundary', () => {
       schemaVersion: 1,
       theme: 'ocean',
       uiStyle: 'lumen',
+      frostedGlass: false,
+      stageVisual: 'orbit',
       closeToTray: true,
       personalization: clonePersonalization(),
       packageUpdates: { autoPrompt: true, scanDirectories: [] },
     });
   });
-  it.each<UIStyle>(['lumen', 'fractal'])('passes the %s style and color theme unchanged through settings IPC', async (uiStyle) => {
-    const settings: Settings = { schemaVersion: 1, theme: 'ocean', uiStyle, closeToTray: false, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } };
+  it.each<UIStyle>(['lumen'])('passes the %s style and color theme unchanged through settings IPC', async (uiStyle) => {
+    const settings: Settings = { schemaVersion: 1, theme: 'ocean', uiStyle, frostedGlass: true, stageVisual: 'cyber-cube', closeToTray: false, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } };
     const bridge = vi.fn().mockResolvedValue(settings);
     const host = createHostAdapter(bridge as InvokeBridge);
     await expect(host.getSettings()).resolves.toBe(settings);
@@ -81,7 +83,7 @@ describe('host adapter boundary', () => {
     await expect(host.saveSettings(settings)).resolves.toBe(settings);
     expect(bridge).toHaveBeenNthCalledWith(2, 'settings_save', { settings });
     await expect(host.saveAppearance(settings)).resolves.toBe(settings);
-    expect(bridge).toHaveBeenNthCalledWith(3, 'settings_save_appearance', { theme: 'ocean', uiStyle, closeToTray: false });
+    expect(bridge).toHaveBeenNthCalledWith(3, 'settings_save_appearance', { theme: 'ocean', uiStyle, frostedGlass: true, stageVisual: 'cyber-cube', closeToTray: false });
   });
   it('routes package update scanning, candidate installation, version switching, and auto-prompt settings through named IPC commands', async () => {
     const bridge = vi.fn().mockResolvedValue({});

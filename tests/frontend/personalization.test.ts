@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { surfaceEffects } from '../../apps/framework/frontend/src/core/appearance-state';
 import { clonePersonalization, DEFAULT_PERSONALIZATION } from '../../apps/framework/frontend/src/core/personalization';
+import { STAGE_VISUAL_IDS, STAGE_VISUAL_PRESETS, stageVisualPreset } from '../../apps/framework/frontend/src/core/stage-visuals';
 import { UI_STYLE_PRESETS, uiStylePreset } from '../../apps/framework/frontend/src/core/ui-styles';
 import { SUPPORTED_UI_STYLES } from '../../apps/framework/module-sdk/src/index';
 
@@ -31,17 +32,29 @@ describe('personalization behavior', () => {
 
   it('offers a settings preset for each style understood by module packages', () => {
     expect(UI_STYLE_PRESETS.map(({ id }) => id).sort()).toEqual([...SUPPORTED_UI_STYLES].sort());
-    expect(UI_STYLE_PRESETS.map(({ id }) => id)).toEqual(['lumen', 'fractal']);
+    expect(UI_STYLE_PRESETS.map(({ id }) => id)).toEqual(['lumen']);
     expect(uiStylePreset('lumen')).toMatchObject({ label: '虚幻炫光', theme: 'ocean' });
-    expect(uiStylePreset('fractal')).toMatchObject({ label: '分形深潜', theme: 'dark' });
   });
 
-  it.each(UI_STYLE_PRESETS)('derives fixed, still module surfaces from the $id style', ({ id }) => {
+  it.each(UI_STYLE_PRESETS)('derives solid default and frosted glass module surfaces from the $id style', ({ id }) => {
     expect(surfaceEffects(id)).toEqual({
       material: 'solid',
       transparency: 78,
       motion: 'off',
       transparentBackground: false,
     });
+    expect(surfaceEffects(id, true)).toEqual({
+      material: 'glass',
+      transparency: 66,
+      motion: 'subtle',
+      transparentBackground: true,
+    });
+  });
+
+  it('offers five selectable dynamic stage graphics with a safe default fallback', () => {
+    expect(STAGE_VISUAL_PRESETS.map((item) => item.id)).toEqual([...STAGE_VISUAL_IDS]);
+    expect(STAGE_VISUAL_PRESETS).toHaveLength(5);
+    expect(stageVisualPreset('unknown').id).toBe('orbit');
+    expect(stageVisualPreset('cyber-cube').label).toBe('四维超立方');
   });
 });

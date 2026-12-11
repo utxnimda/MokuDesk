@@ -49,14 +49,22 @@ describe('shared companion menu panel', () => {
     expect(choiceTag(desktop, 'toggle-top')).toContain('aria-checked="true"');
   });
 
-  it('exposes five bounded sizes and leaves close available while an update is in flight', async () => {
-    const html = await renderToString(createSSRApp(CompanionMenuPanel, { model: thinking, settings: pet({ size: 200 }), canAnimate: true, busy: true, error: '无法保存 <设置>，请重试' }));
+  it('exposes five bounded sizes, an opacity range slider, and leaves close available while an update is in flight', async () => {
+    const html = await renderToString(createSSRApp(CompanionMenuPanel, { model: thinking, settings: pet({ size: 200, opacity: 63 }), canAnimate: true, busy: true, error: '无法保存 <设置>，请重试' }));
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('正在更新…');
     expect(html).toMatch(/role="alert"[^>]*>无法保存 &lt;设置&gt;，请重试/);
     const choices = [...html.matchAll(/<button\b[^>]*data-choice="([^"]+)"[^>]*>/g)];
     expect(choices.filter((match) => match[1].startsWith('size:')).map((match) => match[1])).toEqual(['size:96', 'size:128', 'size:160', 'size:200', 'size:256']);
     expect(choiceTag(html, 'size:200')).toContain('aria-checked="true"');
+    const slider = html.match(/<input\b[^>]*data-choice="opacity"[^>]*>/)?.[0];
+    expect(slider).toBeDefined();
+    expect(slider).toContain('type="range"');
+    expect(slider).toContain('min="25"');
+    expect(slider).toContain('max="100"');
+    expect(slider).toContain('value="63"');
+    expect(slider).toContain(' disabled');
+    expect(html).toContain('63%');
     for (const [tag] of choices) expect(tag).toContain(' disabled');
     const close = html.match(/<button\b[^>]*aria-label="关闭宠物菜单"[^>]*>/)?.[0];
     expect(close).toBeDefined();

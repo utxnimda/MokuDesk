@@ -10,7 +10,7 @@ import PackagesPage from './components/PackagesPage.vue';
 import PackageUpdatesDialog from './components/PackageUpdatesDialog.vue';
 import VersionPage from './components/VersionPage.vue';
 import { buildVersion } from './core/release';
-import { DEFAULT_SETTINGS, errorMessage, host as desktopHost, type HostAdapter, type HostInfo, type Settings, type Theme, type UIStyle } from './core/host';
+import { DEFAULT_SETTINGS, errorMessage, host as desktopHost, type HostAdapter, type HostInfo, type Settings, type StageVisual, type Theme, type UIStyle } from './core/host';
 import {
   EMPTY_CATALOG,
   canOpenPackage,
@@ -27,12 +27,10 @@ import {
 import { uiStylePreset } from './core/ui-styles';
 import CompanionOverlay from './companions/CompanionOverlay.vue';
 import LumenBackdrop from './components/LumenBackdrop.vue';
-import FractalBackdrop from './components/FractalBackdrop.vue';
 import WindowControls from './components/WindowControls.vue';
 import { canDisplayCompanion, findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './companions/contracts';
 import { createPetPortraitProvider } from './companions/portraits';
 import { clonePersonalization, type Personalization } from './core/personalization';
-import { fractalFunction, fractalPaused, fractalSpeed } from './core/fractal-state';
 import { surfaceEffects } from './core/appearance-state';
 import './lumen.css';
 
@@ -51,10 +49,12 @@ const settings = ref<Settings>({
 });
 const theme = ref<Theme>('system');
 const uiStyle = ref<UIStyle>(DEFAULT_SETTINGS.uiStyle);
+const frostedGlass = ref<boolean>(DEFAULT_SETTINGS.frostedGlass ?? false);
+const stageVisual = ref<StageVisual>(DEFAULT_SETTINGS.stageVisual ?? 'orbit');
 const personalization = ref(clonePersonalization(DEFAULT_SETTINGS.personalization));
 const companionError = ref('');
 const companionRecall = ref(0);
-const resolvedSurfaceEffects = computed(() => surfaceEffects(uiStyle.value));
+const resolvedSurfaceEffects = computed(() => surfaceEffects(uiStyle.value, frostedGlass.value));
 let companionDesired = '';
 let companionQueue = Promise.resolve();
 const content = ref<HTMLElement | null>(null);
@@ -113,6 +113,7 @@ const builtinNavigation = [{ id: 'workspace', label: '工作台', icon: Grid2X2 
 function applyTheme() { resolvedTheme.value = theme.value === 'system' ? (systemTheme.matches ? 'dark' : 'light') : theme.value; document.documentElement.dataset.theme = resolvedTheme.value; }
 watch(theme, applyTheme, { immediate: true });
 watch(uiStyle, (value) => { document.documentElement.dataset.uiStyle = value; }, { immediate: true });
+watch(frostedGlass, (value) => { document.documentElement.dataset.frosted = value ? 'true' : 'false'; }, { immediate: true });
 systemTheme.addEventListener('change', applyTheme);
 function onWindowFocus() {
   if (!host.available || info.value?.moduleSmoke || !settingsReady.value) return;
@@ -178,8 +179,12 @@ function updateSettings(value: Settings) {
     const previous = settings.value;
     const preserveTheme = currentPage.value === 'settings' && theme.value !== previous.theme && value.theme === previous.theme;
     const preserveStyle = currentPage.value === 'settings' && uiStyle.value !== previous.uiStyle && value.uiStyle === previous.uiStyle;
+    const preserveFrosted = currentPage.value === 'settings' && frostedGlass.value !== (previous.frostedGlass ?? false) && (value.frostedGlass ?? false) === (previous.frostedGlass ?? false);
+    const preserveVisual = currentPage.value === 'settings' && stageVisual.value !== (previous.stageVisual ?? 'orbit') && (value.stageVisual ?? 'orbit') === (previous.stageVisual ?? 'orbit');
     settings.value = {
       ...value,
+      frostedGlass: value.frostedGlass ?? false,
+      stageVisual: value.stageVisual ?? 'orbit',
       personalization: clonePersonalization(value.personalization),
       packageUpdates: {
         autoPrompt: value.packageUpdates?.autoPrompt ?? true,
@@ -188,6 +193,8 @@ function updateSettings(value: Settings) {
     };
     if (!preserveTheme) theme.value = value.theme;
     if (!preserveStyle) uiStyle.value = value.uiStyle;
+    if (!preserveFrosted) frostedGlass.value = value.frostedGlass ?? false;
+    if (!preserveVisual) stageVisual.value = value.stageVisual ?? 'orbit';
     personalization.value = clonePersonalization(value.personalization);
   }
   // Native preference commands own companion window effects. Replaying them
@@ -200,6 +207,27 @@ function previewTheme(value: Theme) {
 function previewStyle(value: UIStyle) {
   uiStyle.value = value;
   if (!host.available) settings.value = { ...settings.value, uiStyle: value };
+}
+function previewFrosted(value: boolean) {
+  frostedGlass.value = value;
+  if (!host.available) settings.value = { ...settings.value, frostedGlass: value };
+}
+function previewStageVisual(value: StageVisual) {
+  stageVisual.value = value;
+  if (!host.available) settings.value = { ...settings.value, stageVisual: value };
+}
+async function selectWorkspaceVisual(value: StageVisual) {
+  stageVisual.value = value;
+  if (!host.available || !settingsReady.value) {
+    settings.value = { ...settings.value, stageVisual: value };
+    return;
+  }
+  try {
+    const saved = await host.saveAppearance({ ...settings.value, stageVisual: value });
+    updateSettings(saved);
+  } catch (error) {
+    settingsError.value = errorMessage(error);
+  }
 }
 function previewPersonalization(value: Personalization) {
   personalization.value = clonePersonalization(value);
@@ -395,6 +423,8 @@ function navigate(page: string) {
   if (currentPage.value === 'settings' && page !== 'settings' && host.available) {
     theme.value = settings.value.theme;
     uiStyle.value = settings.value.uiStyle;
+    frostedGlass.value = settings.value.frostedGlass ?? false;
+    stageVisual.value = settings.value.stageVisual ?? 'orbit';
     personalization.value = clonePersonalization(settings.value.personalization);
   }
   currentPage.value = page;
@@ -462,7 +492,6 @@ onMounted(async () => {
       const dispose = await host.subscribeSmokeNavigate((id) => { void refreshCatalog().then(() => { if (modules.value.some((module) => module.id === id)) navigate(id); }); });
       if (unmounted) dispose(); else unsubscribe.push(dispose);
     } catch (error) { packageError.value = `模块验证订阅失败：${errorMessage(error)}`; }
-    if (modules.value.some((module) => module.id === 'test-lab')) navigate('test-lab');
   }
   if (host.available) {
     try { await host.frontendReady(); }
@@ -472,7 +501,7 @@ onMounted(async () => {
     }
   }
 });
-const isTopBarStyle = computed(() => uiStyle.value === 'lumen' || uiStyle.value === 'fractal');
+const isTopBarStyle = computed(() => uiStyle.value === 'lumen');
 const ZEN_STORAGE_KEY = 'mokudesk:workspace-zen:v1';
 const workspaceZen = ref<boolean>((() => {
   try { return typeof window !== 'undefined' && window.localStorage?.getItem(ZEN_STORAGE_KEY) === '1'; }
@@ -556,7 +585,7 @@ function startWindowDrag(event: MouseEvent) {
   void host.startWindowDrag().catch(() => {});
 }
 function onShellPointerMove(event: PointerEvent) {
-  if (uiStyle.value !== 'lumen' && uiStyle.value !== 'fractal') return;
+  if (uiStyle.value !== 'lumen') return;
   const el = event.currentTarget as HTMLElement | null;
   if (!el) return;
   el.style.setProperty('--lumen-mx', `${event.clientX}px`);
@@ -566,14 +595,7 @@ function onShellPointerMove(event: PointerEvent) {
 
 <template>
   <div class="app-shell" :class="{ 'has-module': Boolean(selectedModule), 'is-zen-view': isZenActive }" :data-ui-style="uiStyle" @pointermove="onShellPointerMove">
-    <FractalBackdrop
-      v-if="uiStyle === 'fractal'"
-      :palette="resolvedTheme"
-      :fractal-id="fractalFunction"
-      :speed="fractalSpeed"
-      :paused="fractalPaused"
-    />
-    <LumenBackdrop v-else :palette="resolvedTheme" />
+    <LumenBackdrop :palette="resolvedTheme" />
     <aside class="sidebar" @mousedown="startWindowDrag">
       <div class="brand"><span class="brand-mark"><img :src="appIconUrl" alt="" class="brand-avatar" /></span><div><strong>MokuDesk</strong><button v-if="selectedModule" class="brand-style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="11" /><span>{{ activeStyle.label }}</span></button><span v-else>LOCAL WORKSPACE</span></div></div>
       <div class="sidebar-rule"></div>
@@ -605,12 +627,12 @@ function onShellPointerMove(event: PointerEvent) {
         <div v-if="packageError" class="alert alert-error" role="alert"><strong>功能目录或实例操作失败</strong><span>{{ packageError }}</span><button class="button button-quiet button-small" :disabled="catalogLoading" @click="refreshCatalog">重新读取功能目录</button></div>
         <div v-if="runtimeError" class="alert alert-error" role="alert"><strong>功能运行记录</strong><span>{{ runtimeError }}</span><div class="button-row"><button class="button button-quiet button-small" @click="navigate('packages')">查看功能管理</button><button class="button button-quiet button-small" @click="runtimeError = ''">知道了</button></div></div>
         <div v-if="updateNotice" class="alert alert-success update-inline-banner" role="status"><span>{{ updateNotice }}</span><button class="button button-quiet button-small" @click="updateNotice = ''">知道了</button></div>
-        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :zen="workspaceZen" @navigate="navigate" @toggle-zen="setWorkspaceZen($event)" />
+        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :palette="resolvedTheme" :stage-visual="stageVisual" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :companion-opacity="personalization.pet.opacity" :zen="workspaceZen" @navigate="navigate" @toggle-zen="setWorkspaceZen($event)" @select-visual="selectWorkspaceVisual" />
         <DiagnosticsPage v-else-if="currentPage === 'diagnostics'" :host="host" :info="info" @refresh="refreshInfo" />
-        <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" />
+        <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-frosted="previewFrosted" @preview-stage-visual="previewStageVisual" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" />
         <VersionPage v-else-if="currentPage === 'version'" :host-version="info?.appVersion" />
         <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" @changed="updateCatalog" @refresh="refreshCatalog" @open="navigate" @scan-updates="runUpdateScan(true)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
-        <PackageFrame v-for="module in mountedModules" v-show="currentPage === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
+        <PackageFrame v-for="module in mountedModules" v-show="currentPage === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :frosted="frostedGlass" :stage-visual="stageVisual" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
         <footer v-if="!selectedModule && !isZenActive" class="main-footer"><span>MOKUDESK / PERSONAL TOOLKIT</span><span>清晰的边界 · 按需的能力</span></footer>
       </main>
     </div>

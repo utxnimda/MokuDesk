@@ -9,6 +9,7 @@
 | `still.png` | 静态 / 缩略图 | 1 帧 | — | `97A54905A8080CF1CED95AB05727609FE0DA26011316EE91CDFDBE8F03A609F1` | 角色静态立绘 |
 | `idle.png` | `idle`（默认循环） | 42 帧 / 12 FPS | 3.486 s | `5E70A24191E10076B3C15003A6809F514462CF7BB185819A51324CF2B6EC0489` | 待机呼吸与轻歪头循环透明 APNG |
 | `wave.png` | `wave`（挥手） | 26 帧 / 12 FPS | 2.158 s | `232C9D91B735D0758E9C1EAAACA0DEB8F4958FEE20B8CEFF340FCFCFD6EEFC47` | 点击挥手打招呼透明 APNG |
-| `thinking.png` | `thinking`（AI 工作） | 48 帧 / 12 FPS | 4.000 s | `604A904370174546313AFB16190EFE0D95ED4D08C47C971A5556A69F1B8F4455` | 由星月 阿沐参考图生成电脑前使用 AI 工作首尾同帧循环视频，经边缘连通绿幕抠图、去绿溢色与 `disposal=1, blend=0` 无缝编码的透明 APNG |
+| `thinking.png` | `thinking`（3D 用电脑 / AI 工作） | 48 帧 / 12 FPS | 4.000 s | `82E279F34F64EDA9148A735736572E98E8B3E8AADCE98B793ED425A02FBF2EB4` | 由星月 阿沐参考图先生成 3D PBR 质感参考图与首尾同帧循环视频，经边缘连通绿幕抠图、去绿溢色、蓝光全息保留与 `disposal=1, blend=0` 无缝编码的透明 APNG |
+| `eat.png` | `eat`（3D 吃饭） | 48 帧 / 12 FPS | 4.000 s | `B4B88B6B53311A36844DE3962DDEEA8240A1DE588EF33A1EE950F5331861C693` | 由星月 阿沐参考图先生成 3D PBR 质感参考图与首尾同帧吃饭循环视频，经边缘连通绿幕抠图、保护配菜与去绿溢色后编码的透明 APNG |
 
 原视频及中间草稿文件不进入源码仓库与安装包。

@@ -20,9 +20,15 @@
 
 这里的入口属于模块自己的 `frontend`，与宿主的 `apps/composition/frontend` 入口分开。宿主 Vite 根已在组合层，框架提供可复用界面与契约；模块不能通过修改宿主入口隐式注册业务。
 
-引用模块 SDK 的公共表面样式（`surface.css`）与宿主语义变量表（`themes.css` / `styles.css`），由其解析 `uiStyle`（当前统一为 UE5 `lumen`）与全部配色主题（`ocean` / `sakura` / `light` / `dark`），保留 protocol 1 和基础 theme 回退。
+引用模块 SDK 的公共表面样式（`surface.css`）、共享 UE5 视觉套件（`lumen-kit.css`）与宿主语义变量表（`themes.css`），由宿主统一同步 `uiStyle`（UE5 `lumen`）、配色主题（`ocean` / `sakura` / `light` / `dark`）、深度磨砂玻璃开关（`frosted`）与动态图形（`stageVisual`）。
 
-**开发与修改插件 UI 优先检查项**：每次新增或修改插件界面，应优先检查并与宿主当前支持的风格和全部配色主题对齐：画布使用 `--bg-ambient`、卡片与工具栏采用毛玻璃 `--surface`（`backdrop-filter: blur(18px)`、`12–14px` 圆角、细高光边）、主按钮复用 `--accent-gradient` / `--accent-glow` / `--on-accent`、次要文案统一使用 `--muted`；严禁写死单一明暗背景色或依赖已退役主题选择器，提交前至少在明亮（`ocean`/`sakura`）与暗夜（`dark`）两套配色下核验对比度与协调度。iframe 填满宿主分配的区域，业务页面在自身 body 滚动，不要求宿主读取模块 DOM 或测量内容高度。
+### 插件外观接入三种模式（由插件开发者自主选择）
+
+1. **完全独立外壳模式（`opaque`）**：默认行为。宿主为页签提供实底容器，插件完全掌控自身 UI 与配色，适合第三方独立 Web 应用或强专业配色工具。
+2. **主框架融合模式（`transparent` + `lumen-kit.css`）**：在 `createModuleBridge({ backdrop: 'transparent' })` 声明透出宿主动态背景，并引入 `@opendesk/module-sdk/src/surface.css` 与 `lumen-kit.css`。宿主只渲染一份共享 WebGL2 `LumenBackdrop` 实时光场，直接从透明 iframe 下方透出，插件同时获得主框架同源的 `--md-*` 毛玻璃卡片变量、`.md-card`、`.md-btn-primary`（含 UE5 能量扫光动效）、`.md-toolbar` 等零框架依赖纯 CSS 套件，且自动同步深度磨砂与全部 4 套配色。
+3. **混合可切换模式（如 `deepseek-harness`）**：通过 `bridge.host.appearance.getSnapshot()` / `onChange()` 订阅宿主实时外观，并在用户切换「跟随主框架」与「独立/原生」时调用 `bridge.host.appearance.setBackdrop('transparent' | 'opaque')` 动态切换容器透底与否。
+
+**开发与修改插件 UI 优先检查项**：选用模式 2 或模式 3 的插件，画布与主卡优先复用 `--bg-ambient` / `--md-card-bg` / `.md-card`、按钮复用 `.md-btn` / `.md-btn-primary` 或 `--accent-gradient` / `--accent-glow` / `--on-accent`、次要文案使用 `--muted`；避免在长列表逐行滥用 `backdrop-filter`（仅在大卡片、顶栏、侧栏、弹窗使用），提交前须至少在浅色（`ocean`/`sakura`）与暗夜（`dark`）以及开启深度磨砂下分别核验对比度。iframe 填满宿主分配的区域，业务页面在自身 body 滚动，不要求宿主读取模块 DOM 或测量内容高度。
 
 构建烘焙 `__MODULE_ID__`、`__MODULE_VERSION__`、`__MODULE_MARKER__`。版本来源不能是用户输入或运行环境变量。
 

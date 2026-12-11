@@ -28,15 +28,18 @@ describe('companion menu choices', () => {
   });
   it('does not turn malformed or unavailable selections into writes', () => {
     const pet = clonePersonalization().pet;
-    for (const choice of ['size:0', 'size:257', 'size:NaN', 'action:unknown', 'mode:other', 'model:other']) {
+    for (const choice of ['size:0', 'size:257', 'size:NaN', 'opacity:0', 'opacity:24', 'opacity:101', 'opacity:50.5', 'opacity:NaN', 'action:unknown', 'mode:other', 'model:other']) {
       expect(companionMenuChange(choice as CompanionMenuChoice, pet, thinking)).toBeUndefined();
     }
+    expect(companionMenuChange('opacity:25', pet, thinking)).toEqual({ type: 'opacity', value: 25 });
+    expect(companionMenuChange('opacity:63', pet, thinking)).toEqual({ type: 'opacity', value: 63 });
+    expect(companionMenuChange('opacity:100', pet, thinking)).toEqual({ type: 'opacity', value: 100 });
   });
   it('sends appearance edits without a stale pet snapshot and propagates pet write failures', async () => {
     const bridge = vi.fn().mockResolvedValue({});
     const host = createHostAdapter(bridge);
-    await host.saveAppearance({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } });
-    expect(bridge.mock.calls[0][1]).toEqual({ theme: 'dark', uiStyle: 'lumen', closeToTray: true });
+    await host.saveAppearance({ schemaVersion: 1, theme: 'dark', uiStyle: 'lumen', frostedGlass: false, stageVisual: 'orbit', closeToTray: true, personalization: clonePersonalization(), packageUpdates: { autoPrompt: true, scanDirectories: [] } });
+    expect(bridge.mock.calls[0][1]).toEqual({ theme: 'dark', uiStyle: 'lumen', frostedGlass: false, stageVisual: 'orbit', closeToTray: true });
     bridge.mockRejectedValueOnce('Settings locked');
     await expect(host.updateCompanion({ type: 'size', value: 200 })).rejects.toBe('Settings locked');
   });

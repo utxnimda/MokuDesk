@@ -29,7 +29,7 @@
 - 模块通过显式类型和 manifest 注册。禁止用 `window` 全局注册表、约定 DOM ID、跨模块 DOM 查询、隐式事件名称作为公共接口。
 - 前端不得获得任意 shell 或通用 `exec` 接口；可执行能力须是命名操作、限定参数并在实际执行边界重新校验。
 - 框架的配置、任务与日志接口不得内置某个业务页签的假设。
-- **插件与页面 UI 风格适配优先规则**：开发新插件或修改任何现有插件/宿主前端时，必须优先检测并匹配宿主当前支持的全部界面风格（UE5「虚幻炫光」`lumen` 与 UE5「分形深潜」`fractal`）与全部配色主题（`ocean` 海盐极光 / `sakura` 樱月星光 / `light` 晴空晶白 / `dark` 曜石暗夜）。插件必须统一引入 `themes.css` 与 `surface.css`，消费语义变量（`--bg-ambient`、`--surface`、`--surface-soft`、`--text`、`--muted`、`--border`、`--control-border`、`--accent`、`--accent-gradient`、`--accent-glow`、`--on-accent`、`--shadow`），严禁硬编码单一明暗背景色、失效变量名或未适配高对比度的灰字；交付前须至少在浅色系（如海盐极光/樱月星光）与深色系（曜石暗夜）下分别核验卡片玻璃层次、按钮流光协调性与文字可读性。
+- **插件与页面 UI 风格适配优先规则**：开发新插件或修改任何现有插件/宿主前端时，必须优先检测并匹配宿主当前的界面风格（UE5「虚幻炫光」`lumen`）与全部配色主题（`ocean` 海盐极光 / `sakura` 樱月星光 / `light` 晴空晶白 / `dark` 曜石暗夜）。插件必须统一引入 `themes.css` 与 `surface.css`，消费语义变量（`--bg-ambient`、`--surface`、`--surface-soft`、`--text`、`--muted`、`--border`、`--control-border`、`--accent`、`--accent-gradient`、`--accent-glow`、`--on-accent`、`--shadow`），严禁硬编码单一明暗背景色、失效变量名或未适配高对比度的灰字；交付前须至少在浅色系（如海盐极光/樱月星光）与深色系（曜石暗夜）下分别核验卡片玻璃层次、按钮流光协调性与文字可读性。
 
 ## 4. 数据、进程与可观察性
 

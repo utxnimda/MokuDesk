@@ -13,7 +13,6 @@ export const MODULE_DEFINITIONS = Object.freeze({
   'deepseek-harness': Object.freeze({ sourcePath: 'plugins/deepseek-harness/integrations/opendesk', testFixture: false,
     externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/deepseek-harness', workDirectory: '.cache/deepseek-harness-build',
       pythonEnv: 'OPENDESK_DSH_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_PYTHON']), pythonConfig: 'dshPython', pythonConfigAliases: Object.freeze(['python']) }) }),
-  'test-lab': Object.freeze({ folder: 'test_lab', backend: 'apps.features.test_lab.backend.service', marker: 'v1-baseline', testFixture: true }),
   'nimda-workspace': Object.freeze({ sourcePath: 'plugins/media-manager/integrations/opendesk', testFixture: false,
     externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/media-manager', workDirectory: '.cache/media-manager-build',
       pythonEnv: 'OPENDESK_MEDIA_MANAGER_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_WORK_MANAGER_PYTHON']),
@@ -63,8 +62,8 @@ export function parseModulePackArgs(args, distribution) {
     assertPublicModule(distribution, moduleId);
     return { mode, moduleId };
   }
-  if (['bundled', 'fixtures', 'ui-failure-fixture'].includes(mode) && extra.length === 0) return { mode };
-  throw new Error('Usage: node scripts/module-pack.mjs bundled|fixtures|ui-failure-fixture|module <public-module-id-or-alias>');
+  if (mode === 'bundled' && extra.length === 0) return { mode };
+  throw new Error('Usage: node scripts/module-pack.mjs bundled|module <public-module-id-or-alias>');
 }
 
 function assertSafeName(name) {

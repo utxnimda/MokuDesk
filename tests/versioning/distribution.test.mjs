@@ -84,9 +84,9 @@ test('distribution rejects unknown schemas, extra fields, duplicate lists and un
   }
 });
 
-test('test fixtures cannot enter either distribution list, even if explicitly listed', () => {
-  assert.throws(() => validateDistribution({ ...config(), publicModules: ['companion-studio', 'test-lab'] }), /Test fixture/);
-  assert.throws(() => validateDistribution({ ...config(), bundledModules: ['test-lab'] }), /Test fixture/);
+test('retired and unregistered modules cannot enter either distribution list', () => {
+  assert.throws(() => validateDistribution({ ...config(), publicModules: ['companion-studio', 'test-lab'] }), /Unknown distribution module/);
+  assert.throws(() => validateDistribution({ ...config(), bundledModules: ['test-lab'] }), /Unknown distribution module/);
   assert.throws(() => validateDistribution({ ...config(), publicModules: [] }), /subset/);
 });
 
@@ -94,7 +94,8 @@ test('single-module CLI only accepts an allowlisted public module', () => {
   const distribution = validateDistribution(config());
   assert.equal(assertPublicModule(distribution, 'companion-studio').folder, 'companion_studio');
   assert.deepEqual(parseModulePackArgs(['module', 'companion-studio'], distribution), { mode: 'module', moduleId: 'companion-studio' });
-  assert.deepEqual(parseModulePackArgs(['fixtures'], distribution), { mode: 'fixtures' });
+  assert.deepEqual(parseModulePackArgs(['bundled'], distribution), { mode: 'bundled' });
+  assert.throws(() => parseModulePackArgs(['fixtures'], distribution), /Usage/);
   assert.throws(() => parseModulePackArgs(['module', 'test-lab'], distribution), /allowlist/);
   assert.throws(() => parseModulePackArgs(['module', '../private'], distribution), /allowlist/);
   assert.throws(() => parseModulePackArgs(['module'], distribution), /Usage/);

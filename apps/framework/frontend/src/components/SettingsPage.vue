@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Check, FolderPlus, FolderSearch, LoaderCircle, Monitor, Save, Sparkles, Trash2 } from '@lucide/vue';
-import { errorMessage, type HostAdapter, type Settings, type Theme, type UIStyle } from '../core/host';
+import { Check, FolderPlus, FolderSearch, Layers, LoaderCircle, Monitor, Save, Sparkles, Trash2 } from '@lucide/vue';
+import type { Appearance } from '../../../module-sdk/src/index';
+import { errorMessage, type HostAdapter, type Settings, type StageVisual, type Theme, type UIStyle } from '../core/host';
 import type { PackageUpdatesScan } from '../core/packages';
+import { STAGE_VISUAL_PRESETS } from '../core/stage-visuals';
 import { UI_STYLE_PRESETS } from '../core/ui-styles';
-import { FRACTAL_FUNCTIONS, fractalFunction, fractalPaused, fractalSpeed, setFractalFunction, setFractalSpeed, toggleFractalPaused, type FractalSpeed } from '../core/fractal-state';
 import CompanionSettings from './CompanionSettings.vue';
 import GeneralAISettings from './GeneralAISettings.vue';
+import StageDynamicGraphic from './StageDynamicGraphic.vue';
 import { clonePersonalization, type Personalization } from '../core/personalization';
 import type { CompanionCatalog } from '../companions/contracts';
 
@@ -23,12 +25,16 @@ const emit = defineEmits<{
   saved: [settings: Settings];
   previewTheme: [theme: Theme];
   previewStyle: [style: UIStyle];
+  previewFrosted: [frosted: boolean];
+  previewStageVisual: [visual: StageVisual];
   previewPersonalization: [value: Personalization];
   scanUpdates: [];
 }>();
 function copySettings(value: Settings): Settings {
   return {
     ...value,
+    frostedGlass: value.frostedGlass ?? false,
+    stageVisual: value.stageVisual ?? 'orbit',
     personalization: clonePersonalization(value.personalization),
     packageUpdates: {
       autoPrompt: value.packageUpdates?.autoPrompt ?? true,
@@ -43,10 +49,9 @@ const updateBusy = ref(false); const updateNotice = ref(''); const updateError =
 const locked = computed(() => saving.value);
 const section = ref(props.initialSection || 'style');
 watch(() => props.initialSection, (value) => { if (value) section.value = value; });
-const visibleStylePresets = computed(() => UI_STYLE_PRESETS.filter((preset) => !preset.hidden));
-const showStylePicker = computed(() => visibleStylePresets.value.length > 1);
+const showStylePicker = computed(() => UI_STYLE_PRESETS.length > 1);
 const sections = computed(() => [
-  { id: 'style', label: showStylePicker.value ? '风格与配色' : '配色主题' },
+  { id: 'style', label: showStylePicker.value ? '风格与视觉' : '配色与视觉' },
   { id: 'companion', label: '宠物陪伴' },
   { id: 'ai', label: '通用 AI' },
   { id: 'updates', label: '包体与更新' },
@@ -54,6 +59,8 @@ const sections = computed(() => [
 ]);
 const dirty = computed(() => draft.value.theme !== props.settings.theme
   || draft.value.uiStyle !== props.settings.uiStyle
+  || draft.value.frostedGlass !== (props.settings.frostedGlass ?? false)
+  || draft.value.stageVisual !== (props.settings.stageVisual ?? 'orbit')
   || draft.value.closeToTray !== props.settings.closeToTray);
 function mergeSettings(value: Settings) {
   const current = draft.value;
@@ -61,11 +68,14 @@ function mergeSettings(value: Settings) {
   // Preserve only locally edited appearance fields; pet state always comes from the host.
   if (current.theme !== previousSettings.theme) incoming.theme = current.theme;
   if (current.uiStyle !== previousSettings.uiStyle) incoming.uiStyle = current.uiStyle;
+  if (current.frostedGlass !== previousSettings.frostedGlass) incoming.frostedGlass = current.frostedGlass;
+  if (current.stageVisual !== previousSettings.stageVisual) incoming.stageVisual = current.stageVisual;
   if (current.closeToTray !== previousSettings.closeToTray) incoming.closeToTray = current.closeToTray;
   previousSettings = copySettings(value);
   draft.value = incoming;
 }
 watch(() => props.settings, mergeSettings, { deep: true });
+const previewPalette = computed<Appearance>(() => (draft.value.theme === 'system' ? 'ocean' : draft.value.theme));
 const themes = [
   { id: 'ocean', label: '海盐极光', description: '默认推荐 · 冰蓝天青光场与晶透玻璃' },
   { id: 'sakura', label: '樱月星光', description: '柔雾樱粉光场，搭配星月 阿沐更和谐' },
@@ -74,18 +84,25 @@ const themes = [
   { id: 'system', label: '跟随系统', description: '自动跟随 Windows 明暗模式切换' },
 ] satisfies Array<{ id: Theme; label: string; description: string }>;
 
-const speedChoices: Array<{ id: FractalSpeed; label: string }> = [
-  { id: 'slow', label: '慢速' },
-  { id: 'normal', label: '标准' },
-  { id: 'fast', label: '极速' },
-];
-
 function selectTheme(theme: Theme) { if (locked.value) return; draft.value.theme = theme; saved.value = false; emit('previewTheme', theme); }
 function selectStyle(style: UIStyle) {
   if (locked.value) return;
   draft.value.uiStyle = style;
   saved.value = false;
   emit('previewStyle', style);
+}
+function toggleFrostedGlass(event: Event) {
+  if (locked.value) return;
+  const checked = (event.target as HTMLInputElement).checked;
+  draft.value.frostedGlass = checked;
+  saved.value = false;
+  emit('previewFrosted', checked);
+}
+function selectStageVisual(visual: StageVisual) {
+  if (locked.value) return;
+  draft.value.stageVisual = visual;
+  saved.value = false;
+  emit('previewStageVisual', visual);
 }
 function personalize(value: Personalization) {
   if (saving.value) return;
@@ -99,6 +116,8 @@ function companionSaved(settings: Settings) {
   emit('saved', settings);
   emit('previewTheme', draft.value.theme);
   emit('previewStyle', draft.value.uiStyle);
+  emit('previewFrosted', draft.value.frostedGlass);
+  emit('previewStageVisual', draft.value.stageVisual);
 }
 async function save() {
   if (!props.settingsReady || locked.value) return;
@@ -163,10 +182,9 @@ const sourceLabel = (source: string) =>
     <div v-if="failure" class="alert alert-error" role="alert"><strong>保存失败</strong><span>{{ failure }}</span></div><div v-if="saved" class="alert alert-success" role="status">设置已保存。</div>
     <nav class="settings-sections" aria-label="设置分类"><button v-for="item in sections" :key="item.id" :class="{ active: section === item.id }" :aria-pressed="section === item.id" @click="section = item.id">{{ item.label }}</button></nav>
     <section v-if="showStylePicker" v-show="section === 'style'" class="panel ui-style-panel">
-      <div class="panel-heading"><div class="panel-title"><Sparkles :size="17" /><h3>UE5 界面风格</h3></div><span class="panel-caption">{{ visibleStylePresets.length }} 套 UE5 光场风格 · 即时预览</span></div>
-      <p class="panel-description">两套风格共享无边框晶透毛玻璃、星月 阿沐舞台与全部 5 款配色，区别在于实时 GPU 动态背景渲染器。</p>
+      <div class="panel-heading"><div class="panel-title"><Sparkles :size="17" /><h3>UE5 界面风格</h3></div><span class="panel-caption">{{ UI_STYLE_PRESETS.length }} 套 UE5 光场风格 · 即时预览</span></div>
       <div class="style-options" role="group" aria-label="界面风格">
-        <button v-for="preset in visibleStylePresets" :key="preset.id" class="style-option" :class="{ selected: draft.uiStyle === preset.id }" :disabled="locked" :aria-label="`${preset.label}风格`" :aria-pressed="draft.uiStyle === preset.id" @click="selectStyle(preset.id)">
+        <button v-for="preset in UI_STYLE_PRESETS" :key="preset.id" class="style-option" :class="{ selected: draft.uiStyle === preset.id }" :disabled="locked" :aria-label="`${preset.label}风格`" :aria-pressed="draft.uiStyle === preset.id" @click="selectStyle(preset.id)">
           <span class="style-preview" :data-style-preview="preset.id" aria-hidden="true">
             <span class="mini-sidebar"><b></b><i></i><i></i><i></i></span>
             <span class="mini-main"><span class="mini-hero"><i></i><i></i><b></b></span><span class="mini-cards"><i></i><i></i><i></i></span></span>
@@ -176,40 +194,6 @@ const sourceLabel = (source: string) =>
           <span class="style-option-copy">{{ preset.description }}</span>
         </button>
       </div>
-
-      <div v-if="draft.uiStyle === 'fractal'" class="fractal-settings-block">
-        <div class="fractal-settings-head">
-          <div>
-            <h4>嵌套分形函数</h4>
-            <p class="inline-note">实时切换 2D 复平面无限深潜或 3D 空间折叠回廊（立即生效，工作台首页也可随时一键切换）。</p>
-          </div>
-          <div class="fractal-settings-actions">
-            <div class="fractal-speed-group" role="radiogroup" aria-label="深潜速度">
-              <button v-for="item in speedChoices" :key="item.id" type="button" role="radio" class="fractal-mini-btn" :class="{ active: fractalSpeed === item.id }" :aria-checked="fractalSpeed === item.id" @click="setFractalSpeed(item.id)">{{ item.label }}</button>
-            </div>
-            <button type="button" class="fractal-mini-btn" :aria-pressed="fractalPaused" @click="toggleFractalPaused">{{ fractalPaused ? '继续下潜' : '暂停下潜' }}</button>
-          </div>
-        </div>
-        <div class="fractal-fn-grid" role="radiogroup" aria-label="选择分形函数">
-          <button
-            v-for="item in FRACTAL_FUNCTIONS"
-            :key="item.id"
-            type="button"
-            role="radio"
-            class="fractal-fn-card"
-            :class="{ selected: fractalFunction === item.id }"
-            :aria-checked="fractalFunction === item.id"
-            @click="setFractalFunction(item.id)"
-          >
-            <div class="fractal-fn-card-head">
-              <strong>{{ item.label }}</strong>
-              <span class="fractal-dim-tag">{{ item.dimension }}</span>
-            </div>
-            <code>{{ item.formula }}</code>
-            <small>{{ item.description }}</small>
-          </button>
-        </div>
-      </div>
     </section>
 
     <section v-show="section === 'style'" class="panel appearance-panel">
@@ -217,7 +201,6 @@ const sourceLabel = (source: string) =>
       <div v-if="!showStylePicker" class="lumen-style-banner">
         <strong>UE5 LUMEN · 虚幻炫光</strong>
         <span>统一采用实时光场着色器、晶透毛玻璃与全息棱镜布局，切换配色实时同步所有插件与桌面宠物。</span>
-        <button v-if="draft.uiStyle !== 'lumen'" type="button" class="button button-secondary button-small" :disabled="locked" @click="selectStyle('lumen')">切回「虚幻炫光」</button>
       </div>
       <div class="theme-options" role="group" aria-label="显示主题">
         <button v-for="theme in themes" :key="theme.id" class="theme-option" :class="{ selected: draft.theme === theme.id }" :disabled="locked" :aria-label="theme.label" :aria-pressed="draft.theme === theme.id" @click="selectTheme(theme.id)">
@@ -230,6 +213,60 @@ const sourceLabel = (source: string) =>
         </button>
       </div>
       <p class="inline-note">预览后点击右上角「保存设置」，下次启动自动延续，并同步到所有已打开的功能插件与桌面宠物。</p>
+    </section>
+
+    <section v-show="section === 'style'" class="panel visual-effects-panel">
+      <div class="panel-heading">
+        <div class="panel-title"><Layers :size="17" /><h3>磨砂质感与动态图形</h3></div>
+        <span class="panel-caption">叠加当前主题 · 即时预览</span>
+      </div>
+      <label class="setting-row frosted-setting-row">
+        <span>
+          <strong>深度磨砂玻璃（叠加当前配色）</strong>
+          <small>在海盐极光、樱月星光、晴空晶白或曜石暗夜任意主题上叠加高通透磨砂模糊层，底层流光柔和透出卡片，同时保持文字清晰并同步兼容插件。</small>
+        </span>
+        <input
+          class="switch"
+          type="checkbox"
+          aria-label="深度磨砂玻璃"
+          :checked="draft.frostedGlass"
+          :disabled="locked"
+          @change="toggleFrostedGlass"
+        />
+      </label>
+
+      <div class="stage-visual-picker">
+        <div class="stage-visual-head">
+          <strong>工作台与纯净背景动态图形</strong>
+          <small>无宠物时居于工作台主视口；开启宠物后自动缩小至未遮挡的左上角或右上角；进入「纯净背景」模式时自动占满整个背景画布。</small>
+        </div>
+        <div class="stage-visual-grid" role="radiogroup" aria-label="动态图形选择">
+          <button
+            v-for="preset in STAGE_VISUAL_PRESETS"
+            :key="preset.id"
+            type="button"
+            role="radio"
+            class="stage-visual-card"
+            :class="{ selected: draft.stageVisual === preset.id }"
+            :aria-checked="draft.stageVisual === preset.id"
+            :disabled="locked"
+            @click="selectStageVisual(preset.id)"
+          >
+            <span class="stage-visual-thumb">
+              <StageDynamicGraphic :visual="preset.id" :palette="previewPalette" mode="preview" />
+            </span>
+            <span class="stage-visual-meta">
+              <span class="stage-visual-title">
+                <strong>{{ preset.label }}</strong>
+                <Check v-if="draft.stageVisual === preset.id" :size="14" class="theme-check" aria-hidden="true" />
+                <small v-else>{{ preset.code }}</small>
+              </span>
+              <span class="stage-visual-desc">{{ preset.description }}</span>
+            </span>
+          </button>
+        </div>
+      </div>
+      <p class="inline-note">调整磨砂或动态图形后会立即生效预览，别忘了点击右上角「保存设置」永久保存。</p>
     </section>
     <GeneralAISettings v-if="section === 'ai'" :host="host" />
     <CompanionSettings v-if="section === 'companion'" :host="host" :catalog="companions" :model-value="draft.personalization.pet" :disabled="locked || (host.available && !settingsReady)" @update:model-value="personalize({ ...draft.personalization, pet: $event })" @saved="companionSaved" />
@@ -322,4 +359,29 @@ const sourceLabel = (source: string) =>
 
 <style scoped>
 .settings-page .ui-style-panel .style-options { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.frosted-setting-row { margin-bottom: 18px; }
+.stage-visual-picker { display: flex; flex-direction: column; gap: 12px; }
+.stage-visual-head { display: flex; flex-direction: column; gap: 4px; }
+.stage-visual-head strong { font-size: 13.5px; color: var(--text); }
+.stage-visual-head small { font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.stage-visual-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.stage-visual-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px; text-align: left;
+  border-radius: 13px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--text);
+  cursor: pointer; transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.stage-visual-card:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.stage-visual-card.selected {
+  border-color: var(--accent); background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent), 0 8px 20px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.stage-visual-thumb {
+  display: block; width: 100%; height: 92px; border-radius: 9px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--bg);
+}
+.stage-visual-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stage-visual-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.stage-visual-title strong { font-size: 13px; font-weight: 620; }
+.stage-visual-title small { font-size: 9.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--muted); letter-spacing: 0.4px; }
+.stage-visual-desc { font-size: 11px; color: var(--muted); line-height: 1.55; }
 </style>

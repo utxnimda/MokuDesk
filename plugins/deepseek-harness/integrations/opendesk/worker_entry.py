@@ -115,7 +115,20 @@ def main() -> int:
                 raise ProtocolError("INVALID_PARAMS", "restartAfter 必须是布尔值。")
             return service.source_build(restart_after=restart_after)
 
+        def handle_theme_sync(params):
+            if not isinstance(params, dict):
+                raise ProtocolError("INVALID_PARAMS", "主题同步参数必须是对象。")
+            unknown = set(params.keys()) - {"palette", "frosted"}
+            if unknown:
+                raise ProtocolError("INVALID_PARAMS", "主题同步包含未知字段。")
+            palette = params.get("palette", "ocean")
+            frosted = params.get("frosted", False)
+            if not isinstance(palette, str) or not isinstance(frosted, bool):
+                raise ProtocolError("INVALID_PARAMS", "palette 必须是字符串，frosted 必须是布尔值。")
+            return service.sync_host_theme(palette, frosted)
+
         registry.register("dsh.configure", _wrap_errors(handle_configure))
+        registry.register("dsh.theme.sync", _wrap_errors(handle_theme_sync))
         registry.register("dsh.start", _no_args(service.start_dsh))
         registry.register("dsh.stop", _no_args(service.stop_dsh))
         registry.register("dsh.restart", _no_args(service.restart_dsh))

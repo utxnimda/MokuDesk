@@ -3,13 +3,23 @@ import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { errorMessage, type HostAdapter, type Theme, type UIStyle } from '../core/host';
 import { packagePermissions, packageSandbox, type InstalledModule, type PackageInstance } from '../core/packages';
 import { createPackageBroker, isModuleHello, packageAppearance } from '../core/package-broker';
-import type { SurfaceEffects } from '../../../module-sdk/src/index';
+import { isHostBackdropMode, type HostBackdropMode, type SurfaceEffects } from '../../../module-sdk/src/index';
 import type { PetPortraitProvider } from '../companions/portraits';
 
-const props = defineProps<{ module: InstalledModule; host: HostAdapter; theme: Exclude<Theme, 'system'>; uiStyle: UIStyle; surfaceEffects?: SurfaceEffects; petPortraits?: PetPortraitProvider }>();
+const props = defineProps<{
+  module: InstalledModule;
+  host: HostAdapter;
+  theme: Exclude<Theme, 'system'>;
+  uiStyle: UIStyle;
+  frosted?: boolean;
+  stageVisual?: string;
+  surfaceEffects?: SurfaceEffects;
+  petPortraits?: PetPortraitProvider;
+}>();
 const emit = defineEmits<{ failure: [message: string] }>();
 const frame = ref<HTMLIFrameElement | null>(null);
 const source = ref(''); const failure = ref(''); const ready = ref(false);
+const hostBackdrop = ref<HostBackdropMode>('opaque');
 const sandbox = ref(packageSandbox(null));
 const allowPolicy = ref(packagePermissions(null));
 let instance: PackageInstance | null = null;
@@ -70,6 +80,7 @@ async function reportLoadFailure(reason: string) {
 function receive(event: MessageEvent) {
   if (closed || !instance || channel || !isModuleHello(event, frame.value?.contentWindow ?? null, origin, instance.generation)) return;
   const owned = instance;
+  hostBackdrop.value = isHostBackdropMode(event.data.hostBackdrop) ? event.data.hostBackdrop : 'opaque';
   portraitConnection = event.data.petPortraits === 1 ? props.petPortraits : undefined;
   const companionGranted = event.data.companions === 1 && Boolean(props.host.installCustomCompanionFromModule);
   const transport = new MessageChannel(); channel = transport;
@@ -98,7 +109,12 @@ function receive(event: MessageEvent) {
     if (operation.action === 'install' && props.host.installCustomCompanionFromModule) return props.host.installCustomCompanionFromModule(owned.token, operation.params.exportId);
     if (operation.action === 'select') { await props.host.selectCompanion(operation.params.modelId); return { ok: true }; }
     throw new Error('当前宿主不支持此桌宠注册操作。');
-  } : undefined);
+  } : undefined, (operation) => {
+    if (operation.action === 'set-backdrop' && !closed) {
+      hostBackdrop.value = operation.params.mode;
+    }
+    return { ok: true, mode: hostBackdrop.value };
+  });
   transport.port1.onmessage = (message: MessageEvent) => {
     void broker?.receive(message.data, (value) => { if (!closed) transport.port1.postMessage(value); });
   };
@@ -106,7 +122,8 @@ function receive(event: MessageEvent) {
   frame.value!.contentWindow!.postMessage({
     type: 'nimdadesk:connect', protocol: 1,
     identity: { moduleId: owned.moduleId, version: owned.version, digest: owned.digest, generation: owned.generation },
-    ...packageAppearance(props.theme, props.uiStyle, props.surfaceEffects),
+    ...packageAppearance(props.theme, props.uiStyle, props.surfaceEffects, { frosted: props.frosted, stageVisual: props.stageVisual }),
+    hostBackdrop: hostBackdrop.value,
     moduleSurface: { context: null },
     moduleTools: 1,
     moduleToolsV2: 1,
@@ -119,8 +136,8 @@ watch(() => props.petPortraits?.activeId, () => {
     channel.port1.postMessage({ type: 'pet-portraits-changed', generation: instance.generation });
   }
 });
-watch(() => [props.theme, props.uiStyle, props.surfaceEffects] as const, ([theme, uiStyle, effects]) => {
-  if (channel && instance && !closed) channel.port1.postMessage({ type: 'theme', generation: instance.generation, ...packageAppearance(theme, uiStyle, effects) });
+watch(() => [props.theme, props.uiStyle, props.frosted, props.stageVisual, props.surfaceEffects] as const, ([theme, uiStyle, frosted, stageVisual, effects]) => {
+  if (channel && instance && !closed) channel.port1.postMessage({ type: 'theme', generation: instance.generation, ...packageAppearance(theme, uiStyle, effects, { frosted, stageVisual }), hostBackdrop: hostBackdrop.value });
 }, { deep: true });
 onMounted(async () => {
   window.addEventListener('message', receive);
@@ -149,7 +166,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="package-frame-panel" :aria-label="module.label">
+  <section class="package-frame-panel" :class="{ 'is-transparent-backdrop': hostBackdrop === 'transparent' }" :aria-label="module.label">
     <div v-if="failure" class="alert alert-error" role="alert"><strong>{{ module.label }} · v{{ module.selectedVersion }}</strong><span>{{ failure }}</span></div>
     <div v-else-if="!ready" class="package-loading" role="status">正在启动 {{ module.label }} v{{ module.selectedVersion }} 的界面与后台…</div>
     <iframe v-if="source" ref="frame" :src="source" :title="`${module.label} v${module.selectedVersion}`" class="package-iframe" :sandbox="sandbox" referrerpolicy="no-referrer" :allow="allowPolicy" allowfullscreen :class="{ 'is-loading': !ready }" @error="reportLoadFailure('模块页面资源加载失败。')"></iframe>

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { AppWindow, EyeOff, Monitor, Pause, Pin, Play, X } from '@lucide/vue';
 import type { PetSettings } from '../core/personalization';
-import type { CompanionModel } from './contracts';
-import { companionMenu, type CompanionMenuChoice, type CompanionMenuEntry } from './menu';
+import { companionOpacity, type CompanionModel } from './contracts';
+import { companionMenu, PET_OPACITY_MAX, PET_OPACITY_MIN, type CompanionMenuChoice, type CompanionMenuEntry } from './menu';
 
 const props = withDefaults(defineProps<{
   model: CompanionModel;
@@ -26,7 +26,44 @@ const sizes = computed(() => entries.value.filter((entry) => entry.id.startsWith
 const top = computed(() => entries.value.find((entry) => entry.id === 'toggle-top'));
 const footer = computed(() => entries.value.filter((entry) => entry.id === 'hide' || entry.id === 'open-app'));
 const status = computed(() => props.busy ? '正在更新…' : !props.canAnimate ? '静态陪伴' : props.settings.animated ? '正在陪伴' : '动画已暂停');
+
+const draggingOpacity = ref(false);
+const draftOpacity = ref(companionOpacity(props.settings.opacity));
+watch(() => props.settings.opacity, (value) => {
+  if (!draggingOpacity.value) draftOpacity.value = companionOpacity(value);
+});
+const opacityPercent = computed(() =>
+  ((draftOpacity.value - PET_OPACITY_MIN) / (PET_OPACITY_MAX - PET_OPACITY_MIN)) * 100,
+);
+let opacityTimer: ReturnType<typeof setTimeout> | undefined;
+let lastEmittedOpacity = companionOpacity(props.settings.opacity);
 let disposed = false;
+
+function emitOpacity(value: number, force = false) {
+  const next = companionOpacity(value);
+  if (!force && next === lastEmittedOpacity) return;
+  lastEmittedOpacity = next;
+  emit('select', `opacity:${next}`);
+}
+function onOpacityInput(event: Event) {
+  if (props.busy) return;
+  draggingOpacity.value = true;
+  const next = companionOpacity(Number((event.target as HTMLInputElement).value));
+  draftOpacity.value = next;
+  if (opacityTimer) return;
+  opacityTimer = setTimeout(() => {
+    opacityTimer = undefined;
+    if (!disposed) emitOpacity(draftOpacity.value);
+  }, 55);
+}
+function onOpacityCommit(event: Event) {
+  draggingOpacity.value = false;
+  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
+  if (props.busy) return;
+  const next = companionOpacity(Number((event.target as HTMLInputElement).value));
+  draftOpacity.value = next;
+  emitOpacity(next, next !== props.settings.opacity);
+}
 
 function disabled(entry: MenuItem) {
   return props.busy || entry.enabled === false
@@ -38,10 +75,13 @@ function tabIndex(entry: MenuItem, group: MenuItem[]) {
   return (enabled.find((item) => item.checked) ?? enabled[0])?.id === entry.id ? 0 : -1;
 }
 function focusable() {
-  return [...element.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([tabindex="-1"])') ?? []];
+  return [...element.value?.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input[type="range"]:not(:disabled)') ?? []];
 }
 function key(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); return; }
+  if (event.target instanceof HTMLInputElement && event.target.type === 'range') {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  }
   const target = event.target instanceof Element ? event.target.closest('button') : null;
   const group = target?.closest('[role="radiogroup"]');
   if (group && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
@@ -58,7 +98,7 @@ function key(event: KeyboardEvent) {
   event.preventDefault(); event.stopPropagation();
   const options = focusable();
   if (!options.length) { element.value?.focus(); return; }
-  const index = options.indexOf(document.activeElement as HTMLButtonElement);
+  const index = options.indexOf(document.activeElement as HTMLElement);
   const backwards = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey);
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
     : index < 0 ? (backwards ? options.length - 1 : 0) : (index + (backwards ? -1 : 1) + options.length) % options.length;
@@ -67,9 +107,12 @@ function key(event: KeyboardEvent) {
 onMounted(async () => {
   await nextTick();
   if (disposed) return;
-  (element.value?.querySelector<HTMLButtonElement>('.pet-menu-play:not(:disabled)') ?? focusable()[0] ?? element.value)?.focus();
+  element.value?.focus();
 });
-onUnmounted(() => { disposed = true; });
+onUnmounted(() => {
+  disposed = true;
+  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
+});
 </script>
 
 <template>
@@ -102,6 +145,27 @@ onUnmounted(() => { disposed = true; });
           <h3>形象大小<span>px</span></h3>
           <div class="pet-menu-sizes" role="radiogroup" aria-label="形象大小">
             <button v-for="entry in sizes" :key="entry.id" type="button" role="radio" :data-choice="entry.id" :aria-label="entry.label" :aria-checked="entry.checked" :tabindex="tabIndex(entry, sizes)" :disabled="disabled(entry)" @click="select(entry)">{{ entry.id.slice(5) }}</button>
+          </div>
+        </section>
+        <section class="pet-menu-section">
+          <h3>透明度<span class="pet-menu-opacity-val">{{ draftOpacity }}%</span></h3>
+          <div class="pet-menu-slider-wrap">
+            <span class="pet-menu-slider-bound" aria-hidden="true">{{ PET_OPACITY_MIN }}%</span>
+            <input
+              type="range"
+              class="pet-menu-slider"
+              data-choice="opacity"
+              aria-label="透明度"
+              :min="PET_OPACITY_MIN"
+              :max="PET_OPACITY_MAX"
+              step="1"
+              :value="draftOpacity"
+              :disabled="busy"
+              :style="{ '--slider-pct': opacityPercent + '%' }"
+              @input="onOpacityInput"
+              @change="onOpacityCommit"
+            />
+            <span class="pet-menu-slider-bound" aria-hidden="true">{{ PET_OPACITY_MAX }}%</span>
           </div>
         </section>
         <button v-if="top && settings.mode === 'desktop'" type="button" class="pet-menu-top" role="switch" :data-choice="top.id" :aria-checked="top.checked" :disabled="disabled(top)" @click="select(top)">
@@ -142,16 +206,17 @@ onUnmounted(() => { disposed = true; });
 }
 .pet-menu-panel, .pet-menu-panel * { box-sizing: border-box; }
 .pet-menu-card {
-  display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: min(444px, calc(100dvh - 16px));
+  display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: min(524px, calc(100dvh - 16px));
   overflow: hidden; border: 1px solid var(--pet-line); border-radius: 16px;
-  background: var(--pet-card); backdrop-filter: blur(22px) saturate(165%);
+  background: linear-gradient(180deg, var(--pet-card), var(--pet-card)), var(--bg, #f1f6fc);
+  backdrop-filter: blur(22px) saturate(165%);
   box-shadow: var(--pet-shadow), var(--pet-bevel);
 }
 .pet-menu-panel button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; border: 1px solid transparent; border-radius: 9px; color: inherit; font: inherit; line-height: 1.4; cursor: pointer; transition: background-color .14s, border-color .14s, box-shadow .16s, filter .14s; }
 .pet-menu-panel button:disabled { opacity: .42; cursor: default; }
-.pet-menu-panel button:focus-visible { outline: 2px solid var(--pet-accent); outline-offset: 2px; }
+.pet-menu-panel button:focus-visible { outline: 2px solid var(--pet-accent); outline-offset: 1px; }
 .pet-menu-panel button:not(:disabled):hover { background: var(--pet-mint); border-color: var(--pet-mint-line); }
-.pet-menu-header { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; padding: 14px 14px 10px; }
+.pet-menu-header { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; padding: 14px 14px 6px; }
 .pet-menu-avatar { flex: 0 0 42px; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--pet-mint-line); border-radius: 12px; background: var(--pet-avatar); }
 .pet-menu-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pet-menu-identity { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
@@ -160,15 +225,35 @@ onUnmounted(() => { disposed = true; });
 .pet-menu-identity i { width: 6px; height: 6px; border-radius: 50%; background: var(--pet-muted); }
 .pet-menu-identity i.is-playing { background: var(--pet-accent); box-shadow: 0 0 8px var(--pet-accent-glow); }
 .pet-menu-panel .pet-menu-close { flex: 0 0 27px; width: 27px; height: 27px; padding: 0; border-radius: 50%; background: var(--pet-soft); color: var(--pet-muted); border-color: var(--pet-line); }
-.pet-menu-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--pet-mint-line) transparent; }
+.pet-menu-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--pet-mint-line) transparent; }
 .pet-menu-panel .pet-menu-play {
   width: 100%; min-height: 36px; background: var(--pet-accent-gradient); border-color: rgba(255, 255, 255, 0.32);
   color: var(--pet-on-accent); font-weight: 600; box-shadow: 0 6px 16px var(--pet-accent-glow);
 }
 .pet-menu-panel .pet-menu-play:not(:disabled):hover { background: var(--pet-accent-gradient); border-color: rgba(255, 255, 255, 0.55); filter: brightness(1.06); }
-.pet-menu-section { margin-top: 13px; }
+.pet-menu-section { margin-top: 12px; }
 .pet-menu-section h3 { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; color: var(--pet-muted); font: 550 11px/1.4 system-ui, sans-serif; }
-.pet-menu-section h3 span { margin-left: auto; font-size: 10px; }
+.pet-menu-section h3 span { margin-left: auto; font-size: 10px; font-variant-numeric: tabular-nums; }
+.pet-menu-opacity-val { color: var(--pet-accent); font-weight: 650; }
+.pet-menu-slider-wrap { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 10px; background: var(--pet-soft); border: 1px solid var(--pet-line); }
+.pet-menu-slider-bound { flex: 0 0 auto; font-size: 10px; color: var(--pet-muted); font-variant-numeric: tabular-nums; user-select: none; }
+.pet-menu-slider {
+  -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 6px; margin: 6px 0; border-radius: 999px; cursor: pointer; outline: none;
+  background: linear-gradient(90deg, var(--pet-accent) 0%, var(--pet-accent) var(--slider-pct, 100%), var(--pet-line) var(--slider-pct, 100%), var(--pet-line) 100%);
+}
+.pet-menu-slider:disabled { opacity: .45; cursor: default; }
+.pet-menu-slider:focus-visible { outline: 2px solid var(--pet-accent); outline-offset: 4px; }
+.pet-menu-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: #ffffff; border: 2.5px solid var(--pet-accent); box-shadow: 0 2px 8px var(--pet-accent-glow);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.pet-menu-slider:not(:disabled)::-webkit-slider-thumb:hover { transform: scale(1.12); box-shadow: 0 0 0 4px var(--pet-mint), 0 2px 10px var(--pet-accent-glow); }
+.pet-menu-slider:not(:disabled):active::-webkit-slider-thumb { transform: scale(1.06); }
+.pet-menu-slider::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #ffffff; border: 2.5px solid var(--pet-accent); box-shadow: 0 2px 8px var(--pet-accent-glow);
+}
 .pet-menu-segment { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--pet-soft); border: 1px solid var(--pet-line); }
 .pet-menu-segment button { flex: 1; min-width: 0; min-height: 29px; padding: 4px 2px; background: transparent; font-size: 11px; }
 .pet-menu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -186,11 +271,11 @@ onUnmounted(() => { disposed = true; });
 .pet-menu-footer { display: flex; flex: 0 0 auto; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--pet-line); }
 .pet-menu-footer button { flex: 1; min-width: 0; min-height: 30px; padding: 3px 6px; background: var(--pet-soft); border-color: var(--pet-line); color: var(--pet-muted); font-size: 11px; white-space: nowrap; }
 :root[data-theme="dark"] .pet-menu-panel {
-  --pet-card: rgba(16, 20, 29, 0.94);
+  --pet-card: rgba(16, 20, 29, 0.96);
   --pet-ink: #f1f5f9;
   --pet-muted: #a6b3c6;
   --pet-line: rgba(255, 255, 255, 0.13);
-  --pet-soft: rgba(24, 30, 43, 0.92);
+  --pet-soft: rgba(24, 30, 43, 0.94);
   --pet-mint: rgba(56, 189, 248, 0.16);
   --pet-mint-line: rgba(56, 189, 248, 0.44);
   --pet-accent: #38bdf8;
@@ -201,5 +286,6 @@ onUnmounted(() => { disposed = true; });
   --pet-error-bg: rgba(244, 63, 94, 0.22);
   --pet-error-ink: #fecdd3;
 }
-@media (prefers-reduced-motion: reduce) { .pet-menu-panel button, .pet-menu-switch > i { transition: none; } }
+:root[data-theme="dark"] .pet-menu-card { background: linear-gradient(180deg, var(--pet-card), var(--pet-card)), #0b0e14; }
+@media (prefers-reduced-motion: reduce) { .pet-menu-panel button, .pet-menu-switch > i, .pet-menu-slider::-webkit-slider-thumb { transition: none; } }
 </style>

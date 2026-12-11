@@ -24,6 +24,10 @@ impl<'de> Deserialize<'de> for Personalization {
     }
 }
 
+fn default_opacity() -> u8 {
+    100
+}
+
 fn default_stage_enabled() -> bool {
     true
 }
@@ -39,6 +43,8 @@ pub struct PetSettings {
     pub mode: PetMode,
     pub model_id: Option<String>,
     pub size: u16,
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
     pub always_on_top: bool,
     pub animated: bool,
     #[serde(default)]
@@ -64,6 +70,7 @@ pub enum PetActionMode {
     Wave,
     Sleep,
     Thinking,
+    Eat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,6 +83,7 @@ pub enum PetActionMode {
 pub enum CompanionChange {
     Mode(PetMode),
     Size(u16),
+    Opacity(u8),
     AlwaysOnTop(bool),
     Animated(bool),
     ActionMode(PetActionMode),
@@ -86,6 +94,7 @@ impl CompanionChange {
         match self {
             Self::Mode(value) => pet.mode = value,
             Self::Size(value) => pet.size = value,
+            Self::Opacity(value) => pet.opacity = value,
             Self::AlwaysOnTop(value) => pet.always_on_top = value,
             Self::Animated(value) => pet.animated = value,
             Self::ActionMode(value) => pet.action_mode = value,
@@ -100,6 +109,7 @@ impl Default for PetSettings {
             mode: PetMode::Desktop,
             model_id: None,
             size: 160,
+            opacity: 100,
             always_on_top: true,
             animated: true,
             action_mode: PetActionMode::Idle,
@@ -116,6 +126,7 @@ pub struct CompanionStageConfig {
     pub desktop_enabled: Option<bool>,
     pub stage_enabled: Option<bool>,
     pub stage_action: Option<PetActionMode>,
+    pub opacity: Option<u8>,
 }
 
 impl CompanionStageConfig {
@@ -136,6 +147,9 @@ impl CompanionStageConfig {
         if let Some(stage_action) = self.stage_action {
             pet.stage_action = stage_action;
         }
+        if let Some(opacity) = self.opacity {
+            pet.opacity = opacity;
+        }
     }
 }
 
@@ -143,6 +157,9 @@ impl Personalization {
     pub fn validate(&self) -> Result<(), String> {
         if !(96..=256).contains(&self.pet.size) {
             return Err("Companion size must be between 96 and 256.".into());
+        }
+        if !(25..=100).contains(&self.pet.opacity) {
+            return Err("Companion opacity must be between 25 and 100.".into());
         }
         if self.pet.model_id.as_deref().is_some_and(|id| {
             id.is_empty()
@@ -171,6 +188,14 @@ mod tests {
         }
         for size in [96, 160, 256] {
             value.pet.size = size;
+            assert!(value.validate().is_ok());
+        }
+        for opacity in [0, 10, 24, 101, u8::MAX] {
+            value.pet.opacity = opacity;
+            assert!(value.validate().is_err());
+        }
+        for opacity in [25, 60, 100] {
+            value.pet.opacity = opacity;
             assert!(value.validate().is_ok());
         }
         value.pet.model_id = Some("sample-companion".into());
@@ -212,12 +237,14 @@ mod tests {
         let legacy: PetSettings =
             serde_json::from_str(r#"{"modelId":"sample-companion","size":208}"#).unwrap();
         assert_eq!(legacy.action_mode, PetActionMode::Idle);
+        assert_eq!(legacy.opacity, 100);
         for (mode, name) in [
             (PetActionMode::Idle, "idle"),
             (PetActionMode::Walk, "walk"),
             (PetActionMode::Wave, "wave"),
             (PetActionMode::Sleep, "sleep"),
             (PetActionMode::Thinking, "thinking"),
+            (PetActionMode::Eat, "eat"),
         ] {
             let settings = PetSettings {
                 action_mode: mode,
@@ -246,6 +273,8 @@ mod tests {
             r#"{"type":"size","value":96.5}"#,
             r#"{"type":"size","value":-1}"#,
             r#"{"type":"size"}"#,
+            r#"{"type":"opacity","value":-5}"#,
+            r#"{"type":"opacity","value":99.5}"#,
         ] {
             assert!(
                 serde_json::from_str::<CompanionChange>(input).is_err(),
@@ -256,6 +285,15 @@ mod tests {
             serde_json::from_str::<CompanionChange>(r#"{"type":"action-mode","value":"thinking"}"#)
                 .unwrap(),
             CompanionChange::ActionMode(PetActionMode::Thinking)
+        );
+        assert_eq!(
+            serde_json::from_str::<CompanionChange>(r#"{"type":"action-mode","value":"eat"}"#)
+                .unwrap(),
+            CompanionChange::ActionMode(PetActionMode::Eat)
+        );
+        assert_eq!(
+            serde_json::from_str::<CompanionChange>(r#"{"type":"opacity","value":60}"#).unwrap(),
+            CompanionChange::Opacity(60)
         );
     }
 

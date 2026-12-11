@@ -4,7 +4,7 @@
   height: 100%;
   min-height: 0;
   color: var(--text);
-  background: var(--bg-ambient, var(--bg));
+  background: transparent;
 }
 
 .cs-topbar {
@@ -15,9 +15,11 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--md-bar-border, var(--border));
+  background: var(--md-bar-bg, var(--surface));
+  backdrop-filter: blur(var(--md-blur, 20px)) saturate(var(--md-saturate, 165%));
+  -webkit-backdrop-filter: blur(var(--md-blur, 20px)) saturate(var(--md-saturate, 165%));
+  box-shadow: var(--md-bar-shadow, none);
 }
 
 .cs-brand {
@@ -87,15 +89,79 @@
 }
 
 .cs-card {
-  background: var(--surface);
-  backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  position: relative;
+  background: var(--md-card-bg, var(--surface));
+  backdrop-filter: blur(var(--md-blur, 18px)) saturate(var(--md-saturate, 165%));
+  -webkit-backdrop-filter: blur(var(--md-blur, 18px)) saturate(var(--md-saturate, 165%));
+  border: 1px solid var(--md-card-border, var(--border));
+  border-radius: var(--md-radius-lg, 16px);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: var(--md-card-shadow, var(--shadow));
+}
+
+.cs-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent, #0284c7), transparent);
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.cs-shell .button {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  transition: transform .16s ease, box-shadow .22s ease, border-color .18s ease, background .18s ease;
+}
+
+.cs-shell .button-primary {
+  background: var(--md-btn-primary-bg, var(--accent-gradient, var(--accent)));
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  color: var(--on-accent, #ffffff);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  font-weight: 600;
+  box-shadow: 0 6px 18px var(--md-btn-primary-glow, var(--accent-glow, transparent)), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.cs-shell .button-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.56), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+}
+
+.cs-shell .button-primary:hover:not(:disabled) {
+  background-position: 100% 50%;
+  transform: translateY(-1.5px);
+  border-color: rgba(224, 242, 254, 0.92);
+  box-shadow: 0 10px 24px var(--md-btn-primary-glow, var(--accent-glow, transparent)), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.cs-shell .button-primary:hover:not(:disabled)::after {
+  animation: md-energy-sweep 0.72s ease-out;
+}
+
+.cs-shell .button-secondary {
+  background: var(--md-btn-secondary-bg, var(--surface));
+  backdrop-filter: blur(12px);
+}
+
+.cs-shell .button-secondary:hover:not(:disabled) {
+  background: var(--md-card-hover-bg, var(--surface));
+  border-color: var(--accent);
+  transform: translateY(-1px);
 }
 
 .cs-card-head {

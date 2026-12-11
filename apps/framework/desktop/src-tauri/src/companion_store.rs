@@ -25,8 +25,8 @@ const MAX_HTTP_REQUEST: usize = 4096;
 const HTTP_TIMEOUT: Duration = Duration::from_millis(250);
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const WEBM_MAGIC: &[u8] = &[0x1A, 0x45, 0xDF, 0xA3];
-const ALLOWED_ACTIONS: &[&str] = &["idle", "walk", "wave", "sleep", "thinking"];
-const TRANSIENT_ACTIONS: &[&str] = &["walk", "wave", "thinking"];
+const ALLOWED_ACTIONS: &[&str] = &["idle", "walk", "wave", "sleep", "thinking", "eat"];
+const TRANSIENT_ACTIONS: &[&str] = &["walk", "wave", "thinking", "eat"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

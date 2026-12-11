@@ -13,10 +13,20 @@ from .desktop_control import DesktopControl, read_desktop_state
 from .service import DshService
 
 
-def _page(title: str, message: str) -> str:
+_BOOT_PALETTES = {
+    "ocean": ("#eaf4ff", "#0f172a"),
+    "sakura": ("#fdfafa", "#252333"),
+    "light": ("#f5f8fd", "#0f172a"),
+    "dark": ("#0b0e15", "#edf2fa"),
+    "native": ("#101827", "#edf2fa"),
+}
+
+
+def _page(title: str, message: str, palette: str = "native") -> str:
+    bg, fg = _BOOT_PALETTES.get(palette, _BOOT_PALETTES["native"])
     return ("<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>DSH</title>"
             "<style>body{font:16px system-ui;margin:12vh auto;max-width:680px;padding:32px;"
-            "background:#101827;color:#edf2fa}p{line-height:1.8;white-space:pre-wrap}</style>"
+            f"background:{bg};color:{fg}}}p{{line-height:1.8;white-space:pre-wrap}}</style>"
             f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></html>")
 
 
@@ -29,10 +39,12 @@ def main(data_dir: Path, version: str) -> int:
     import webview
 
     service = DshService(data_dir, version=version, desktop=True)
+    initial_palette, _frosted, _transparent = service.proxy.current_theme()
+    window_bg, _fg = _BOOT_PALETTES.get(initial_palette, _BOOT_PALETTES["native"])
     closing = threading.Event()
     window = webview.create_window("DeepSeek Harness · 独立运行",
-        html=_page("DeepSeek Harness", "正在启动独立应用…\n退出 MokuDesk 不会关闭此窗口。"),
-        width=1480, height=940, min_size=(920, 640), background_color="#101827", text_select=True)
+        html=_page("DeepSeek Harness", "正在启动独立应用…\n退出 MokuDesk 不会关闭此窗口。", initial_palette),
+        width=1480, height=940, min_size=(920, 640), background_color=window_bg, text_select=True)
 
     def activate() -> None:
         if not closing.is_set():

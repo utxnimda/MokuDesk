@@ -11,8 +11,10 @@ body {
   background: var(--bg-ambient, var(--bg));
   color: var(--text);
 }
+:root[data-host-backdrop="transparent"],
 :root[data-shell-background="true"],
 :root[data-material="glass"],
+:root[data-host-backdrop="transparent"] body,
 :root[data-shell-background="true"] body,
 :root[data-material="glass"] body { background: transparent; }
 #app { height: auto; min-height: 100%; min-width: 0; overflow: visible; }

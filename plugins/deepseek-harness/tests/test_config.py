@@ -68,6 +68,27 @@ class ConfigTests(unittest.TestCase):
             "sourceLaunchMode": "dev",
         })
         self.assertEqual(cfg.sourceLaunchMode, "dev")
+        self.assertEqual(cfg.themeMode, "host")
+        self.assertEqual(cfg.independentTheme, "native")
+        self.assertFalse(cfg.independentFrosted)
+
+        themed = validate_config_data({
+            "schemaVersion": 1,
+            "themeMode": "independent",
+            "independentTheme": "sakura",
+            "independentFrosted": True,
+        })
+        self.assertEqual(themed.themeMode, "independent")
+        self.assertEqual(themed.independentTheme, "sakura")
+        self.assertTrue(themed.independentFrosted)
+
+        for bad in [
+            {"schemaVersion": 1, "themeMode": "invalid"},
+            {"schemaVersion": 1, "independentTheme": "neon"},
+            {"schemaVersion": 1, "independentFrosted": "yes"},
+        ]:
+            with self.assertRaises(ConfigError):
+                validate_config_data(bad)
 
     def test_external_url_validation_and_redaction(self):
         origin, port, token = validate_external_url("http://127.0.0.1:3080/?token=secret-abc")

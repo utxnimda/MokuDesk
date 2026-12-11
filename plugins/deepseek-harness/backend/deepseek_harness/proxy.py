@@ -19,10 +19,14 @@ import asyncio
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 import html
+import json
 import threading
 from typing import Callable
 
+from .theme_bridge import THEME_API_PATH, THEME_BRIDGE_PATH, build_theme_bridge_js, inject_theme_script, normalize_theme_spec
+
 MAX_HEADER_BYTES = 64 * 1024
+MAX_HTML_INJECT_BYTES = 512 * 1024
 STREAM_CHUNK = 16 * 1024
 STRIP_RESPONSE_HEADERS = frozenset({
     "x-frame-options",
@@ -187,8 +191,15 @@ async def _pipe_stream(reader: asyncio.StreamReader, writer: asyncio.StreamWrite
 class ReverseProxyServer:
     """Thread-hosted asyncio reverse proxy bound to 127.0.0.1:<random-port>."""
 
-    def __init__(self, log_callback: Callable[[str], None] | None = None):
+    def __init__(
+        self,
+        log_callback: Callable[[str], None] | None = None,
+        theme_update_handler: Callable[[dict], dict] | None = None,
+        theme_context_provider: Callable[[], dict] | None = None,
+    ):
         self._log = log_callback or (lambda _msg: None)
+        self._theme_update_handler = theme_update_handler
+        self._theme_context_provider = theme_context_provider
         self._lock = threading.RLock()
         self._upstream: UpstreamTarget | None = None
         self._status_message = "DeepSeek Harness 尚未启动。"
@@ -200,6 +211,21 @@ class ReverseProxyServer:
         self._start_error: BaseException | None = None
         self._tasks: set[asyncio.Task] = set()
         self._closing = False
+        self._theme_palette = "native"
+        self._theme_frosted = False
+        self._theme_transparent_host = False
+
+    def set_theme(self, palette: str, frosted: bool = False, transparent_host: bool = False) -> tuple[str, bool, bool]:
+        clean_palette, clean_frosted, clean_transparent = normalize_theme_spec(palette, frosted, transparent_host)
+        with self._lock:
+            self._theme_palette = clean_palette
+            self._theme_frosted = clean_frosted
+            self._theme_transparent_host = clean_transparent
+        return clean_palette, clean_frosted, clean_transparent
+
+    def current_theme(self) -> tuple[str, bool, bool]:
+        with self._lock:
+            return self._theme_palette, self._theme_frosted, self._theme_transparent_host
 
     @property
     def port(self) -> int:
@@ -389,6 +415,56 @@ class ReverseProxyServer:
                 await self._send_simple(writer, "403 Forbidden", "text/plain; charset=utf-8", b"Invalid Host")
                 return
 
+            if method.upper() == "GET" and target == THEME_BRIDGE_PATH:
+                palette, frosted, transparent_host = self.current_theme()
+                extra_ctx = self._theme_context_provider() if self._theme_context_provider else None
+                script_bytes = build_theme_bridge_js(palette, frosted, transparent_host, extra_ctx)
+                await self._send_simple(
+                    writer,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    script_bytes,
+                )
+                return
+
+            if method.upper() == "POST" and target == THEME_API_PATH:
+                if self._theme_update_handler is None:
+                    await self._send_simple(
+                        writer,
+                        "404 Not Found",
+                        "application/json; charset=utf-8",
+                        b'{"error":"Standalone theme switcher disabled"}',
+                    )
+                    return
+                body_len = 0
+                for k, v in req_headers:
+                    if k.lower() == "content-length":
+                        try:
+                            body_len = max(0, int(v.strip()))
+                        except ValueError:
+                            body_len = 0
+                        break
+                if body_len > 4096:
+                    await self._send_simple(
+                        writer,
+                        "413 Payload Too Large",
+                        "application/json; charset=utf-8",
+                        b'{"error":"Payload too large"}',
+                    )
+                    return
+                raw_body = await reader.readexactly(body_len) if body_len > 0 else b"{}"
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("JSON object required")
+                    result = self._theme_update_handler(payload)
+                    resp_body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                    await self._send_simple(writer, "200 OK", "application/json; charset=utf-8", resp_body)
+                except Exception as error:
+                    err_body = json.dumps({"error": str(error)}, ensure_ascii=False).encode("utf-8")
+                    await self._send_simple(writer, "400 Bad Request", "application/json; charset=utf-8", err_body)
+                return
+
             with self._lock:
                 upstream = self._upstream
                 status_message = self._status_message
@@ -432,6 +508,11 @@ class ReverseProxyServer:
                 return
 
             # Rewrite request headers for dsh Host/Origin fence and session cookie authority.
+            is_root_html_nav = (
+                not is_ws
+                and method.upper() == "GET"
+                and (target == "/" or target.startswith("/?"))
+            )
             out_headers: list[tuple[str, str]] = []
             client_cookie = ""
             content_length = 0
@@ -454,6 +535,8 @@ class ReverseProxyServer:
                     if is_ws:
                         out_headers.append((name, value))
                 elif lower == "keep-alive":
+                    continue
+                elif lower == "accept-encoding" and is_root_html_nav:
                     continue
                 elif lower == "content-length":
                     try:
@@ -531,6 +614,30 @@ class ReverseProxyServer:
             client_resp_headers = self._rewrite_response_headers(
                 resp_headers, upstream_port, is_ws=False
             )
+
+            if (
+                is_root_html_nav
+                and code == 200
+                and self._should_inject_theme_html(resp_headers)
+            ):
+                html_body = await self._read_upstream_html(up_reader, resp_headers)
+                if html_body is not None:
+                    injected = inject_theme_script(html_body)
+                    filtered_headers = [
+                        (k, v)
+                        for k, v in client_resp_headers
+                        if k.lower() not in ("content-length", "transfer-encoding")
+                    ]
+                    filtered_headers.append(("Content-Length", str(len(injected))))
+                    resp_bytes = (
+                        f"{status_line}\r\n"
+                        + "".join(f"{k}: {v}\r\n" for k, v in filtered_headers)
+                        + "\r\n"
+                    ).encode("iso-8859-1")
+                    writer.write(resp_bytes + injected)
+                    await writer.drain()
+                    return
+
             resp_bytes = (
                 f"{status_line}\r\n"
                 + "".join(f"{k}: {v}\r\n" for k, v in client_resp_headers)
@@ -607,3 +714,78 @@ class ReverseProxyServer:
         if not is_ws:
             rewritten.append(("Connection", "close"))
         return rewritten
+
+    @staticmethod
+    def _should_inject_theme_html(resp_headers: list[tuple[str, str]]) -> bool:
+        content_type = ""
+        content_encoding = ""
+        content_length = 0
+        for name, value in resp_headers:
+            lower = name.lower()
+            if lower == "content-type":
+                content_type = value.lower()
+            elif lower == "content-encoding":
+                content_encoding = value.lower().strip()
+            elif lower == "content-length":
+                try:
+                    content_length = int(value.strip())
+                except ValueError:
+                    content_length = 0
+        if not content_type.startswith("text/html"):
+            return False
+        if content_encoding and content_encoding != "identity":
+            return False
+        if content_length > MAX_HTML_INJECT_BYTES:
+            return False
+        return True
+
+    @staticmethod
+    async def _read_upstream_html(
+        reader: asyncio.StreamReader,
+        resp_headers: list[tuple[str, str]],
+    ) -> bytes | None:
+        is_chunked = any(
+            k.lower() == "transfer-encoding" and "chunked" in v.lower()
+            for k, v in resp_headers
+        )
+        buf = bytearray()
+        if is_chunked:
+            while True:
+                size_line = await reader.readline()
+                if not size_line:
+                    break
+                size_token = size_line.split(b";", 1)[0].strip()
+                size = int(size_token, 16)
+                if size == 0:
+                    while True:
+                        trailer = await reader.readline()
+                        if trailer in (b"\r\n", b"\n", b""):
+                            break
+                    break
+                if len(buf) + size > MAX_HTML_INJECT_BYTES:
+                    return None
+                chunk = await reader.readexactly(size)
+                buf.extend(chunk)
+                await reader.readexactly(2)
+            return bytes(buf)
+
+        content_length: int | None = None
+        for k, v in resp_headers:
+            if k.lower() == "content-length":
+                try:
+                    content_length = max(0, int(v.strip()))
+                except ValueError:
+                    content_length = None
+                break
+        if content_length is not None:
+            if content_length > MAX_HTML_INJECT_BYTES:
+                return None
+            return await reader.readexactly(content_length) if content_length else b""
+        while True:
+            data = await reader.read(STREAM_CHUNK)
+            if not data:
+                break
+            if len(buf) + len(data) > MAX_HTML_INJECT_BYTES:
+                return None
+            buf.extend(data)
+        return bytes(buf)

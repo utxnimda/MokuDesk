@@ -1,13 +1,30 @@
-import { BRIDGE_PROTOCOL, errorMessage, getBaseTheme, isRecord, matchesSource, resolveMessageSurfaceEffects } from '../../../module-sdk/src/index';
-import type { Appearance, SurfaceEffects, UIStyle } from '../../../module-sdk/src/index';
+import { BRIDGE_PROTOCOL, errorMessage, getBaseTheme, isRecord, matchesSource, parseAppearanceOperation, resolveMessageSurfaceEffects } from '../../../module-sdk/src/index';
+import type { Appearance, AppearanceOperation, SurfaceEffects, UIStyle } from '../../../module-sdk/src/index';
 import { parseToolOperation, type ToolOperation } from '../../../module-sdk/src/module-tools';
 import { parseSurfaceOperation, type SurfaceOperation } from '../../../module-sdk/src/module-surface';
 import { parsePetPortraitOperation, type PetPortraitOperation } from '../../../module-sdk/src/pet-portraits';
 import { parseCompanionOperation, type CompanionOperation } from '../../../module-sdk/src/companions';
 
-/** Protocol 1 keeps its base theme valid for already installed module SDKs. */
-export function packageAppearance(appearance: Appearance, uiStyle: UIStyle = 'lumen', surfaceEffects?: SurfaceEffects): { theme: 'light' | 'dark'; appearance: Appearance; uiStyle: UIStyle; surfaceEffects: SurfaceEffects } {
-  return { theme: getBaseTheme(appearance), appearance, uiStyle, surfaceEffects: resolveMessageSurfaceEffects(surfaceEffects) };
+/** Protocol 1 carries appearance, style, surface effects, frosted flag, and active stage visual. */
+export function packageAppearance(
+  appearance: Appearance,
+  uiStyle: UIStyle = 'lumen',
+  surfaceEffects?: SurfaceEffects,
+  extra?: { frosted?: boolean; stageVisual?: string },
+): {
+  theme: 'light' | 'dark';
+  appearance: Appearance;
+  uiStyle: UIStyle;
+  surfaceEffects: SurfaceEffects;
+  frosted: boolean;
+  stageVisual: string;
+} {
+  const resolvedEffects = resolveMessageSurfaceEffects(surfaceEffects);
+  const frosted = typeof extra?.frosted === 'boolean' ? extra.frosted : resolvedEffects.material === 'glass';
+  const stageVisual = typeof extra?.stageVisual === 'string' && /^[a-z0-9-]{1,40}$/.test(extra.stageVisual)
+    ? extra.stageVisual
+    : 'orbit';
+  return { theme: getBaseTheme(appearance), appearance, uiStyle, surfaceEffects: resolvedEffects, frosted, stageVisual };
 }
 
 export function isModuleHello(event: { origin: string; source: unknown; data: unknown }, expectedSource: unknown, expectedOrigin: string, generation: string): boolean {
@@ -16,7 +33,16 @@ export function isModuleHello(event: { origin: string; source: unknown; data: un
 }
 
 /** A broker is bound to a host-owned token by its caller, never by module input. */
-export function createPackageBroker(generation: string, call: (method: string, params: Record<string, unknown>) => Promise<unknown>, onReady: (identity: Record<string, unknown>) => void | Promise<void>, surface?: (operation: SurfaceOperation) => Promise<unknown>, tools?: (operation: ToolOperation) => Promise<unknown>, portraits?: (operation: PetPortraitOperation, signal: AbortSignal) => Promise<unknown>, companions?: (operation: CompanionOperation) => Promise<unknown>) {
+export function createPackageBroker(
+  generation: string,
+  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+  onReady: (identity: Record<string, unknown>) => void | Promise<void>,
+  surface?: (operation: SurfaceOperation) => Promise<unknown>,
+  tools?: (operation: ToolOperation) => Promise<unknown>,
+  portraits?: (operation: PetPortraitOperation, signal: AbortSignal) => Promise<unknown>,
+  companions?: (operation: CompanionOperation) => Promise<unknown>,
+  appearance?: (operation: AppearanceOperation) => Promise<unknown> | unknown,
+) {
   let active = true;
   let ready = false;
   let preparing = false;
@@ -37,10 +63,22 @@ export function createPackageBroker(generation: string, call: (method: string, p
         finally { preparing = false; }
         return;
       }
-      if ((data.type !== 'call' && data.type !== 'surface' && data.type !== 'tools' && data.type !== 'pet-portraits' && data.type !== 'companions') || typeof data.id !== 'string' || data.id.length > 200) return;
+      if ((data.type !== 'call' && data.type !== 'surface' && data.type !== 'tools' && data.type !== 'pet-portraits' && data.type !== 'companions' && data.type !== 'appearance') || typeof data.id !== 'string' || data.id.length > 200) return;
       const id = data.id;
       if (!ready) { reply({ type: 'result', generation, id, ok: false, error: 'MODULE_NOT_READY: 尚未完成模块身份校验。' }); return; }
       if (pending.has(id)) return;
+      if (data.type === 'appearance') {
+        try {
+          if (!appearance) throw new Error('当前宿主不支持动态外观协商。');
+          const operation = parseAppearanceOperation(data.action, data.params);
+          pending.add(id);
+          const result = await appearance(operation);
+          if (active) reply({ type: 'result', generation, id, ok: true, result: result ?? { ok: true } });
+        } catch (error) {
+          if (active) reply({ type: 'result', generation, id, ok: false, error: errorMessage(error) });
+        } finally { pending.delete(id); }
+        return;
+      }
       if (data.type === 'tools' || data.type === 'pet-portraits' || data.type === 'companions') {
         try {
           pending.add(id);

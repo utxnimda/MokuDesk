@@ -2828,3 +2828,147 @@ table.sheet tbody td.col-tax {
 .sheet-work-name-edit:has(.sheet-inline-input) { grid-column: 1 / -1; }
 .sheet-work-name-edit .sheet-edit-trigger { max-width: 100%; }
 .sheet-work-name-edit .sheet-inline-input { font-size: 1rem; min-width: 0; width: 100%; box-sizing: border-box; }
+
+/* =========================================================================
+   MokuDesk Unified UE5 Lumen Host Synchronization (active when embedded)
+   ========================================================================= */
+html[data-mokudesk-theme="ocean"] {
+  color-scheme: light;
+  --bg: rgba(234, 244, 255, 0.72);
+  --panel: rgba(255, 255, 255, 0.80);
+  --border: rgba(14, 165, 233, 0.24);
+  --text: #0f172a;
+  --muted: #334155;
+  --accent: #0284c7;
+  --top-grad-from: rgba(255, 255, 255, 0.84);
+  --top-grad-to: rgba(238, 247, 255, 0.76);
+  --btn-on-accent: #ffffff;
+  --btn-secondary-bg: rgba(255, 255, 255, 0.86);
+  --thead-bg: rgba(224, 242, 254, 0.88);
+  --row-alt: rgba(14, 165, 233, 0.05);
+  --row-hover-bg: rgba(14, 165, 233, 0.11);
+  --code-bg: rgba(14, 165, 233, 0.12);
+  --field-input-bg: rgba(255, 255, 255, 0.92);
+  --readonly-input-bg: rgba(240, 248, 255, 0.85);
+  --select-bg: rgba(255, 255, 255, 0.94);
+  --select-fg: #0f172a;
+  --select-border: rgba(2, 132, 199, 0.34);
+  --select-chevron: #334155;
+  --select-option-bg: #ffffff;
+  --select-option-fg: #0f172a;
+  --tax-text: #1e293b;
+}
+
+html[data-mokudesk-theme="sakura"] {
+  color-scheme: light;
+  --bg: rgba(253, 248, 250, 0.74);
+  --panel: rgba(255, 252, 254, 0.82);
+  --border: rgba(179, 71, 106, 0.20);
+  --text: #252333;
+  --muted: #524e63;
+  --accent: #b3476a;
+  --top-grad-from: rgba(255, 252, 254, 0.88);
+  --top-grad-to: rgba(252, 244, 248, 0.78);
+  --btn-on-accent: #ffffff;
+  --btn-secondary-bg: rgba(255, 255, 255, 0.88);
+  --thead-bg: rgba(252, 238, 244, 0.90);
+  --row-alt: rgba(179, 71, 106, 0.04);
+  --row-hover-bg: rgba(179, 71, 106, 0.09);
+  --code-bg: rgba(179, 71, 106, 0.10);
+  --field-input-bg: rgba(255, 255, 255, 0.94);
+  --readonly-input-bg: rgba(253, 247, 250, 0.88);
+  --select-bg: rgba(255, 255, 255, 0.95);
+  --select-fg: #252333;
+  --select-border: rgba(179, 71, 106, 0.30);
+  --select-chevron: #524e63;
+  --select-option-bg: #ffffff;
+  --select-option-fg: #252333;
+  --tax-text: #353146;
+}
+
+html[data-mokudesk-theme="light"] {
+  color-scheme: light;
+  --bg: rgba(245, 248, 253, 0.78);
+  --panel: rgba(255, 255, 255, 0.86);
+  --border: rgba(37, 99, 235, 0.18);
+  --text: #0f172a;
+  --muted: #3b4f6b;
+  --accent: #2563eb;
+  --top-grad-from: rgba(255, 255, 255, 0.90);
+  --top-grad-to: rgba(244, 248, 255, 0.84);
+  --btn-on-accent: #ffffff;
+  --btn-secondary-bg: rgba(255, 255, 255, 0.92);
+  --thead-bg: rgba(235, 243, 255, 0.92);
+  --row-alt: rgba(37, 99, 235, 0.04);
+  --row-hover-bg: rgba(37, 99, 235, 0.08);
+  --code-bg: rgba(37, 99, 235, 0.10);
+  --field-input-bg: rgba(255, 255, 255, 0.96);
+  --readonly-input-bg: rgba(245, 249, 255, 0.90);
+  --select-bg: #ffffff;
+  --select-fg: #0f172a;
+  --select-border: rgba(37, 99, 235, 0.30);
+  --select-chevron: #3b4f6b;
+  --select-option-bg: #ffffff;
+  --select-option-fg: #0f172a;
+  --tax-text: #1e293b;
+}
+
+html[data-mokudesk-theme="dark"] {
+  color-scheme: dark;
+  --bg: rgba(11, 14, 21, 0.72);
+  --panel: rgba(19, 25, 38, 0.82);
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #f1f5f9;
+  --muted: #a6b3c6;
+  --accent: #38bdf8;
+  --top-grad-from: rgba(16, 22, 35, 0.86);
+  --top-grad-to: rgba(12, 17, 28, 0.80);
+  --btn-on-accent: #0b0e15;
+  --btn-secondary-bg: rgba(24, 32, 50, 0.84);
+  --thead-bg: rgba(22, 30, 46, 0.90);
+  --row-alt: rgba(56, 189, 248, 0.04);
+  --row-hover-bg: rgba(56, 189, 248, 0.11);
+  --code-bg: rgba(56, 189, 248, 0.14);
+  --field-input-bg: rgba(16, 22, 35, 0.88);
+  --readonly-input-bg: rgba(14, 19, 30, 0.80);
+  --select-bg: rgba(18, 25, 40, 0.92);
+  --select-fg: #f1f5f9;
+  --select-border: rgba(56, 189, 248, 0.28);
+  --select-chevron: #a6b3c6;
+  --select-option-bg: #131926;
+  --select-option-fg: #f1f5f9;
+  --tax-text: #cbd5e1;
+}
+
+html[data-mokudesk-transparent="true"],
+html[data-mokudesk-transparent="true"] body {
+  background: transparent !important;
+}
+
+html[data-mokudesk-frosted="true"][data-mokudesk-theme="ocean"] { --panel: rgba(255, 255, 255, 0.50); --top-grad-from: rgba(255, 255, 255, 0.58); --top-grad-to: rgba(240, 248, 255, 0.44); }
+html[data-mokudesk-frosted="true"][data-mokudesk-theme="sakura"] { --panel: rgba(255, 252, 254, 0.52); --top-grad-from: rgba(255, 252, 254, 0.60); --top-grad-to: rgba(252, 244, 248, 0.46); }
+html[data-mokudesk-frosted="true"][data-mokudesk-theme="light"] { --panel: rgba(255, 255, 255, 0.54); --top-grad-from: rgba(255, 255, 255, 0.62); --top-grad-to: rgba(246, 250, 255, 0.48); }
+html[data-mokudesk-frosted="true"][data-mokudesk-theme="dark"] { --panel: rgba(18, 25, 40, 0.52); --top-grad-from: rgba(16, 22, 35, 0.62); --top-grad-to: rgba(12, 17, 28, 0.48); }
+
+html[data-mokudesk-theme] header,
+html[data-mokudesk-theme] .top-bar,
+html[data-mokudesk-theme] .panel,
+html[data-mokudesk-theme] .dialog,
+html[data-mokudesk-theme] dialog {
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+}
+html[data-mokudesk-frosted="true"] header,
+html[data-mokudesk-frosted="true"] .top-bar,
+html[data-mokudesk-frosted="true"] .panel,
+html[data-mokudesk-frosted="true"] .dialog,
+html[data-mokudesk-frosted="true"] dialog {
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+}
+html[data-mokudesk-theme] .btn.primary {
+  background: linear-gradient(110deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 72%, #6366f1) 100%);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--accent) 32%, transparent);
+}

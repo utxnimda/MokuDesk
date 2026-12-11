@@ -127,10 +127,7 @@ export function workerDataArguments(projectRoot, source, files = []) {
   return args;
 }
 
-function workerEntry(definition, manifest, marker) {
-  const businessRegistration = definition.folder === 'test_lab'
-    ? `register(registry, version=${JSON.stringify(manifest.version)}, marker=${JSON.stringify(marker)})`
-    : 'register(registry)';
+function workerEntry(definition, manifest) {
   return [
     '"""Generated build composition. Identity is baked into this executable."""',
     'from opendesk_worker.__main__ import main',
@@ -139,7 +136,7 @@ function workerEntry(definition, manifest, marker) {
     `from ${definition.backend} import register`,
     '',
     'def configure(registry):',
-    `    ${businessRegistration}`,
+    '    register(registry)',
     '    def identity(params):',
     '        if params:',
     '            raise ProtocolError("INVALID_PARAMS", "module.identity accepts an empty object.")',
@@ -152,17 +149,13 @@ function workerEntry(definition, manifest, marker) {
   ].join('\n');
 }
 
-function verifyFrozenWorker(executable, manifest, marker, dataDirectory) {
+function verifyFrozenWorker(executable, manifest, dataDirectory) {
   const requests = [
     { protocolVersion: 1, id: 'identity', method: 'module.identity', params: {} },
     ...(manifest.webApp ? [
       { protocolVersion: 1, id: 'capabilities', method: 'runtime.hello', params: {} },
       { protocolVersion: 1, id: 'webapp', method: 'module.webapp', params: {} },
       { protocolVersion: 1, id: 'prepare', method: 'module.prepareShutdown', params: {} },
-    ] : []),
-    ...(manifest.methods.includes('test.echo') ? [
-      { protocolVersion: 1, id: 'echo', method: 'test.echo', params: { text: '独立模块 package verification' } },
-      { protocolVersion: 1, id: 'reject', method: 'test.echo', params: { text: 7 } },
     ] : []),
     { protocolVersion: 1, id: 'stop', method: 'runtime.shutdown', params: {} },
   ];
@@ -181,11 +174,6 @@ function verifyFrozenWorker(executable, manifest, marker, dataDirectory) {
         !/^http:\/\/127\.0\.0\.1:\d+\//.test(messages[2].result?.url) || messages[3].result?.ready !== true) {
       throw new Error('Frozen web app capabilities, origin or shutdown handshake failed.');
     }
-  }
-  if (manifest.methods.includes('test.echo')) {
-    const echo = messages[1].result;
-    if (echo?.version !== manifest.version || echo.marker !== marker || echo.text !== requests[1].params.text || !Number.isInteger(echo.pid)) throw new Error('Frozen worker did not execute the selected test implementation.');
-    if (messages[2].error?.code !== 'INVALID_PARAMS') throw new Error('Frozen worker accepted invalid test parameters.');
   }
   if (messages.at(-1).result?.status !== 'stopping') throw new Error('Frozen worker did not acknowledge shutdown.');
 }
@@ -233,7 +221,7 @@ async function buildPackage(sourceId, destination, override = {}) {
   if (manifest.worker) {
     const python = pythonExecutable();
     const entry = join(temporary, 'freeze_entry.py');
-    writeFileSync(entry, workerEntry(definition, manifest, marker), 'utf8');
+    writeFileSync(entry, workerEntry(definition, manifest), 'utf8');
     const pyDist = join(temporary, 'd');
     run(python, ['-X', 'utf8', '-m', 'PyInstaller', '--noconfirm', '--clean', '--onedir', '--contents-directory', '_internal', '--name', 'module-worker',
       '--distpath', pyDist, '--workpath', join(temporary, 'w'), '--specpath', temporary,
@@ -241,7 +229,7 @@ async function buildPackage(sourceId, destination, override = {}) {
       ...workerDataArguments(root, source, definition.workerData), entry], { env: { ...process.env, PYINSTALLER_CONFIG_DIR: join(temporary, 'c'), SOURCE_DATE_EPOCH: '1577836800', PYTHONHASHSEED: '0' } });
     const frozen = join(pyDist, 'module-worker');
     if (!existsSync(join(frozen, 'module-worker.exe')) || !existsSync(join(frozen, '_internal/base_library.zip'))) throw new Error('Frozen worker output is incomplete.');
-    verifyFrozenWorker(join(frozen, 'module-worker.exe'), manifest, marker, join(temporary, 'verification-data'));
+    verifyFrozenWorker(join(frozen, 'module-worker.exe'), manifest, join(temporary, 'verification-data'));
     cpSync(frozen, join(packageRoot, 'worker'), { recursive: true, dereference: false, errorOnExist: true });
   }
   writeJson(join(packageRoot, 'manifest.json'), manifest);
@@ -320,30 +308,13 @@ export function validateCachedPackage(fingerprint, requested, saved, bytes) {
   return { sha256: saved.sha256, manifest: saved.manifest };
 }
 
-function buildUiFailureFixture(destination) {
-  const original = JSON.parse(readFileSync(underRoot('apps/features/test_lab/manifest.json'), 'utf8'));
-  const manifest = validateManifest({ ...original, version: '1.2.0', hostApi: 1, dataSchema: 1, worker: null, methods: [], source: provenance() });
-  const temporary = underRoot('.cache/mp', randomUUID().replaceAll('-', '').slice(0, 12));
-  mkdirSync(join(temporary, 'frontend'), { recursive: true });
-  writeJson(join(temporary, 'manifest.json'), manifest);
-  // A structurally valid page which deliberately never sends SDK hello. This
-  // exercises the actual browser readiness timeout, not a simulated host error.
-  writeFileSync(join(temporary, 'frontend/index.html'), '<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"><title>模块加载失败测试</title></head><body><h1>故意加载失败测试</h1><p>test-lab 1.2.0：本测试页面故意不发送模块 SDK hello，用于验证超时与恢复原版本。</p></body></html>\n', 'utf8');
-  const file = 'test-lab-1.2.0-ui-failure.ndpkg';
-  const archive = join(dirname(temporary), randomUUID() + '.ndpkg');
-  run(pythonExecutable(), ['-X', 'utf8', join(root, 'scripts/module-pack-archive.py'), temporary, archive]);
-  const bytes = readFileSync(archive);
-  writeImmutableFiles(destination, { [file]: bytes });
-  return { id: manifest.id, version: manifest.version, file, sha256: sha256(bytes), purpose: 'ui-failure', description: 'Deliberately no SDK hello; verify real UI timeout, retained lastError and restoration of the previously active version. No worker.' };
-}
-
 async function main() {
   const distribution = readDistribution(root);
   const { mode, moduleId } = parseModulePackArgs(process.argv.slice(2), distribution);
   const selected = mode === 'module' ? sourceManifest(moduleId) : null;
   const destination = mode === 'module'
     ? underRoot('dist/modules', selected.id, selected.version)
-    : underRoot(mode === 'bundled' ? 'dist/bundled-modules' : 'dist/module-fixtures');
+    : underRoot('dist/bundled-modules');
   if (mode === 'bundled') {
     const names = distribution.bundledModules.map((id) => { const manifest = sourceManifest(id); return `${id}-${manifest.version}.ndpkg`; });
     assertOutputDirectory(destination, ['app-manifest.json', ...names]);
@@ -351,16 +322,8 @@ async function main() {
       const previous = JSON.parse(readFileSync(join(destination, 'app-manifest.json'), 'utf8'));
       assertBundleDirectory(root, destination, previous.hostVersion);
     }
-  } else if (mode === 'module') {
-    assertOutputDirectory(destination, [`${selected.id}-${selected.version}.ndpkg`, 'manifest.json', 'SHA256SUMS']);
-  } else if (mode === 'fixtures') {
-    const baseline = sourceManifest('test-lab');
-    assertOutputDirectory(destination, ['fixtures.json', `test-lab-${baseline.version}.ndpkg`, 'test-lab-1.1.0.ndpkg', 'test-lab-2.0.0-incompatible.ndpkg', 'test-extra-1.0.0.ndpkg', 'test-lab-1.2.0-ui-failure.ndpkg']);
   } else {
-    const indexPath = underRoot('dist/module-fixtures', 'fixtures.json');
-    const previous = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')) : { schemaVersion: 1, testFixtures: true, packages: [] };
-    if (previous.schemaVersion !== 1 || previous.testFixtures !== true || !Array.isArray(previous.packages)) throw new Error('Existing fixture index is invalid; move the reviewed output aside before rebuilding.');
-    assertOutputDirectory(destination, ['fixtures.json', 'test-lab-1.2.0-ui-failure.ndpkg', ...previous.packages.map((entry) => entry.file)]);
+    assertOutputDirectory(destination, [`${selected.id}-${selected.version}.ndpkg`, 'manifest.json', 'SHA256SUMS']);
   }
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Module packages currently target Windows x64.');
   const python = selected && definitions[moduleId].externalBuilder ? externalPython(definitions[moduleId]) : pythonExecutable();
@@ -372,28 +335,13 @@ async function main() {
     const hostVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
     writeJson(join(destination, 'app-manifest.json'), { schemaVersion: 1, hostVersion, modules });
     assertBundleDirectory(root, destination, hostVersion);
-  } else if (mode === 'module') {
+  } else {
     const result = await buildPackage(moduleId, destination);
     writeImmutableFiles(destination, {
       'manifest.json': JSON.stringify(result.manifest, null, 2) + '\n',
       SHA256SUMS: `${result.entry.sha256}  ${result.entry.file}\n`,
     });
     console.log('Public module artifact: ' + join(destination, result.entry.file));
-  } else if (mode === 'fixtures') {
-    const fixtures = [];
-    fixtures.push({ ...(await buildPackage('test-lab', destination)).entry, purpose: 'baseline', description: 'Current test-lab source version, imported explicitly for local smoke verification; never bundled or released.' });
-    fixtures.push({ ...(await buildPackage('test-lab', destination, { version: '1.1.0', marker: 'v1.1-enhanced' })).entry, purpose: 'compatible-update', description: 'Compatible update with a distinct frontend and worker marker.' });
-    fixtures.push({ ...(await buildPackage('test-lab', destination, { version: '2.0.0', hostApi: 99, marker: 'incompatible-api99', filename: 'test-lab-2.0.0-incompatible.ndpkg' })).entry, purpose: 'incompatible', description: 'Deliberately incompatible hostApi=99; preserve original import and reject activation.' });
-    fixtures.push({ ...(await buildPackage('test-lab', destination, { id: 'test-extra', label: '导入新增测试页签', version: '1.0.0', marker: 'extra-module' })).entry, purpose: 'new-module', description: 'A new module ID to verify importing an additional tab.' });
-    fixtures.push(buildUiFailureFixture(destination));
-    writeJson(join(destination, 'fixtures.json'), { schemaVersion: 1, testFixtures: true, description: 'Local verification packages; these are not published release history.', packages: fixtures });
-  } else {
-    const indexPath = join(destination, 'fixtures.json');
-    const previous = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')) : { packages: [] };
-    if (!Array.isArray(previous.packages)) throw new Error('Existing fixture index is invalid.');
-    const fixture = buildUiFailureFixture(destination);
-    const packages = [...previous.packages.filter((entry) => entry.file !== fixture.file), fixture];
-    writeJson(indexPath, { schemaVersion: 1, testFixtures: true, description: 'Local verification packages; these are not published release history.', packages });
   }
 }
 

@@ -35,7 +35,6 @@
     "build:edition:full": "node scripts/build-edition.mjs --profile full",
     "plugin:new": "node scripts/new-plugin.mjs",
     "release:stage": "node scripts/release-artifacts.mjs",
-    "build:module-fixtures": "node scripts/module-pack.mjs fixtures",
     "build": "node scripts/desktop.mjs build",
     "desktop:check": "node scripts/desktop.mjs check",
     "desktop:test": "node scripts/desktop.mjs test",

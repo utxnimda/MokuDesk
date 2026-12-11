@@ -201,13 +201,13 @@ fn layout(
         || !cursor.y.is_finite()
         || area.size.width == 0
         || area.size.height == 0
-        || 480.0 * scale > f64::from(u32::MAX)
+        || 540.0 * scale > f64::from(u32::MAX)
     {
         return Err("Invalid companion menu monitor geometry.".into());
     }
     let size = tauri::PhysicalSize::new(
         ((320.0 * scale).ceil() as u32).min(area.size.width),
-        ((480.0 * scale).ceil() as u32).min(area.size.height),
+        ((540.0 * scale).ceil() as u32).min(area.size.height),
     );
     let axis = |cursor: f64, origin: i32, extent: u32, size: u32| {
         let minimum = i64::from(origin);
@@ -252,7 +252,7 @@ pub fn show(
                 tauri::WebviewUrl::App("index.html?surface=companion-menu".into()),
             )
             .title("MokuDesk Companion Menu")
-            .inner_size(320.0, 480.0)
+            .inner_size(320.0, 540.0)
             .decorations(false)
             .transparent(true)
             .background_color(tauri::window::Color(0, 0, 0, 0))
@@ -403,8 +403,8 @@ mod tests {
         };
         let (position, size) =
             layout(tauri::PhysicalPosition::new(-50.0, 1100.0), 1.5, &area).unwrap();
-        assert_eq!(size, tauri::PhysicalSize::new(480, 720));
-        assert_eq!(position, tauri::PhysicalPosition::new(-480, 480));
+        assert_eq!(size, tauri::PhysicalSize::new(480, 810));
+        assert_eq!(position, tauri::PhysicalPosition::new(-480, 390));
         let small = tauri::PhysicalRect {
             position: tauri::PhysicalPosition::new(10, 20),
             size: tauri::PhysicalSize::new(200, 300),

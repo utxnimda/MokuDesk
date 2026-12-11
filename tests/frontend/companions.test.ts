@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createSSRApp } from 'vue';
 import { renderToString } from '@vue/server-renderer';
-import { canDisplayCompanion, clampCompanionPosition, companionActionDuration, companionActionMedia, companionBox, companionExtraActions, companionFrame, companionPrimaryAction, companionSize, findCompanion, type CompanionCatalog, type CompanionModel } from '../../apps/framework/frontend/src/companions/contracts';
+import { canDisplayCompanion, clampCompanionPosition, companionActionDuration, companionActionMedia, companionBox, companionExtraActions, companionFrame, companionOpacity, companionPrimaryAction, companionSize, findCompanion, type CompanionCatalog, type CompanionModel } from '../../apps/framework/frontend/src/companions/contracts';
 import CompanionOverlay from '../../apps/framework/frontend/src/companions/CompanionOverlay.vue';
 import CompanionPet from '../../apps/framework/frontend/src/companions/CompanionPet.vue';
 import CompanionSettings from '../../apps/framework/frontend/src/components/CompanionSettings.vue';
+import LumenHeroVisual from '../../apps/framework/frontend/src/components/LumenHeroVisual.vue';
+import WorkspacePage from '../../apps/framework/frontend/src/components/WorkspacePage.vue';
 import { createHostAdapter } from '../../apps/framework/frontend/src/core/host';
 import { clonePersonalization } from '../../apps/framework/frontend/src/core/personalization';
 
@@ -58,10 +60,14 @@ describe('companion selection and visible bounds', () => {
     expect(findCompanion(catalog, 'removed-model')).toBeUndefined();
     expect(findCompanion({ defaultId: 'demo', models: [] }, null)).toBeUndefined();
   });
-  it('keeps all available sizes bounded and reserves room for the interaction controls', () => {
+  it('keeps all available sizes and opacity values bounded and reserves room for the interaction controls', () => {
     expect(companionSize(Number.NaN)).toBe(160);
     expect(companionSize(1)).toBe(96);
     expect(companionSize(1000)).toBe(256);
+    expect(companionOpacity(Number.NaN)).toBe(100);
+    expect(companionOpacity(5)).toBe(25);
+    expect(companionOpacity(180)).toBe(100);
+    expect(companionOpacity(65)).toBe(65);
     expect(companionBox(96)).toEqual({ width: 240, height: 196 });
     expect(companionBox(256)).toEqual({ width: 336, height: 356 });
   });
@@ -143,6 +149,39 @@ describe('companion assets and action availability', () => {
     expect(html).toContain('src="/still.png"');
     expect(html).toContain('data-action="still"');
     expect(html).not.toContain('src="/loop.apng"');
+  });
+
+  it('renders eat action and custom opacity CSS variable cleanly on the companion avatar', async () => {
+    const dining: CompanionModel = {
+      ...loopModel,
+      assets: { ...loopModel.assets, eat: '/eat.png' },
+      actionDurationsMs: { eat: 4000 },
+      actionLabels: { eat: '吃饭' },
+    };
+    expect(companionExtraActions(dining)).toEqual(['eat']);
+    const html = await renderToString(createSSRApp(CompanionPet, { model: dining, size: 160, opacity: 60, animated: true, actionMode: 'eat' }));
+    expect(html).toContain('data-action="eat"');
+    expect(html).toContain('src="/eat.png"');
+    expect(html).toContain('--pet-opacity:0.6');
+  });
+
+  it('docks a miniature dynamic graphic in an upper corner when the companion is shown, and expands it when solo or in zen mode', async () => {
+    const withCompanion = await renderToString(createSSRApp(LumenHeroVisual, { companion: loopModel, stageVisual: 'mobius' }));
+    expect(withCompanion).toContain('lumen-companion-stage');
+    expect(withCompanion).toContain('lumen-mini-graphic');
+    expect(withCompanion).toContain('data-visual="mobius"');
+    expect(withCompanion).not.toContain('lumen-hero-graphic-stage');
+    const soloGraphic = await renderToString(createSSRApp(LumenHeroVisual, { stageVisual: 'cyber-cube' }));
+    expect(soloGraphic).toContain('lumen-hero-graphic-stage');
+    expect(soloGraphic).toContain('data-visual="cyber-cube"');
+    expect(soloGraphic).not.toContain('lumen-companion-stage');
+    expect(soloGraphic).not.toContain('lumen-mini-graphic');
+    const zen = await renderToString(createSSRApp(WorkspacePage, {
+      modules: [], desktop: true, uiStyle: 'lumen', palette: 'ocean', stageVisual: 'nebula-vortex', zen: true,
+    }));
+    expect(zen).toContain('workspace-zen-visual');
+    expect(zen).toContain('data-visual="nebula-vortex"');
+    expect(zen).toContain('zen-visual-switcher');
   });
 
   it('keeps app settings focused on role selection and sends operation guidance to the pet menu', async () => {

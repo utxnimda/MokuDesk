@@ -75,6 +75,7 @@ def main() -> None:
                 "dsh.mcp.sync",
                 "dsh.mcp.poll",
                 "dsh.mcp.respond",
+                "dsh.theme.sync",
             }
             assert capabilities == expected, (capabilities, expected)
             assert call("module.identity") == {"id": "deepseek-harness", "version": version, "hostApi": 2}
@@ -82,6 +83,12 @@ def main() -> None:
             webapp = call("module.webapp")
             proxy_url = webapp["url"]
             assert proxy_url.startswith("http://127.0.0.1:")
+
+            themed = call("dsh.theme.sync", {"palette": "sakura", "frosted": True})
+            assert themed == {"palette": "sakura", "frosted": True, "transparentHost": True}
+            with urllib.request.urlopen(proxy_url.rstrip("/") + "/__mokudesk_theme.js", timeout=5) as js_resp:
+                js_body = js_resp.read().decode("utf-8")
+                assert '"palette": "sakura"' in js_body and '"frosted": true' in js_body and '"transparentHost": true' in js_body
 
             status = call("dsh.status")
             assert status["version"] == version

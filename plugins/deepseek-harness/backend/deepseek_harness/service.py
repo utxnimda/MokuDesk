@@ -1,8 +1,10 @@
 """Authoritative service layer for the DeepSeek Harness MokuDesk hostApi 2 plugin."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 import webbrowser
 
@@ -73,7 +75,11 @@ class DshService:
             self._data_lock = None
             self._delegated = True
         self.config_store = ConfigStore(self.data_dir)
-        self.proxy = ReverseProxyServer(log_callback=self._on_proxy_log)
+        self.proxy = ReverseProxyServer(
+            log_callback=self._on_proxy_log,
+            theme_update_handler=self._handle_standalone_theme_update if desktop else None,
+            theme_context_provider=self._theme_context_snapshot,
+        )
         self.mcp = McpToolBridge(version=version)
         self.supervisor = DshSupervisor(
             self.data_dir,
@@ -84,7 +90,97 @@ class DshService:
         self._config_error: str | None = None
         self._last_probe = None
         self._auto_start_attempted = False
+        self._host_palette: str = "ocean"
+        self._host_frosted: bool = False
+        self._load_host_theme_cache()
         self._load_initial_config()
+
+    def _host_theme_cache_path(self) -> Path:
+        return self.data_dir / ".host-theme.json"
+
+    def _load_host_theme_cache(self) -> None:
+        path = self._host_theme_cache_path()
+        if not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                pal = raw.get("palette")
+                if pal in ("ocean", "sakura", "light", "dark"):
+                    self._host_palette = pal
+                if isinstance(raw.get("frosted"), bool):
+                    self._host_frosted = raw["frosted"]
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    def _save_host_theme_cache(self, palette: str, frosted: bool) -> None:
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps({"palette": palette, "frosted": frosted}, ensure_ascii=False) + "\n"
+            fd, tmp_name = tempfile.mkstemp(prefix=".host-theme-", suffix=".tmp", dir=str(self.data_dir))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                os.replace(tmp_name, self._host_theme_cache_path())
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _theme_context_snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "standalone": self._desktop,
+                "themeMode": self._config.themeMode,
+                "independentTheme": self._config.independentTheme,
+                "independentFrosted": self._config.independentFrosted,
+                "hostPalette": self._host_palette,
+                "hostFrosted": self._host_frosted,
+            }
+
+    def _handle_standalone_theme_update(self, payload: dict) -> dict:
+        allowed = {"themeMode", "independentTheme", "independentFrosted"}
+        patch = {k: payload[k] for k in allowed if k in payload}
+        if not patch:
+            raise ConfigError("INVALID_CONFIG", "未提供有效的风格字段。")
+        self.configure(patch)
+        palette, frosted, transparent_host = self.proxy.current_theme()
+        return {
+            "palette": palette,
+            "frosted": frosted,
+            "transparentHost": transparent_host,
+            **self._theme_context_snapshot(),
+        }
+
+    def _sync_proxy_theme(self) -> tuple[str, bool, bool]:
+        with self._lock:
+            config = self._config
+            host_palette = self._host_palette
+            host_frosted = self._host_frosted
+        if config.themeMode == "host":
+            # In standalone window mode there is no parent WebGL2 canvas; keep the
+            # last synced MokuDesk palette/frosted look with built-in ambient gradient.
+            return self.proxy.set_theme(host_palette, host_frosted, not self._desktop)
+        transparent_host = (not self._desktop) and (config.independentTheme == host_palette)
+        return self.proxy.set_theme(config.independentTheme, config.independentFrosted, transparent_host)
+
+    def sync_host_theme(self, palette: str, frosted: bool = False) -> dict:
+        clean_palette = palette if palette in ("ocean", "sakura", "light", "dark") else "ocean"
+        clean_frosted = bool(frosted)
+        with self._lock:
+            self._host_palette = clean_palette
+            self._host_frosted = clean_frosted
+        self._save_host_theme_cache(clean_palette, clean_frosted)
+        applied_palette, applied_frosted, applied_transparent = self._sync_proxy_theme()
+        return {
+            "palette": applied_palette,
+            "frosted": applied_frosted,
+            "transparentHost": applied_transparent,
+        }
 
     def _on_proxy_log(self, message: str) -> None:
         self.supervisor.append_log("proxy", message)
@@ -98,6 +194,7 @@ class DshService:
             self._config = DshConfig()
             self._config_error = error.message
             self.supervisor.append_log("system", f"配置加载失败：{error.message}")
+        self._sync_proxy_theme()
 
     def start_webapp(self) -> str:
         """Called by MokuDesk host's module.webapp control RPC; binds proxy & MCP immediately (<1s)."""
@@ -254,6 +351,7 @@ class DshService:
             validated = validate_config_data(merged)
             saved = self.config_store.save(validated)
             self._config = saved
+        self._sync_proxy_theme()
         self.refresh_probe()
         return self.status()
 

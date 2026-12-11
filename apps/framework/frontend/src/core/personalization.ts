@@ -1,9 +1,10 @@
 import frameworkDefaults from '../../../../../config/framework/defaults.json';
 
-export type PetActionMode = 'idle' | 'walk' | 'wave' | 'sleep' | 'thinking';
+export type PetActionMode = 'idle' | 'walk' | 'wave' | 'sleep' | 'thinking' | 'eat';
 export type PetPreferenceChange =
   | { type: 'mode'; value: PetSettings['mode'] }
   | { type: 'size'; value: number }
+  | { type: 'opacity'; value: number }
   | { type: 'always-on-top'; value: boolean }
   | { type: 'animated'; value: boolean }
   | { type: 'action-mode'; value: PetActionMode };
@@ -13,6 +14,7 @@ export interface CompanionStageConfig {
   desktopEnabled?: boolean;
   stageEnabled?: boolean;
   stageAction?: PetActionMode;
+  opacity?: number;
 }
 
 export interface PetSettings {
@@ -20,6 +22,7 @@ export interface PetSettings {
   mode: 'desktop' | 'in-app';
   modelId: string | null;
   size: number;
+  opacity: number;
   alwaysOnTop: boolean;
   animated: boolean;
   actionMode: PetActionMode;

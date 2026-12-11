@@ -29,7 +29,7 @@ describe('package transport isolation', () => {
     const identity = { moduleId: 'test-lab', version: '1.0.0', digest: 'digest', generation: 'new' };
     const fields = packageAppearance(appearance);
     expect(getBaseTheme(appearance)).toBe(theme);
-    expect(fields).toEqual({ theme, appearance, uiStyle: 'lumen', surfaceEffects: DEFAULT_SURFACE_EFFECTS });
+    expect(fields).toEqual({ theme, appearance, uiStyle: 'lumen', surfaceEffects: DEFAULT_SURFACE_EFFECTS, frosted: false, stageVisual: 'orbit' });
     // An installed protocol 1 SDK that only knows theme sees the correct base.
     const legacyFields = { theme: fields.theme };
     expect(isConnectMessage({ type: 'nimdadesk:connect', protocol: 1, identity, ...legacyFields }, 'new')).toBe(true);
@@ -52,7 +52,7 @@ describe('package transport isolation', () => {
   it.each(SUPPORTED_UI_STYLES)('transports %s styling independently from its compatible color theme', (uiStyle) => {
     for (const [appearance, theme] of appearances) {
       const fields = packageAppearance(appearance, uiStyle);
-      expect(fields).toEqual({ theme, appearance, uiStyle, surfaceEffects: DEFAULT_SURFACE_EFFECTS });
+      expect(fields).toEqual({ theme, appearance, uiStyle, surfaceEffects: DEFAULT_SURFACE_EFFECTS, frosted: false, stageVisual: 'orbit' });
       expect(resolveMessageUIStyle(fields.uiStyle)).toBe(uiStyle);
       expect(resolveMessageAppearance(fields.theme, fields.appearance)).toBe(appearance);
     }
@@ -67,10 +67,12 @@ describe('package transport isolation', () => {
       material: 'glass', transparency: 62, motion: 'subtle', transparentBackground: true,
       wallpaper: 'data:image/png;base64,private-image', assetPath: 'C:/private/wallpaper.png',
     } as SurfaceEffects;
-    const fields = packageAppearance('dark', 'lumen', effects);
+    const fields = packageAppearance('dark', 'lumen', effects, { frosted: true, stageVisual: 'mobius' });
     expect(fields).toEqual({
       theme: 'dark', appearance: 'dark', uiStyle: 'lumen',
       surfaceEffects: { material: 'glass', transparency: 62, motion: 'subtle', transparentBackground: true },
+      frosted: true,
+      stageVisual: 'mobius',
     });
     expect(JSON.stringify(fields)).not.toContain('private');
     expect(isConnectMessage({ type: 'nimdadesk:connect', protocol: 1, identity: { moduleId: 'test', version: '1.0.0', digest: 'sha', generation: 'g' }, ...fields }, 'g')).toBe(true);
@@ -132,7 +134,7 @@ describe('module appearance updates', () => {
     vi.useRealTimers();
   });
 
-  function connectBridge(fields: Record<string, unknown>, options: { petPortraits?: boolean } = {}) {
+  function connectBridge(fields: Record<string, unknown>, options: { petPortraits?: boolean; backdrop?: 'opaque' | 'transparent' } = {}) {
     vi.useFakeTimers();
     const parent = { postMessage: vi.fn() };
     const listeners = new Map<string, (event: MessageEvent) => void>();
@@ -225,21 +227,57 @@ describe('module appearance updates', () => {
     expect(dataset).toMatchObject({ theme: 'light', uiStyle: 'lumen' });
   });
 
-  it('applies glass on the real bridge and restores opaque defaults for a legacy update', async () => {
+  it('applies glass on the real bridge and negotiates host transparent backdrop updates cleanly', async () => {
     const effects: SurfaceEffects = { material: 'glass', transparency: 61, motion: 'subtle', transparentBackground: true };
-    const { bridge, dataset, properties, port } = connectBridge(packageAppearance('dark', 'lumen', effects));
+    const { bridge, dataset, properties, port, parent } = connectBridge(
+      { ...packageAppearance('dark', 'lumen', effects, { frosted: true, stageVisual: 'cyber-cube' }), hostBackdrop: 'transparent' },
+      { backdrop: 'transparent' },
+    );
     await bridge.ready;
-    expect(dataset).toEqual({ theme: 'dark', uiStyle: 'lumen', material: 'glass', motion: 'subtle', shellBackground: 'true' });
+    expect(parent.postMessage.mock.calls[0][0]).toMatchObject({ type: 'nimdadesk:hello', hostBackdrop: 'transparent' });
+    expect(dataset).toEqual({
+      theme: 'dark', uiStyle: 'lumen', material: 'glass', motion: 'subtle',
+      shellBackground: 'true', frosted: 'true', stageVisual: 'cyber-cube', hostBackdrop: 'transparent',
+    });
     expect(properties.get('--glass-opacity')).toBe('61%');
-    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('ocean', 'lumen', { ...effects, transparency: 100, motion: 'off', transparentBackground: false }) } });
-    expect(dataset).toEqual({ theme: 'ocean', uiStyle: 'lumen', material: 'glass', motion: 'off', shellBackground: 'false' });
+    expect(bridge.host.appearance?.getSnapshot()).toMatchObject({
+      theme: 'dark', frosted: true, stageVisual: 'cyber-cube', backdrop: 'transparent',
+    });
+
+    const seen: Array<{ theme: string; backdrop: string }> = [];
+    const stop = bridge.host.appearance!.onChange((snap) => { seen.push({ theme: snap.theme, backdrop: snap.backdrop }); });
+    const req = bridge.host.appearance!.setBackdrop('opaque');
+    await Promise.resolve();
+    const msg = port.postMessage.mock.calls.at(-1)![0];
+    expect(msg).toMatchObject({ type: 'appearance', action: 'set-backdrop', params: { mode: 'opaque' } });
+    port.onmessage!({ data: { type: 'result', generation: 'current', id: msg.id, ok: true, result: { ok: true, mode: 'opaque' } } });
+    await req;
+    expect(dataset.hostBackdrop).toBe('opaque');
+
+    port.onmessage!({ data: { type: 'theme', generation: 'current', ...packageAppearance('ocean', 'lumen', { ...effects, transparency: 100, motion: 'off', transparentBackground: false }, { frosted: false, stageVisual: 'orbit' }) } });
+    expect(dataset).toEqual({
+      theme: 'ocean', uiStyle: 'lumen', material: 'glass', motion: 'off',
+      shellBackground: 'false', frosted: 'false', stageVisual: 'orbit', hostBackdrop: 'opaque',
+    });
     expect(properties.get('--glass-opacity')).toBe('100%');
-    port.onmessage!({ data: { type: 'theme', generation: 'current', theme: 'light' } });
-    expect(dataset).toEqual({ theme: 'light', uiStyle: 'lumen', material: 'solid', motion: 'off', shellBackground: 'false' });
-    expect(properties.get('--glass-opacity')).toBe('78%');
-    expect(port.start).toHaveBeenCalledOnce();
-    expect(port.postMessage).toHaveBeenCalledOnce();
+    expect(seen).toEqual([
+      { theme: 'dark', backdrop: 'opaque' },
+      { theme: 'ocean', backdrop: 'opaque' },
+    ]);
+    stop();
     bridge.dispose();
+  });
+
+  it('negotiates appearance set-backdrop in package broker and rejects invalid modes', async () => {
+    const reply = vi.fn();
+    const onAppearance = vi.fn().mockResolvedValue({ ok: true, mode: 'transparent' });
+    const broker = createPackageBroker('g', vi.fn(), vi.fn(), undefined, undefined, undefined, undefined, onAppearance);
+    await broker.receive({ type: 'ready', generation: 'g' }, vi.fn());
+    await broker.receive({ type: 'appearance', generation: 'g', id: 'a1', action: 'set-backdrop', params: { mode: 'transparent' } }, reply);
+    expect(onAppearance).toHaveBeenCalledWith({ action: 'set-backdrop', params: { mode: 'transparent' } });
+    expect(reply).toHaveBeenCalledWith({ type: 'result', generation: 'g', id: 'a1', ok: true, result: { ok: true, mode: 'transparent' } });
+    await broker.receive({ type: 'appearance', generation: 'g', id: 'a2', action: 'set-backdrop', params: { mode: 'rainbow' } }, reply);
+    expect(reply.mock.calls[1][0].ok).toBe(false);
   });
 
   it('does not apply material changes from stale, invalid-theme or disposed messages', async () => {

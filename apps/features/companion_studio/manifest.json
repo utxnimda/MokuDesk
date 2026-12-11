@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "companion-studio",
   "label": "桌宠工坊",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "hostApi": 1,
   "target": "windows-x64",
   "frontend": "frontend/index.html",

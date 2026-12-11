@@ -1,17 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { HostModuleSummary, HostTool, HostToolIdentity, ModuleBridge } from '@opendesk/module-sdk';
 import { errorMessage } from '@opendesk/module-sdk';
 import {
   accessLabel,
   buildMcpSnippet,
   DSH_IFRAME_SANDBOX,
+  DSH_INDEPENDENT_THEMES,
   dshSourceLabel,
+  dshThemeLabel,
   formatLogTime,
+  normalizeHostPalette,
+  resolveEffectiveDshTheme,
   stateLabel,
   validateLoopbackProxyUrl,
   type DshConfigDto,
+  type DshIndependentTheme,
   type DshStatusDto,
+  type DshThemeMode,
+  type HostPalette,
   type LogEntryDto,
   type McpBridgeDto,
 } from './state';
@@ -25,8 +32,17 @@ const bannerError = ref('');
 const bannerNotice = ref('');
 const showConsole = ref(false);
 const toolbarCollapsed = ref(false);
+const styleMenuOpen = ref(false);
+const styleSaving = ref(false);
+const iframeRef = ref<HTMLIFrameElement | null>(null);
 const iframeKey = ref(0);
 const dirtyConfig = ref(false);
+
+const hostPalette = ref<HostPalette>(normalizeHostPalette(props.bridge.host.appearance?.getSnapshot().theme ?? document.documentElement.dataset.theme));
+const hostFrosted = ref<boolean>(props.bridge.host.appearance?.getSnapshot().frosted ?? document.documentElement.dataset.frosted === 'true');
+let bridgeReady = false;
+let stopAppearanceSub: (() => void) | null = null;
+let lastBackdropSent: 'transparent' | 'opaque' | null = null;
 
 // Controlled MokuDesk cross-tab host tools (v1 + v2) -> local Streamable HTTP MCP bridge
 // Note: `bridge.host.tools` is populated asynchronously after the `nimdadesk:connect` handshake
@@ -55,7 +71,126 @@ const draft = reactive<DshConfigDto>({
   profile: 'web',
   autoStart: true,
   externalUrl: '',
+  themeMode: 'host',
+  independentTheme: 'native',
+  independentFrosted: false,
 });
+
+const effectiveTheme = computed(() =>
+  resolveEffectiveDshTheme(draft, hostPalette.value, hostFrosted.value),
+);
+
+const toolbarStyleLabel = computed(() => {
+  if (draft.themeMode === 'host') {
+    return `风格：跟随主页 · ${dshThemeLabel(hostPalette.value)}`;
+  }
+  if (draft.independentTheme === 'native') {
+    return '风格：独立 · DSH 原生';
+  }
+  return `风格：独立 · ${dshThemeLabel(draft.independentTheme)}`;
+});
+
+function readHostAppearance() {
+  const snap = props.bridge.host.appearance?.getSnapshot();
+  if (snap) {
+    hostPalette.value = normalizeHostPalette(snap.theme);
+    hostFrosted.value = Boolean(snap.frosted);
+    return;
+  }
+  hostPalette.value = normalizeHostPalette(document.documentElement.dataset.theme);
+  hostFrosted.value = document.documentElement.dataset.frosted === 'true' || document.documentElement.dataset.material === 'glass';
+}
+
+function syncHostBackdrop() {
+  const desired = effectiveTheme.value.hostBackdrop;
+  if (!bridgeReady || disposed || !props.bridge.host.appearance || lastBackdropSent === desired) return;
+  lastBackdropSent = desired;
+  void props.bridge.host.appearance.setBackdrop(desired).catch(() => {
+    lastBackdropSent = null;
+  });
+}
+
+function pushThemeToIframe() {
+  const frame = iframeRef.value;
+  const proxyUrl = safeProxyUrl.value;
+  if (!frame?.contentWindow || !proxyUrl) return;
+  try {
+    const targetOrigin = new URL(proxyUrl).origin;
+    frame.contentWindow.postMessage(
+      {
+        type: 'mokudesk:dsh-theme',
+        palette: effectiveTheme.value.palette,
+        frosted: effectiveTheme.value.frosted,
+        transparentHost: effectiveTheme.value.transparentHost,
+      },
+      targetOrigin,
+    );
+  } catch {
+    // Iframe may still be navigating; initial theme also arrives via /__mokudesk_theme.js.
+  }
+}
+
+async function syncHostThemeToWorker() {
+  if (!bridgeReady || disposed) return;
+  try {
+    await props.bridge.host.callWorker('dsh.theme.sync', {
+      palette: hostPalette.value,
+      frosted: hostFrosted.value,
+    });
+  } catch {
+    // Non-fatal: iframe postMessage still updates live UI immediately.
+  }
+}
+
+watch(effectiveTheme, () => {
+  syncHostBackdrop();
+  pushThemeToIframe();
+}, { deep: true });
+
+watch([hostPalette, hostFrosted], () => {
+  void syncHostThemeToWorker();
+});
+
+async function applyStyleChange(patch: {
+  themeMode?: DshThemeMode;
+  independentTheme?: DshIndependentTheme;
+  independentFrosted?: boolean;
+}) {
+  if (patch.themeMode !== undefined) draft.themeMode = patch.themeMode;
+  if (patch.independentTheme !== undefined) draft.independentTheme = patch.independentTheme;
+  if (patch.independentFrosted !== undefined) draft.independentFrosted = patch.independentFrosted;
+  pushThemeToIframe();
+  if (!bridgeReady || standalone.value?.delegated) return;
+  styleSaving.value = true;
+  bannerError.value = '';
+  try {
+    const next = await props.bridge.host.callWorker<DshStatusDto>('dsh.configure', {
+      themeMode: draft.themeMode,
+      independentTheme: draft.independentTheme,
+      independentFrosted: draft.independentFrosted,
+    });
+    if (!disposed) {
+      status.value = next;
+    }
+  } catch (error) {
+    if (!disposed) bannerError.value = errorMessage(error);
+  } finally {
+    if (!disposed) styleSaving.value = false;
+  }
+}
+
+function onGlobalPointerDown(event: PointerEvent) {
+  if (!styleMenuOpen.value) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('.dsh-style-menu-anchor')) return;
+  styleMenuOpen.value = false;
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && styleMenuOpen.value) {
+    styleMenuOpen.value = false;
+  }
+}
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let mcpTimer: ReturnType<typeof setInterval> | null = null;
@@ -287,6 +422,11 @@ function syncDraftFromStatus(data: DshStatusDto) {
   draft.profile = data.config.profile;
   draft.autoStart = data.config.autoStart;
   draft.externalUrl = data.config.externalUrl;
+  if (!styleSaving.value) {
+    draft.themeMode = data.config.themeMode ?? 'host';
+    draft.independentTheme = data.config.independentTheme ?? 'native';
+    draft.independentFrosted = Boolean(data.config.independentFrosted);
+  }
 }
 
 async function refreshStatus(includeLogs = false) {
@@ -362,6 +502,9 @@ async function handleSaveConfig() {
     profile: draft.profile,
     autoStart: draft.autoStart,
     externalUrl: draft.externalUrl,
+    themeMode: draft.themeMode,
+    independentTheme: draft.independentTheme,
+    independentFrosted: draft.independentFrosted,
   };
   await runAction(async () => {
     const next = await props.bridge.host.callWorker<DshStatusDto>('dsh.configure', payload);
@@ -472,10 +615,25 @@ async function handleOpenStandalone() {
 }
 
 onMounted(async () => {
+  readHostAppearance();
+  if (props.bridge.host.appearance) {
+    stopAppearanceSub = props.bridge.host.appearance.onChange((snap) => {
+      hostPalette.value = normalizeHostPalette(snap.theme);
+      hostFrosted.value = Boolean(snap.frosted);
+    });
+  }
+  window.addEventListener('pointerdown', onGlobalPointerDown);
+  window.addEventListener('keydown', onGlobalKeydown);
+
   await props.bridge.ready;
+  bridgeReady = true;
+  readHostAppearance();
   hostToolsSupported.value = Boolean(props.bridge.host.tools);
   hostToolsV2Supported.value = Boolean(props.bridge.host.tools?.listModules && props.bridge.host.tools?.openModule);
+  await syncHostThemeToWorker();
   await refreshStatus(true);
+  syncHostBackdrop();
+  pushThemeToIframe();
   if (hostToolsSupported.value && !standalone.value?.delegated) {
     if (hostToolsV2Supported.value) {
       try {
@@ -510,12 +668,23 @@ onUnmounted(() => {
   disposed = true;
   if (pollTimer) clearInterval(pollTimer);
   stopMcpPoller();
+  stopAppearanceSub?.();
+  stopAppearanceSub = null;
+  window.removeEventListener('pointerdown', onGlobalPointerDown);
+  window.removeEventListener('keydown', onGlobalKeydown);
 });
 </script>
 
 <template>
-  <div class="dsh-shell">
-    <header v-if="!toolbarCollapsed || !canShowIframe" class="dsh-toolbar">
+  <div
+    class="dsh-shell"
+    :data-theme-preview="effectiveTheme.wrapperTheme"
+    :data-md-frosted="effectiveTheme.frosted ? 'true' : 'false'"
+    :data-dsh-frosted="effectiveTheme.frosted ? 'true' : 'false'"
+    :data-dsh-transparent-host="effectiveTheme.transparentHost ? 'true' : 'false'"
+    :data-dsh-theme-mode="draft.themeMode"
+  >
+    <header v-if="!toolbarCollapsed || !canShowIframe" class="dsh-toolbar md-toolbar">
       <div class="dsh-toolbar-left">
         <span class="dsh-title">DeepSeek Harness</span>
         <span class="dsh-badge" :class="`is-${runtimeState}`">
@@ -534,6 +703,75 @@ onUnmounted(() => {
       </div>
 
       <div class="dsh-toolbar-right">
+        <div class="dsh-style-menu-anchor">
+          <button
+            type="button"
+            class="dsh-btn dsh-btn-compact dsh-style-trigger"
+            :class="{ 'is-open': styleMenuOpen }"
+            :aria-expanded="styleMenuOpen"
+            title="切换跟随 MokuDesk 主页面风格或独立控制 DSH 外观"
+            @click="styleMenuOpen = !styleMenuOpen"
+          >
+            {{ toolbarStyleLabel }}
+          </button>
+          <div v-if="styleMenuOpen" class="dsh-style-popover" role="dialog" aria-label="DSH 外观风格控制">
+            <div class="dsh-style-popover-head">
+              <strong>外观风格控制</strong>
+              <span>实时生效 · 无需重启</span>
+            </div>
+            <div class="dsh-style-segment" role="radiogroup" aria-label="风格来源">
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="draft.themeMode === 'host'"
+                :class="{ active: draft.themeMode === 'host' }"
+                :disabled="styleSaving"
+                @click="applyStyleChange({ themeMode: 'host' })"
+              >
+                跟随主页面
+              </button>
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="draft.themeMode === 'independent'"
+                :class="{ active: draft.themeMode === 'independent' }"
+                :disabled="styleSaving"
+                @click="applyStyleChange({ themeMode: 'independent' })"
+              >
+                独立控制
+              </button>
+            </div>
+            <p v-if="draft.themeMode === 'host'" class="dsh-style-sync-note">
+              当前已实时同步主页面：<strong>{{ dshThemeLabel(hostPalette) }}</strong>{{ hostFrosted ? ' · 深度磨砂已开启' : '' }}
+            </p>
+            <template v-else>
+              <div class="dsh-style-chips" role="radiogroup" aria-label="独立主题选择">
+                <button
+                  v-for="item in DSH_INDEPENDENT_THEMES"
+                  :key="item.id"
+                  type="button"
+                  role="radio"
+                  class="dsh-style-chip"
+                  :class="{ active: draft.independentTheme === item.id }"
+                  :aria-checked="draft.independentTheme === item.id"
+                  :disabled="styleSaving"
+                  @click="applyStyleChange({ independentTheme: item.id })"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
+              <label v-if="draft.independentTheme !== 'native'" class="dsh-checkbox dsh-style-frosted-row">
+                <input
+                  type="checkbox"
+                  :checked="draft.independentFrosted"
+                  :disabled="styleSaving"
+                  @change="applyStyleChange({ independentFrosted: ($event.target as HTMLInputElement).checked })"
+                />
+                <span>叠加深度磨砂玻璃</span>
+              </label>
+            </template>
+          </div>
+        </div>
         <button
           class="dsh-btn dsh-btn-compact dsh-btn-primary"
           :disabled="busy || installState === 'running' || sourceTaskState === 'running' || standalone?.pending"
@@ -620,13 +858,16 @@ onUnmounted(() => {
     <div class="dsh-stage">
       <iframe
         v-if="canShowIframe"
+        ref="iframeRef"
         :key="iframeKey"
         class="dsh-iframe"
+        :class="{ 'is-transparent-host': effectiveTheme.transparentHost, 'is-frosted': effectiveTheme.frosted }"
         title="DeepSeek Harness Web UI"
         :src="safeProxyUrl"
         :sandbox="DSH_IFRAME_SANDBOX"
         allow="clipboard-write"
         referrerpolicy="no-referrer"
+        @load="pushThemeToIframe"
       ></iframe>
 
       <div v-else-if="standalone?.delegated" class="dsh-panel-scroll">
@@ -821,6 +1062,68 @@ onUnmounted(() => {
             <p v-else-if="status?.runtime.sourceTask?.error" class="dsh-err">
               {{ status.runtime.sourceTask.error }}
             </p>
+          </section>
+
+          <section class="dsh-card">
+            <div class="dsh-card-head">
+              <div>
+                <h2>外观与风格控制</h2>
+                <p>支持与 MokuDesk 主框架实时统一风格（配色 + 深度磨砂玻璃），或切换为独立控制（含 DSH 原生风格）。</p>
+              </div>
+              <span class="dsh-badge">{{ toolbarStyleLabel }}</span>
+            </div>
+
+            <div class="dsh-style-segment dsh-style-segment-wide" role="radiogroup" aria-label="DSH 风格模式">
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="draft.themeMode === 'host'"
+                :class="{ active: draft.themeMode === 'host' }"
+                :disabled="styleSaving"
+                @click="applyStyleChange({ themeMode: 'host' })"
+              >
+                跟随 MokuDesk 主页面风格（实时同步：{{ dshThemeLabel(hostPalette) }}{{ hostFrosted ? ' · 磨砂' : '' }}）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="draft.themeMode === 'independent'"
+                :class="{ active: draft.themeMode === 'independent' }"
+                :disabled="styleSaving"
+                @click="applyStyleChange({ themeMode: 'independent' })"
+              >
+                独立控制 DSH 风格（不受主页面切换影响）
+              </button>
+            </div>
+
+            <template v-if="draft.themeMode === 'independent'">
+              <div class="dsh-style-grid" role="radiogroup" aria-label="DSH 独立配色">
+                <button
+                  v-for="item in DSH_INDEPENDENT_THEMES"
+                  :key="item.id"
+                  type="button"
+                  role="radio"
+                  class="dsh-style-option-card"
+                  :class="{ active: draft.independentTheme === item.id }"
+                  :aria-checked="draft.independentTheme === item.id"
+                  :disabled="styleSaving"
+                  @click="applyStyleChange({ independentTheme: item.id })"
+                >
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.description }}</span>
+                </button>
+              </div>
+
+              <label v-if="draft.independentTheme !== 'native'" class="dsh-checkbox">
+                <input
+                  type="checkbox"
+                  :checked="draft.independentFrosted"
+                  :disabled="styleSaving"
+                  @change="applyStyleChange({ independentFrosted: ($event.target as HTMLInputElement).checked })"
+                />
+                <span>独立叠加深度磨砂玻璃效果（半透明背景 + 高斯模糊）</span>
+              </label>
+            </template>
           </section>
 
           <section class="dsh-card">

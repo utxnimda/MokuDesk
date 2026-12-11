@@ -141,6 +141,18 @@ class MockDshServer:
                     await asyncio.sleep(0.02)
                 return
 
+            if target == "/" and method.upper() == "GET":
+                page = b"<!doctype html><html><head><title>DSH</title></head><body><div id='root'></div></body></html>"
+                resp = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: text/html; charset=utf-8\r\n"
+                    f"Content-Length: {len(page)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("iso-8859-1") + page
+                writer.write(resp)
+                await writer.drain()
+                return
+
             body_bytes = b""
             cl = int(headers.get("content-length", "0") or "0")
             if cl > 0:
@@ -230,6 +242,30 @@ class ProxyTests(unittest.TestCase):
                 sock.sendall(b"ping-dsh-mux")
                 echoed = sock.recv(4096)
                 self.assertEqual(echoed, b"ECHO:ping-dsh-mux")
+
+            # Root HTML injects local MokuDesk theme bridge and /__mokudesk_theme.js reflects active theme.
+            proxy.set_theme("sakura", True, True)
+            with urllib.request.urlopen(f"{proxy.origin}/", timeout=5) as root_resp:
+                html_text = root_resp.read().decode("utf-8")
+                self.assertIn('<script src="/__mokudesk_theme.js"></script></head>', html_text)
+            with urllib.request.urlopen(f"{proxy.origin}/__mokudesk_theme.js", timeout=5) as js_resp:
+                self.assertIn("javascript", js_resp.headers.get("Content-Type", ""))
+                js_text = js_resp.read().decode("utf-8")
+                self.assertIn('"palette": "sakura"', js_text)
+                self.assertIn('"frosted": true', js_text)
+                self.assertIn('"transparentHost": true', js_text)
+                self.assertIn("mokudesk-dsh-sweep", js_text)
+
+            # Without a standalone handler, POST /__mokudesk_theme returns 404.
+            with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                req_theme = urllib.request.Request(
+                    f"{proxy.origin}/__mokudesk_theme",
+                    data=b'{"themeMode":"independent"}',
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                urllib.request.urlopen(req_theme, timeout=5)
+            self.assertEqual(ctx404.exception.code, 404)
 
             # Host header spoofing must be rejected with 403.
             with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:

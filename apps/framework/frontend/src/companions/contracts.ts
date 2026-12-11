@@ -13,6 +13,7 @@ export interface CompanionModel {
     wave?: string;
     sleep?: string;
     thinking?: string;
+    eat?: string;
   }>;
   readonly actionDurationsMs?: Readonly<Partial<Record<CompanionTransientAction, number>>>;
   readonly actionMediaTypes?: Readonly<Partial<Record<CompanionTransientAction, 'image' | 'video'>>>;
@@ -22,14 +23,14 @@ export interface CompanionModel {
   readonly primaryAction?: CompanionTransientAction;
 }
 
-export type CompanionAction = 'idle' | 'walk' | 'wave' | 'sleep' | 'thinking';
+export type CompanionAction = 'idle' | 'walk' | 'wave' | 'sleep' | 'thinking' | 'eat';
 export type CompanionExtraAction = Exclude<CompanionAction, 'idle'>;
 export type CompanionTransientAction = Exclude<CompanionExtraAction, 'sleep'>;
 export interface CompanionMenuRequest { x: number; y: number; canAnimate: boolean }
-const EXTRA_ACTIONS: readonly CompanionExtraAction[] = ['walk', 'wave', 'sleep', 'thinking'];
+const EXTRA_ACTIONS: readonly CompanionExtraAction[] = ['walk', 'wave', 'sleep', 'thinking', 'eat'];
 
 export function companionActionDuration(model: CompanionModel, action: CompanionTransientAction): number | undefined {
-  const duration = model.actionDurationsMs?.[action] ?? ({ wave: 1800, walk: 3984, thinking: undefined } as const)[action];
+  const duration = model.actionDurationsMs?.[action] ?? ({ wave: 1800, walk: 3984, thinking: undefined, eat: undefined } as const)[action];
   return typeof duration === 'number' && Number.isFinite(duration) && duration > 0 && duration <= 2_147_483_647 ? duration : undefined;
 }
 
@@ -95,6 +96,10 @@ export function canDisplayCompanion(catalog: CompanionCatalog | undefined, setti
 
 export function companionSize(size: number): number {
   return Number.isFinite(size) ? Math.min(256, Math.max(96, Math.round(size))) : 160;
+}
+
+export function companionOpacity(opacity: number): number {
+  return Number.isFinite(opacity) ? Math.min(100, Math.max(25, Math.round(opacity))) : 100;
 }
 
 export function companionBox(size: number): CompanionBox {

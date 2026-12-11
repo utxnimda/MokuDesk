@@ -17,6 +17,8 @@ const systemReducedMotion = ref(false);
 const canAnimate = computed(() => Boolean(context.value?.canAnimate) && !systemReducedMotion.value);
 const releases: Array<() => void> = [];
 let disposed = false; let revision = 0; let settingsRevision = 0; let operation = 0;
+let pendingOpacity: number | null = null;
+let opacityInFlight = false;
 let themeMedia: MediaQueryList | undefined; let motionMedia: MediaQueryList | undefined;
 
 function applyTheme() {
@@ -65,9 +67,42 @@ async function refreshContext() {
   } catch (error) { if (!disposed && id === revision) failure.value = errorMessage(error); }
   finally { if (!disposed && id === revision) loading.value = false; }
 }
+async function pumpOpacity(generation: number) {
+  if (opacityInFlight) return;
+  opacityInFlight = true;
+  try {
+    while (!disposed && pendingOpacity !== null) {
+      const current = context.value;
+      if (!current || current.generation !== generation) break;
+      const value = pendingOpacity;
+      pendingOpacity = null;
+      const saved = await host.updateCompanion({ type: 'opacity', value }, generation);
+      if (disposed || context.value?.generation !== generation) break;
+      settingsRevision++; settings.value = saved; applyTheme();
+      if (!matchesContext(saved, current)) { await close(); break; }
+    }
+  } catch (error) {
+    if (!disposed && context.value?.generation === generation) failure.value = errorMessage(error);
+  } finally {
+    opacityInFlight = false;
+    if (!disposed && pendingOpacity !== null && context.value?.generation === generation) {
+      void pumpOpacity(generation);
+    }
+  }
+}
 async function select(choice: CompanionMenuChoice) {
   const current = context.value; const selected = model.value; const preferences = settings.value;
-  if (disposed || busy.value || !current || !selected || !preferences || !matchesContext(preferences, current)) return;
+  if (disposed || !current || !selected || !preferences || !matchesContext(preferences, current)) return;
+  if (choice.startsWith('opacity:')) {
+    if (busy.value) return;
+    const change = companionMenuChange(choice, preferences.personalization.pet, selected);
+    if (!change || change.type !== 'opacity') return;
+    failure.value = '';
+    pendingOpacity = change.value;
+    void pumpOpacity(current.generation);
+    return;
+  }
+  if (busy.value) return;
   const token = ++operation;
   busy.value = true; failure.value = '';
   try {

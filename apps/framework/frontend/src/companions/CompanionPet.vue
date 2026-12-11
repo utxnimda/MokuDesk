@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { MoreHorizontal, Pause, Play } from '@lucide/vue';
-import { companionActionDuration, companionActionMedia, companionExtraActions, companionFrame, companionPrimaryAction, companionSelectedAction, companionSize, type CompanionAction, type CompanionMenuRequest, type CompanionModel, type CompanionTransientAction } from './contracts';
+import { companionActionDuration, companionActionMedia, companionExtraActions, companionFrame, companionOpacity, companionPrimaryAction, companionSelectedAction, companionSize, type CompanionAction, type CompanionMenuRequest, type CompanionModel, type CompanionTransientAction } from './contracts';
 import { createCompanionPlayback, type CompanionPlaybackFrame } from './playback';
 
 const props = withDefaults(defineProps<{
   model: CompanionModel;
   size: number;
+  opacity?: number;
   animated: boolean;
   actionMode?: CompanionAction;
   active?: boolean;
   reducedMotion?: boolean;
   dragging?: boolean;
-}>(), { actionMode: 'idle', active: true, reducedMotion: false, dragging: false });
+}>(), { opacity: 100, actionMode: 'idle', active: true, reducedMotion: false, dragging: false });
 const emit = defineEmits<{
   dragStart: [event: PointerEvent];
   dragMove: [event: PointerEvent];
@@ -31,7 +32,7 @@ const allowAnimation = computed(() => props.animated && canAnimate.value);
 const extraActions = computed(() => companionExtraActions(props.model));
 const primaryAction = computed(() => companionPrimaryAction(props.model));
 const selectedAction = computed(() => companionSelectedAction(props.model, props.actionMode));
-const labels = { still: '静静陪伴', sleep: '休息中', walk: '活动一下', wave: '挥手', thinking: '托腮思考', idle: '陪伴中' };
+const labels = { still: '静静陪伴', sleep: '休息中', walk: '活动一下', wave: '挥手', thinking: '托腮思考', eat: '吃饭', idle: '陪伴中' };
 function actionLabel(action: CompanionAction | 'still'): string {
   if (action === 'still') return labels.still;
   return props.model.actionLabels?.[action] ?? labels[action];
@@ -47,7 +48,11 @@ const playback = createCompanionPlayback((value) => {
 const source = computed(() => frame.value.source);
 const status = computed(() => frame.value.phase === 'failed' ? '资源加载失败' : frame.value.phase !== 'playing' && frame.value.action !== 'idle' && frame.value.action !== 'still' ? '正在准备动作' : actionLabel(frame.value.action));
 const interactionHint = computed(() => primaryAction.value && allowAnimation.value ? `点击${actionLabel(primaryAction.value)}，可拖动` : '可拖动');
-const dimensions = computed(() => ({ '--pet-size': companionSize(props.size) + 'px', '--pet-width': Math.max(240, companionSize(props.size) + 80) + 'px' }));
+const dimensions = computed(() => ({
+  '--pet-size': companionSize(props.size) + 'px',
+  '--pet-width': Math.max(240, companionSize(props.size) + 80) + 'px',
+  '--pet-opacity': String(companionOpacity(props.opacity) / 100),
+}));
 const greetings = ['我在这里，慢慢来。', '今天也给自己留一点空间。', '一起把小事做好。'];
 let greetingIndex = 0;
 let bubbleTimer: ReturnType<typeof setTimeout> | undefined;

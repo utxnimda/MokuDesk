@@ -18,6 +18,8 @@ LAUNCH_MODES = ("managed", "external")
 DSH_SOURCES = ("auto", "custom")
 SOURCE_LAUNCH_MODES = ("built", "dev")
 HOME_MODES = ("isolated", "system", "custom")
+THEME_MODES = ("host", "independent")
+INDEPENDENT_THEMES = ("native", "ocean", "sakura", "light", "dark")
 
 ALLOWED_KEYS = frozenset({
     "schemaVersion",
@@ -32,6 +34,9 @@ ALLOWED_KEYS = frozenset({
     "profile",
     "autoStart",
     "externalUrl",
+    "themeMode",
+    "independentTheme",
+    "independentFrosted",
 })
 
 
@@ -58,6 +63,9 @@ class DshConfig:
     profile: str = "web"
     autoStart: bool = True
     externalUrl: str = ""
+    themeMode: str = "host"
+    independentTheme: str = "native"
+    independentFrosted: bool = False
 
     def to_public_dict(self) -> dict:
         return asdict(self)
@@ -153,6 +161,18 @@ def validate_config_data(raw: dict) -> DshConfig:
 
     external_url = _check_string(raw.get("externalUrl", ""), "externalUrl", 4096)
 
+    theme_mode = _check_string(raw.get("themeMode", "host"), "themeMode", 32) or "host"
+    if theme_mode not in THEME_MODES:
+        raise ConfigError("INVALID_CONFIG", f"themeMode 仅支持 {', '.join(THEME_MODES)}。")
+
+    independent_theme = _check_string(raw.get("independentTheme", "native"), "independentTheme", 32) or "native"
+    if independent_theme not in INDEPENDENT_THEMES:
+        raise ConfigError("INVALID_CONFIG", f"independentTheme 仅支持 {', '.join(INDEPENDENT_THEMES)}。")
+
+    independent_frosted = raw.get("independentFrosted", False)
+    if not isinstance(independent_frosted, bool):
+        raise ConfigError("INVALID_CONFIG", "independentFrosted 必须是布尔值。")
+
     if dsh_source == "custom" and launch_mode == "managed" and not custom_dsh_path:
         raise ConfigError("INVALID_CONFIG", "自定义 dsh 来源必须填写 dsh 仓库目录或入口文件的绝对路径。")
     if home_mode == "custom" and launch_mode == "managed" and not custom_home_dir:
@@ -173,6 +193,9 @@ def validate_config_data(raw: dict) -> DshConfig:
         profile=profile,
         autoStart=auto_start,
         externalUrl=external_url,
+        themeMode=theme_mode,
+        independentTheme=independent_theme,
+        independentFrosted=independent_frosted,
     )
 
 

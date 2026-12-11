@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue';
-import { Check, LoaderCircle, Monitor, PawPrint, RotateCcw, Sparkles, Trash2 } from '@lucide/vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { Check, Eye, LoaderCircle, Monitor, PawPrint, RotateCcw, Sparkles, Trash2 } from '@lucide/vue';
 import { errorMessage, type CompanionStageConfig, type HostAdapter, type Settings } from '../core/host';
 import type { PetActionMode, PetSettings } from '../core/personalization';
-import { companionExtraActions, findCompanion, type CompanionCatalog } from '../companions/contracts';
+import { companionExtraActions, companionOpacity, findCompanion, type CompanionCatalog } from '../companions/contracts';
 import { actionNames } from '../companions/menu';
 
 const props = defineProps<{ host: HostAdapter; catalog?: CompanionCatalog; modelValue: PetSettings; disabled: boolean }>();
@@ -13,6 +13,15 @@ const notice = ref('');
 const busy = ref(false);
 const pendingId = ref<string | null>(null);
 const locked = computed(() => props.disabled || busy.value);
+const draggingOpacity = ref(false);
+const draftOpacity = ref(companionOpacity(props.modelValue.opacity));
+watch(() => props.modelValue.opacity, (value) => {
+  if (!draggingOpacity.value) draftOpacity.value = companionOpacity(value);
+});
+const opacityPercent = computed(() => ((draftOpacity.value - 25) / 75) * 100);
+let opacityTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingOpacity: number | null = null;
+let opacityInFlight = false;
 
 // Unified active character shared by both Workspace Hero Stage and Desktop Companion
 const activeModel = computed(() =>
@@ -24,6 +33,7 @@ const stageActions = computed<Array<{ id: PetActionMode; label: string }>>(() =>
   const extras = companionExtraActions(model);
   const ordered: PetActionMode[] = [];
   if (extras.includes('thinking')) ordered.push('thinking');
+  if (extras.includes('eat')) ordered.push('eat');
   if (extras.includes('wave')) ordered.push('wave');
   ordered.push('idle');
   for (const act of extras) {
@@ -39,7 +49,10 @@ const activeStageAction = computed<PetActionMode>(() => {
 });
 
 let disposed = false;
-onUnmounted(() => { disposed = true; });
+onUnmounted(() => {
+  disposed = true;
+  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
+});
 
 async function applyConfig(config: CompanionStageConfig, message: string, trackModelId: string | null = null) {
   if (locked.value) return;
@@ -51,6 +64,7 @@ async function applyConfig(config: CompanionStageConfig, message: string, trackM
       enabled: config.desktopEnabled !== undefined ? config.desktopEnabled : props.modelValue.enabled,
       stageEnabled: config.stageEnabled !== undefined ? config.stageEnabled : props.modelValue.stageEnabled,
       stageAction: config.stageAction !== undefined ? config.stageAction : props.modelValue.stageAction,
+      opacity: config.opacity !== undefined ? companionOpacity(config.opacity) : props.modelValue.opacity,
       mode: config.desktopEnabled ? 'in-app' : props.modelValue.mode,
     });
     notice.value = `${message}（浏览器预览，未写入桌面设置）`;
@@ -79,12 +93,68 @@ function toggleStage(event: Event) {
   const checked = (event.target as HTMLInputElement).checked;
   void applyConfig(
     { stageEnabled: checked },
-    checked ? '已开启工作台全息舞台角色展示。' : '已关闭工作台全息舞台角色展示（仅保留 3D 全息棱镜）。',
+    checked ? '已开启工作台全息舞台角色展示（动态图形将自动缩至无遮挡上角）。' : '已关闭工作台全息舞台角色展示（动态图形已恢复居中展示）。',
   );
 }
 
 function selectStageAction(action: PetActionMode) {
   void applyConfig({ stageAction: action }, '已更新工作台舞台默认动作。');
+}
+
+async function pumpOpacity() {
+  if (opacityInFlight || disposed) return;
+  opacityInFlight = true;
+  try {
+    while (!disposed && pendingOpacity !== null) {
+      const next = pendingOpacity;
+      pendingOpacity = null;
+      if (!props.host.available) {
+        emit('update:modelValue', { ...props.modelValue, opacity: next });
+        continue;
+      }
+      if (props.host.configureCompanion) {
+        const saved = await props.host.configureCompanion({ opacity: next });
+        if (!disposed) emit('saved', saved);
+      }
+    }
+  } catch (error) {
+    if (!disposed) failure.value = errorMessage(error);
+  } finally {
+    opacityInFlight = false;
+    if (!disposed && pendingOpacity !== null) void pumpOpacity();
+  }
+}
+
+function queueOpacity(value: number) {
+  pendingOpacity = companionOpacity(value);
+  void pumpOpacity();
+}
+
+function onOpacityInput(event: Event) {
+  if (locked.value) return;
+  draggingOpacity.value = true;
+  const next = companionOpacity(Number((event.target as HTMLInputElement).value));
+  draftOpacity.value = next;
+  if (opacityTimer) return;
+  opacityTimer = setTimeout(() => {
+    opacityTimer = undefined;
+    if (!disposed) queueOpacity(draftOpacity.value);
+  }, 55);
+}
+
+function commitOpacity(value: number) {
+  draggingOpacity.value = false;
+  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
+  const next = companionOpacity(value);
+  draftOpacity.value = next;
+  queueOpacity(next);
+  notice.value = props.host.available
+    ? `已将宠物透明度调整为 ${next}%。`
+    : `已将宠物透明度调整为 ${next}%（浏览器预览，未写入桌面设置）`;
+}
+
+function onOpacityChange(event: Event) {
+  commitOpacity(Number((event.target as HTMLInputElement).value));
 }
 
 function toggleDesktop(event: Event) {
@@ -148,7 +218,7 @@ async function removeCustom(modelId: string, label: string) {
         <div class="setting-row companion-control-card">
           <div class="companion-control-copy">
             <strong><Sparkles :size="14" />工作台全息舞台展示角色</strong>
-            <small>在「工作台」右上角 3D 全息棱镜旁展示当前伙伴动画；点击角色可临时切换动作，关闭后仅保留纯净 3D 棱镜。</small>
+            <small>开启后在「工作台」右上角全息舞台居中展示当前伙伴动画（点击角色可临时切换动作），原有动态图形会自动缩小并避让至无遮挡的左上角或右上角；关闭后动态图形恢复居中展示。</small>
             <div v-if="modelValue.stageEnabled && stageActions.length > 1" class="stage-action-bar" role="radiogroup" aria-label="工作台默认动作">
               <span class="stage-action-label">默认动作：</span>
               <button
@@ -177,7 +247,7 @@ async function removeCustom(modelId: string, label: string) {
         <div class="setting-row companion-control-card">
           <div class="companion-control-copy">
             <strong><Monitor :size="14" />独立桌面悬浮宠物</strong>
-            <small>在 Windows 桌面上悬浮透明宠物窗口（支持拖动，右键宠物可调大小、置顶、暂停与动作模式，且自动同步主界面配色）。</small>
+            <small>在 Windows 桌面上悬浮透明宠物窗口（支持拖动，右键宠物可调大小、透明度、置顶、暂停与动作模式，且自动同步主界面配色）。</small>
             <div v-if="modelValue.enabled && host.available" class="desktop-quick-actions">
               <button type="button" class="button button-secondary button-small" :disabled="locked" @click="recallDesktop">
                 <RotateCcw :size="13" />召回桌宠到屏幕
@@ -192,6 +262,33 @@ async function removeCustom(modelId: string, label: string) {
             :disabled="locked"
             @change="toggleDesktop"
           />
+        </div>
+
+        <div class="setting-row companion-control-card companion-opacity-card">
+          <div class="companion-control-copy">
+            <div class="opacity-header-row">
+              <strong><Eye :size="14" />宠物透明度</strong>
+              <span class="opacity-value-badge">{{ draftOpacity }}%</span>
+            </div>
+            <small>降低透明度后可在阅读文档或写代码时柔和透出底层窗口，操作栏与对话气泡仍保持清晰可读（桌面与工作台同步生效）。</small>
+            <div class="opacity-control-row">
+              <span class="opacity-bound" aria-hidden="true">25%</span>
+              <input
+                class="opacity-range"
+                type="range"
+                min="25"
+                max="100"
+                step="1"
+                aria-label="宠物透明度"
+                :value="draftOpacity"
+                :disabled="locked"
+                :style="{ '--slider-pct': opacityPercent + '%' }"
+                @input="onOpacityInput"
+                @change="onOpacityChange"
+              />
+              <span class="opacity-bound" aria-hidden="true">100%</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -267,6 +364,26 @@ async function removeCustom(modelId: string, label: string) {
   font-weight: 620;
 }
 .desktop-quick-actions { margin-top: 6px; }
+.opacity-header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.opacity-value-badge { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--accent); padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); }
+.opacity-control-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.opacity-bound { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; }
+.opacity-range {
+  -webkit-appearance: none; appearance: none; flex: 1 1 200px; min-width: 140px; height: 6px; border-radius: 999px; cursor: pointer; outline: none;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent) var(--slider-pct, 100%), var(--border) var(--slider-pct, 100%), var(--border) 100%);
+}
+.opacity-range:disabled { opacity: .45; cursor: default; }
+.opacity-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 17px; height: 17px; border-radius: 50%;
+  background: #ffffff; border: 2.5px solid var(--accent); box-shadow: 0 2px 10px var(--accent-glow);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.opacity-range:not(:disabled)::-webkit-slider-thumb:hover { transform: scale(1.12); box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 10px var(--accent-glow); }
+.opacity-range::-moz-range-thumb {
+  width: 17px; height: 17px; border-radius: 50%;
+  background: #ffffff; border: 2.5px solid var(--accent); box-shadow: 0 2px 10px var(--accent-glow);
+}
 
 .companion-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 14px; }
 .companion-choice-wrap { position: relative; display: flex; min-width: 0; }

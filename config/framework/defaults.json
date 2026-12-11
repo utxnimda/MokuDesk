@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "theme": "ocean",
   "uiStyle": "lumen",
+  "frostedGlass": false,
+  "stageVisual": "orbit",
   "closeToTray": true,
   "personalization": {
     "pet": {
@@ -9,6 +11,7 @@
       "mode": "desktop",
       "modelId": null,
       "size": 160,
+      "opacity": 100,
       "alwaysOnTop": true,
       "animated": true,
       "actionMode": "idle",

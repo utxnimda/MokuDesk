@@ -93,11 +93,26 @@ pub struct Settings {
     pub theme: Theme,
     #[serde(default)]
     pub ui_style: UiStyle,
+    #[serde(default)]
+    pub frosted_glass: bool,
+    #[serde(default)]
+    pub stage_visual: StageVisual,
     pub close_to_tray: bool,
     #[serde(default)]
     pub personalization: Personalization,
     #[serde(default)]
     pub package_updates: PackageUpdateSettings,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StageVisual {
+    #[default]
+    Orbit,
+    Mobius,
+    AuroraWave,
+    NebulaVortex,
+    CyberCube,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -114,10 +129,10 @@ pub enum UiStyle {
         alias = "mint",
         alias = "report",
         alias = "expedition",
-        alias = "unreal"
+        alias = "unreal",
+        alias = "fractal"
     )]
     Lumen,
-    Fractal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -235,11 +250,15 @@ impl SettingsStore {
         &self,
         theme: Theme,
         ui_style: UiStyle,
+        frosted_glass: bool,
+        stage_visual: StageVisual,
         close_to_tray: bool,
     ) -> Result<Settings, String> {
         self.update(move |settings| {
             settings.theme = theme;
             settings.ui_style = ui_style;
+            settings.frosted_glass = frosted_glass;
+            settings.stage_visual = stage_visual;
             settings.close_to_tray = close_to_tray;
             Ok(())
         })
@@ -407,13 +426,15 @@ mod tests {
             .configure_companion(CompanionStageConfig {
                 stage_enabled: Some(false),
                 desktop_enabled: Some(true),
-                stage_action: Some(PetActionMode::Wave),
+                stage_action: Some(PetActionMode::Eat),
+                opacity: Some(65),
                 ..Default::default()
             })
             .unwrap();
         assert!(!updated.personalization.pet.stage_enabled);
         assert!(updated.personalization.pet.enabled);
-        assert_eq!(updated.personalization.pet.stage_action, PetActionMode::Wave);
+        assert_eq!(updated.personalization.pet.stage_action, PetActionMode::Eat);
+        assert_eq!(updated.personalization.pet.opacity, 65);
         assert_eq!(updated.personalization.pet.model_id.as_deref(), Some("amu-moon"));
         fs::remove_dir_all(root).unwrap();
     }
@@ -439,6 +460,13 @@ mod tests {
                 CompanionChange::Size(256),
                 crate::personalization::PetSettings {
                     size: 256,
+                    ..pet.clone()
+                },
+            ),
+            (
+                CompanionChange::Opacity(60),
+                crate::personalization::PetSettings {
+                    opacity: 60,
                     ..pet.clone()
                 },
             ),
@@ -505,7 +533,7 @@ mod tests {
             .update_companion(CompanionChange::Animated(false))
             .is_err());
         assert!(store
-            .save_appearance(Theme::Dark, UiStyle::Lumen, false)
+            .save_appearance(Theme::Dark, UiStyle::Lumen, false, StageVisual::Orbit, false)
             .is_err());
         assert_eq!(fs::read_to_string(&store.path).unwrap(), malformed);
         fs::remove_dir_all(root).unwrap();
@@ -524,11 +552,13 @@ mod tests {
             .update_companion(CompanionChange::ActionMode(PetActionMode::Thinking))
             .unwrap();
         let saved = store
-            .save_appearance(Theme::Ocean, UiStyle::Lumen, false)
+            .save_appearance(Theme::Ocean, UiStyle::Lumen, true, StageVisual::Mobius, false)
             .unwrap();
         assert_eq!(saved.personalization, latest.personalization);
         assert_eq!(saved.theme, Theme::Ocean);
         assert_eq!(saved.ui_style, UiStyle::Lumen);
+        assert!(saved.frosted_glass);
+        assert_eq!(saved.stage_visual, StageVisual::Mobius);
         assert!(!saved.close_to_tray);
         assert_eq!(store.load().unwrap(), saved);
         fs::remove_dir_all(root).unwrap();
@@ -653,7 +683,7 @@ mod tests {
     fn each_ui_style_round_trips_independently_of_theme() {
         let root = std::env::temp_dir().join(format!("opendesk-settings-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&root);
-        for (style, serialized) in [(UiStyle::Lumen, "lumen"), (UiStyle::Fractal, "fractal")] {
+        for (style, serialized) in [(UiStyle::Lumen, "lumen")] {
             let settings = Settings {
                 ui_style: style,
                 theme: Theme::Ocean,
@@ -679,6 +709,7 @@ mod tests {
             ("sand", "mint", Theme::Light),
             ("forest", "web", Theme::Light),
             ("dark", "unreal", Theme::Dark),
+            ("dark", "fractal", Theme::Dark),
         ] {
             let raw = format!(
                 r#"{{"schemaVersion":1,"theme":"{retired_theme}","uiStyle":"{retired_style}","closeToTray":true}}"#
@@ -754,6 +785,7 @@ mod tests {
                 mode: crate::personalization::PetMode::InApp,
                 model_id: Some("sample-companion".into()),
                 size: 208,
+                opacity: 100,
                 always_on_top: false,
                 animated: false,
                 action_mode: PetActionMode::Idle,

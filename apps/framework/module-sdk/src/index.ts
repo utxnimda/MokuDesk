@@ -7,6 +7,8 @@ import { parsePetPortraitOperation, type PetPortraitCatalog, type PetPortraitFra
 export type { PetPortraitCatalog, PetPortraitPet, PetPortraitSource, PetPortraitFrame, PetPortraitsClient } from './pet-portraits';
 import { parseCompanionOperation, type CompanionStudioClient, type RegisteredCompanion } from './companions';
 export type { CompanionStudioClient, RegisteredCompanion } from './companions';
+import { isHostBackdropMode, parseAppearanceOperation, type AppearanceOperation, type HostAppearanceClient, type HostAppearanceSnapshot, type HostBackdropMode } from './appearance';
+export { isHostBackdropMode, parseAppearanceOperation, type AppearanceOperation, type HostAppearanceClient, type HostAppearanceSnapshot, type HostBackdropMode } from './appearance';
 export const BRIDGE_PROTOCOL = 1;
 // Protocol 1 keeps its legacy nimdadesk:* messages and nd-* fragment keys so
 // already installed module packages can still connect after the MokuDesk rename.
@@ -14,8 +16,8 @@ export const BROWSER_UNAVAILABLE = '此功能需要由 MokuDesk 打开，独立�
 /** Resolved appearances; the host resolves its system preference before transport. */
 export const SUPPORTED_APPEARANCES = ['light', 'dark', 'sakura', 'ocean'] as const;
 export type Appearance = typeof SUPPORTED_APPEARANCES[number];
-/** Unified UE5 UI styles shared by host and module packages. */
-export const SUPPORTED_UI_STYLES = ['lumen', 'fractal'] as const;
+/** Unified UE5 UI style shared by host and module packages. */
+export const SUPPORTED_UI_STYLES = ['lumen'] as const;
 export type UIStyle = typeof SUPPORTED_UI_STYLES[number];
 
 /** A bounded visual description only. Wallpaper bytes and local paths stay in the host. */
@@ -42,6 +44,8 @@ export interface ModuleIdentity {
 }
 export interface LimitedHost {
   readonly available: boolean;
+  /** Live host appearance snapshot, transparent backdrop negotiation, and change subscription. */
+  readonly appearance?: HostAppearanceClient;
   /** Undefined on older hosts; context is null in the owning main view. */
   readonly surface?: ModuleSurfaceClient;
   readonly tools?: ModuleToolsClient;
@@ -58,6 +62,9 @@ export interface ConnectMessage {
   uiStyle?: unknown;
   /** Optional extension: older hosts retain an opaque, motion-free module surface. */
   surfaceEffects?: unknown;
+  frosted?: unknown;
+  stageVisual?: unknown;
+  hostBackdrop?: unknown;
   moduleSurface?: unknown;
   moduleTools?: unknown;
   moduleToolsV2?: unknown;
@@ -108,25 +115,46 @@ export function resolveMessageSurfaceEffects(value?: unknown): SurfaceEffects {
   };
 }
 
-function applySurfaceEffects(value?: unknown) {
+function resolveStageVisual(value?: unknown): string {
+  return typeof value === 'string' && /^[a-z0-9-]{1,40}$/.test(value) ? value : 'orbit';
+}
+
+function applySurfaceEffects(value?: unknown, extra?: { frosted?: unknown; stageVisual?: unknown; backdrop?: HostBackdropMode }) {
   const effects = resolveMessageSurfaceEffects(value);
+  const frosted = typeof extra?.frosted === 'boolean' ? extra.frosted : effects.material === 'glass';
+  const stageVisual = resolveStageVisual(extra?.stageVisual);
+  const backdrop: HostBackdropMode = extra?.backdrop ?? 'opaque';
   const root = document.documentElement;
   root.dataset.material = effects.material;
   root.dataset.motion = effects.motion;
   root.dataset.shellBackground = String(effects.transparentBackground);
+  root.dataset.frosted = String(frosted);
+  root.dataset.stageVisual = stageVisual;
+  root.dataset.hostBackdrop = backdrop;
   root.style.setProperty('--glass-opacity', `${effects.transparency}%`);
+  return { effects, frosted, stageVisual, backdrop };
 }
 
-export function createModuleBridge(options: { petPortraits?: boolean; companions?: boolean } = {}): ModuleBridge {
+export function createModuleBridge(options: { petPortraits?: boolean; companions?: boolean; backdrop?: HostBackdropMode } = {}): ModuleBridge {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   const parentOrigin = fragment.get('nd-host-origin') ?? '';
   const generation = fragment.get('nd-generation') ?? '';
+  const initialBackdrop: HostBackdropMode = isHostBackdropMode(options.backdrop) ? options.backdrop : 'opaque';
   let active = true;
   let accepted = false;
   let tools: ModuleToolsClient | undefined;
   let petPortraits: PetPortraitsClient | undefined;
   let companions: CompanionStudioClient | undefined;
   const portraitListeners = new Set<() => void>();
+  const appearanceListeners = new Set<(snapshot: HostAppearanceSnapshot) => void>();
+  let appearanceSnapshot: HostAppearanceSnapshot = Object.freeze({
+    theme: 'ocean',
+    uiStyle: 'lumen',
+    frosted: false,
+    stageVisual: 'orbit',
+    backdrop: initialBackdrop,
+    surfaceEffects: DEFAULT_SURFACE_EFFECTS,
+  });
   let port: MessagePort | null = null;
   let sequence = 0;
   let surface: ModuleSurfaceClient | undefined;
@@ -135,6 +163,51 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   const pending = new Map<string, { resolve(value: unknown): void; reject(reason: Error): void; timer: ReturnType<typeof setTimeout> }>();
   const ready = new Promise<ModuleIdentity>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
   const handshakeTimer = setTimeout(() => rejectReady(new Error('模块与宿主连接超时，请重新打开此功能。')), 15_000);
+
+  function publishAppearance(next: HostAppearanceSnapshot) {
+    appearanceSnapshot = Object.freeze(next);
+    for (const listener of appearanceListeners) listener(appearanceSnapshot);
+  }
+
+  function applyHostAppearance(data: { theme?: unknown; appearance?: unknown; uiStyle?: unknown; surfaceEffects?: unknown; frosted?: unknown; stageVisual?: unknown; hostBackdrop?: unknown }) {
+    const resolvedTheme = resolveMessageAppearance(data.theme, data.appearance);
+    if (!resolvedTheme) return;
+    const resolvedStyle = resolveMessageUIStyle(data.uiStyle);
+    const backdrop = isHostBackdropMode(data.hostBackdrop) ? data.hostBackdrop : appearanceSnapshot.backdrop;
+    document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.dataset.uiStyle = resolvedStyle;
+    const applied = applySurfaceEffects(data.surfaceEffects, {
+      frosted: data.frosted,
+      stageVisual: data.stageVisual,
+      backdrop,
+    });
+    publishAppearance({
+      theme: resolvedTheme,
+      uiStyle: resolvedStyle,
+      frosted: applied.frosted,
+      stageVisual: applied.stageVisual,
+      backdrop: applied.backdrop,
+      surfaceEffects: applied.effects,
+    });
+  }
+
+  const appearanceClient: HostAppearanceClient = {
+    getSnapshot() {
+      return appearanceSnapshot;
+    },
+    async setBackdrop(mode: HostBackdropMode) {
+      const operation = parseAppearanceOperation('set-backdrop', { mode });
+      document.documentElement.dataset.hostBackdrop = operation.params.mode;
+      publishAppearance({ ...appearanceSnapshot, backdrop: operation.params.mode });
+      await ready;
+      if (!active || !port) return;
+      await sendHostRequest('appearance', operation, 10_000, '切换宿主背景透出模式超时。');
+    },
+    onChange(listener) {
+      appearanceListeners.add(listener);
+      return () => { appearanceListeners.delete(listener); };
+    },
+  };
 
   function receive(event: MessageEvent) {
     if (!active || port || !matchesSource(event, window.parent, parentOrigin) || !isConnectMessage(event.data, generation) || event.ports.length !== 1) return;
@@ -163,9 +236,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
       select: async (modelId) => { await companionRequest('select', { modelId }); },
     };
     const identity = event.data.identity;
-    document.documentElement.dataset.theme = resolveMessageAppearance(event.data.theme, event.data.appearance)!;
-    document.documentElement.dataset.uiStyle = resolveMessageUIStyle(event.data.uiStyle);
-    applySurfaceEffects(event.data.surfaceEffects);
+    applyHostAppearance(event.data);
     if (isRecord(event.data.moduleSurface) && (event.data.moduleSurface.context === null || isSurfaceContext(event.data.moduleSurface.context))) {
       const context = event.data.moduleSurface.context as ModuleSurfaceContext | null;
       surface = {
@@ -186,12 +257,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
         return;
       }
       if (data.type === 'theme') {
-        const appearance = resolveMessageAppearance(data.theme, data.appearance);
-        if (appearance) {
-          document.documentElement.dataset.theme = appearance;
-          document.documentElement.dataset.uiStyle = resolveMessageUIStyle(data.uiStyle);
-          applySurfaceEffects(data.surfaceEffects);
-        }
+        applyHostAppearance(data);
         return;
       }
       if (data.type !== 'result' || typeof data.id !== 'string') return;
@@ -208,6 +274,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   window.addEventListener('message', receive);
   if (window.parent !== window && parentOrigin && parentOrigin !== 'null' && generation) {
     window.parent.postMessage({ type: 'nimdadesk:hello', protocol: BRIDGE_PROTOCOL, generation,
+      ...(initialBackdrop === 'transparent' ? { hostBackdrop: 'transparent' } : {}),
       ...(options.petPortraits === true ? { petPortraits: 1 } : {}),
       ...(options.companions === true ? { companions: 1 } : {}) }, parentOrigin);
   } else {
@@ -255,6 +322,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   }
   const host: LimitedHost = {
     get available() { return active && accepted && port !== null; },
+    get appearance() { return appearanceClient; },
     get surface() { return surface; },
     get tools() { return tools; },
     get petPortraits() { return petPortraits; },
@@ -278,7 +346,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
     active = false; clearTimeout(handshakeTimer); window.removeEventListener('message', receive);
     rejectReady(new Error('模块实例已关闭。'));
     for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('模块实例已关闭。')); }
-    pending.clear(); portraitListeners.clear(); port?.close(); port = null;
+    pending.clear(); portraitListeners.clear(); appearanceListeners.clear(); port?.close(); port = null;
   }
   window.addEventListener('pagehide', dispose, { once: true });
   return { host, ready, dispose };

@@ -12,11 +12,35 @@ const busy = ref(false); const failure = ref('');
 const browserMenu = ref<{ position: CompanionPoint } | null>(null);
 const canAnimate = ref(true);
 let disposed = false; let menuRevision = 0;
+let pendingOpacity: number | null = null; let opacityInFlight = false;
 function closeMenu() {
-  menuRevision++; browserMenu.value = null;
+  menuRevision++; browserMenu.value = null; pendingOpacity = null;
 }
 function showFailure(error: unknown) { if (!disposed) failure.value = errorMessage(error); else console.error('Companion menu cleanup failed:', error); }
+async function pumpOpacity() {
+  if (opacityInFlight) return;
+  opacityInFlight = true;
+  try {
+    while (!disposed && pendingOpacity !== null) {
+      const value = pendingOpacity;
+      pendingOpacity = null;
+      if (props.host.available) emit('saved', await props.host.updateCompanion({ type: 'opacity', value }));
+      else emit('preview', applyPetPreference(props.settings, { type: 'opacity', value }));
+    }
+  } catch (error) { showFailure(error); }
+  finally {
+    opacityInFlight = false;
+    if (!disposed && pendingOpacity !== null) void pumpOpacity();
+  }
+}
 async function update(change: PetPreferenceChange) {
+  if (change.type === 'opacity') {
+    if (busy.value || disposed) return;
+    failure.value = '';
+    pendingOpacity = change.value;
+    void pumpOpacity();
+    return;
+  }
   if (busy.value || disposed) return;
   busy.value = true; failure.value = '';
   try {
@@ -54,7 +78,7 @@ onUnmounted(() => { disposed = true; dismissMenu(); });
 
 <template>
   <div class="companion-surface" :aria-busy="busy" :style="{ width: companionBox(settings.size).width + 'px' }">
-    <CompanionPet :model="model" :size="settings.size" :animated="settings.animated" :action-mode="settings.actionMode" :active="active" :dragging="dragging" @animated-change="update({ type: 'animated', value: $event })" @menu="openMenu" @asset-ready="emit('assetReady', $event)" @drag-start="emit('dragStart', $event)" @drag-move="emit('dragMove', $event)" @drag-end="emit('dragEnd', $event)" />
+    <CompanionPet :model="model" :size="settings.size" :opacity="settings.opacity" :animated="settings.animated" :action-mode="settings.actionMode" :active="active" :dragging="dragging" @animated-change="update({ type: 'animated', value: $event })" @menu="openMenu" @asset-ready="emit('assetReady', $event)" @drag-start="emit('dragStart', $event)" @drag-move="emit('dragMove', $event)" @drag-end="emit('dragEnd', $event)" />
     <div v-if="failure && !browserMenu" class="companion-setting-error" role="alert">{{ failure }}<button aria-label="关闭宠物设置错误" @click="failure = ''">×</button></div>
     <BrowserCompanionMenu v-if="browserMenu" :model="model" :settings="settings" :can-animate="canAnimate" :desktop-available="host.available" :busy="busy" :error="failure" :position="browserMenu.position" @select="browserSelect" @close="dismissMenu" />
   </div>

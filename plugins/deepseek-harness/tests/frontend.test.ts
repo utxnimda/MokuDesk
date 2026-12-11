@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildMcpSnippet,
   DSH_IFRAME_SANDBOX,
+  DSH_INDEPENDENT_THEMES,
   dshSourceLabel,
+  dshThemeLabel,
+  resolveEffectiveDshTheme,
   stateLabel,
   validateLoopbackProxyUrl,
 } from '../integrations/opendesk/frontend/state';
@@ -46,5 +49,38 @@ describe('deepseek-harness frontend helpers', () => {
       url: 'http://127.0.0.1:54321/mcp',
       headers: { Authorization: 'Bearer tok-xyz' },
     });
+  });
+
+  it('resolves unified host style vs independent style cleanly', () => {
+    expect(DSH_INDEPENDENT_THEMES.map((t) => t.id)).toEqual(['native', 'ocean', 'sakura', 'light', 'dark']);
+    expect(dshThemeLabel('native')).toBe('DSH 原生');
+    expect(
+      resolveEffectiveDshTheme(
+        { themeMode: 'host', independentTheme: 'dark', independentFrosted: false },
+        'sakura',
+        true,
+      ),
+    ).toEqual({ palette: 'sakura', frosted: true, transparentHost: true, hostBackdrop: 'transparent', wrapperTheme: 'sakura' });
+    expect(
+      resolveEffectiveDshTheme(
+        { themeMode: 'independent', independentTheme: 'native', independentFrosted: true },
+        'ocean',
+        true,
+      ),
+    ).toEqual({ palette: 'native', frosted: false, transparentHost: false, hostBackdrop: 'opaque', wrapperTheme: undefined });
+    expect(
+      resolveEffectiveDshTheme(
+        { themeMode: 'independent', independentTheme: 'dark', independentFrosted: true },
+        'light',
+        false,
+      ),
+    ).toEqual({ palette: 'dark', frosted: true, transparentHost: false, hostBackdrop: 'opaque', wrapperTheme: 'dark' });
+    expect(
+      resolveEffectiveDshTheme(
+        { themeMode: 'independent', independentTheme: 'dark', independentFrosted: true },
+        'dark',
+        false,
+      ),
+    ).toEqual({ palette: 'dark', frosted: true, transparentHost: true, hostBackdrop: 'transparent', wrapperTheme: 'dark' });
   });
 });

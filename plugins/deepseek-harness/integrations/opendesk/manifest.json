@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deepseek-harness",
   "label": "DeepSeek Harness",
-  "version": "0.5.4",
+  "version": "0.6.1",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",
@@ -28,7 +28,8 @@
     "dsh.browser.open",
     "dsh.mcp.sync",
     "dsh.mcp.poll",
-    "dsh.mcp.respond"
+    "dsh.mcp.respond",
+    "dsh.theme.sync"
   ],
   "dataSchema": 1,
   "source": {

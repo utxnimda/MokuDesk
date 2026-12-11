@@ -273,14 +273,14 @@ function checkMetadata() {
   const defaultsPath = 'config/framework/defaults.json';
   try {
     const value = JSON.parse(readFileSync(resolve(root, defaultsPath), 'utf8'));
-    if (!value || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'closeToTray,packageUpdates,personalization,schemaVersion,theme,uiStyle' || value.schemaVersion !== 1 || !['system', 'light', 'dark', 'sakura', 'ocean'].includes(value.theme) || !['lumen', 'fractal'].includes(value.uiStyle) || typeof value.closeToTray !== 'boolean') {
-      report(defaultsPath, 1, 'settings-schema', 'Expected schema v1 with schemaVersion, theme, uiStyle, closeToTray, personalization and packageUpdates. Update the contract intentionally when the schema changes.');
+    if (!value || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'closeToTray,frostedGlass,packageUpdates,personalization,schemaVersion,stageVisual,theme,uiStyle' || value.schemaVersion !== 1 || !['system', 'light', 'dark', 'sakura', 'ocean'].includes(value.theme) || value.uiStyle !== 'lumen' || typeof value.frostedGlass !== 'boolean' || !['orbit', 'mobius', 'aurora-wave', 'nebula-vortex', 'cyber-cube'].includes(value.stageVisual) || typeof value.closeToTray !== 'boolean') {
+      report(defaultsPath, 1, 'settings-schema', 'Expected schema v1 with schemaVersion, theme, uiStyle, frostedGlass, stageVisual, closeToTray, personalization and packageUpdates. Update the contract intentionally when the schema changes.');
     }
     const p = value.personalization;
     const keys = (object, expected) => object && !Array.isArray(object) && Object.keys(object).sort().join(',') === expected;
     const range = (number, min, max) => Number.isInteger(number) && number >= min && number <= max;
     if (!keys(p, 'pet') ||
-      !keys(p.pet, 'actionMode,alwaysOnTop,animated,enabled,mode,modelId,size,stageAction,stageEnabled') || typeof p.pet.enabled !== 'boolean' || !['desktop','in-app'].includes(p.pet.mode) || p.pet.modelId !== null || !range(p.pet.size,96,256) || typeof p.pet.alwaysOnTop !== 'boolean' || typeof p.pet.animated !== 'boolean' || p.pet.actionMode !== 'idle' || typeof p.pet.stageEnabled !== 'boolean' || !['idle','walk','wave','sleep','thinking'].includes(p.pet.stageAction)) {
+      !keys(p.pet, 'actionMode,alwaysOnTop,animated,enabled,mode,modelId,opacity,size,stageAction,stageEnabled') || typeof p.pet.enabled !== 'boolean' || !['desktop','in-app'].includes(p.pet.mode) || p.pet.modelId !== null || !range(p.pet.size,96,256) || !range(p.pet.opacity,25,100) || typeof p.pet.alwaysOnTop !== 'boolean' || typeof p.pet.animated !== 'boolean' || p.pet.actionMode !== 'idle' || typeof p.pet.stageEnabled !== 'boolean' || !['idle','walk','wave','sleep','thinking','eat'].includes(p.pet.stageAction)) {
       report(defaultsPath, 1, 'settings-schema', 'Personalization defaults must contain only the supported companion settings; retired background and atmosphere fields must not be emitted.');
     }
     const pu = value.packageUpdates;

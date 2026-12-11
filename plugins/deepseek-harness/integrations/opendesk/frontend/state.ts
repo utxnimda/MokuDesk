@@ -2,6 +2,9 @@ export type LaunchMode = 'managed' | 'external';
 export type DshSource = 'auto' | 'custom';
 export type SourceLaunchMode = 'built' | 'dev';
 export type HomeMode = 'isolated' | 'system' | 'custom';
+export type DshThemeMode = 'host' | 'independent';
+export type HostPalette = 'ocean' | 'sakura' | 'light' | 'dark';
+export type DshIndependentTheme = 'native' | HostPalette;
 export type RuntimeState = 'idle' | 'starting' | 'running' | 'stopping' | 'error' | 'exited';
 export type InstallState = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -20,6 +23,58 @@ export interface DshConfigDto {
   externalUrl: string;
   externalUrlRedacted?: string;
   hasExternalToken?: boolean;
+  themeMode: DshThemeMode;
+  independentTheme: DshIndependentTheme;
+  independentFrosted: boolean;
+}
+
+export const DSH_INDEPENDENT_THEMES: ReadonlyArray<{ id: DshIndependentTheme; label: string; description: string }> = [
+  { id: 'native', label: 'DSH 原生', description: '完全保留 DeepSeek Harness 原始样式与自身明暗设置' },
+  { id: 'ocean', label: '海盐极光', description: '冰蓝天青光场与晶透玻璃风格' },
+  { id: 'sakura', label: '樱月星光', description: '柔雾樱粉光场与温润深灰字色' },
+  { id: 'light', label: '晴空晶白', description: '极简高洁冰白纸感，专注编码与阅读' },
+  { id: 'dark', label: '曜石暗夜', description: '低眩光深空曜石黑，夜间舒适高对比' },
+] as const;
+
+export function normalizeHostPalette(value: string | undefined | null): HostPalette {
+  if (value === 'sakura' || value === 'light' || value === 'dark' || value === 'ocean') return value;
+  return 'ocean';
+}
+
+export function dshThemeLabel(id: DshIndependentTheme | HostPalette): string {
+  return DSH_INDEPENDENT_THEMES.find((item) => item.id === id)?.label ?? '海盐极光';
+}
+
+export function resolveEffectiveDshTheme(
+  config: Pick<DshConfigDto, 'themeMode' | 'independentTheme' | 'independentFrosted'>,
+  hostPalette: HostPalette,
+  hostFrosted: boolean,
+): {
+  palette: DshIndependentTheme;
+  frosted: boolean;
+  transparentHost: boolean;
+  hostBackdrop: 'transparent' | 'opaque';
+  wrapperTheme: HostPalette | undefined;
+} {
+  if (config.themeMode === 'independent') {
+    const palette = config.independentTheme ?? 'native';
+    const frosted = palette !== 'native' && Boolean(config.independentFrosted);
+    const transparentHost = palette !== 'native' && palette === hostPalette;
+    return {
+      palette,
+      frosted,
+      transparentHost,
+      hostBackdrop: transparentHost ? 'transparent' : 'opaque',
+      wrapperTheme: palette === 'native' ? undefined : palette,
+    };
+  }
+  return {
+    palette: hostPalette,
+    frosted: hostFrosted,
+    transparentHost: true,
+    hostBackdrop: 'transparent',
+    wrapperTheme: hostPalette,
+  };
 }
 
 export interface NodeProbeDto {
