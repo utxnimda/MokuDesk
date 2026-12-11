@@ -34,6 +34,7 @@
     "build:edition:minimal-dsh": "node scripts/build-edition.mjs --profile minimal-dsh",
     "build:edition:full": "node scripts/build-edition.mjs --profile full",
     "plugin:new": "node scripts/new-plugin.mjs",
+    "plugin:ops": "node scripts/plugin-ops.mjs",
     "release:stage": "node scripts/release-artifacts.mjs",
     "build": "node scripts/desktop.mjs build",
     "desktop:check": "node scripts/desktop.mjs check",

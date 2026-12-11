@@ -1,6 +1,6 @@
 # 虚拟伙伴（v1.0.x 重构架构）
 
-虚拟伙伴是 Windows x64 独立页签，模块 ID 为 `virtual-partner`，源码版本 **`1.7.6`**（`hostApi: 1`、`dataSchema: 2`，采用全新统一记忆库 `brain.sqlite3`）。
+虚拟伙伴是 Windows x64 独立页签，模块 ID 为 `virtual-partner`，源码版本 **`1.9.0`**（`hostApi: 1`、`dataSchema: 2`，采用统一本地记忆库 `brain.sqlite3`，并已接入 `@opendesk/module-sdk` 主框架统一光场与磨砂风格契约）。
 
 此前历史公开版本 `0.8.2` 的 Release 附件保留不变；`1.0.0` 按全新的三层记忆体、自主心跳行为引擎和生命体工作台界面推翻重构。
 

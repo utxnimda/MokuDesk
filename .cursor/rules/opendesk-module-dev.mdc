@@ -7,15 +7,16 @@ alwaysApply: false
 # MokuDesk Module Plugin Rules
 
 - **Manifest contract**: Every module owns `manifest.json` (`schemaVersion: 1`, `id`, `label`, 3-part semver `version`, `hostApi: 1 | 2`, `target: "windows-x64"`, `frontend`, `worker`, `methods`, `dataSchema`, `source`). Never list `runtime.*` or `module.*` in `methods`.
-- **Frontend bridge**: Boot from `frontend/index.html` + `frontend/main.ts` using `createModuleBridge(...)` from `apps/framework/module-sdk/src/index`, import `apps/framework/frontend/src/themes.css` (or `styles.css`) + `apps/framework/module-sdk/src/surface.css` so MokuDesk's UE5 Lumen (`lumen`) style and all palettes (`ocean`, `sakura`, `light`, `dark`) apply automatically.
-- **UI Style & Palette Matching (Required Priority Check)**:
-  - Whenever creating or modifying any plugin UI, **first check and align with the active MokuDesk host UI style (`SUPPORTED_UI_STYLES`: UE5 `lumen`) and every color palette (`ocean`, `sakura`, `light`, `dark`)**.
-  - Always consume semantic tokens from `themes.css`: `--bg-ambient` (page background), `--surface` / `--surface-soft` (frosted glass cards & bars with `backdrop-filter: blur(18px) saturate(150%)`, `12px–14px` radius, subtle inner top highlight), `--text` / `--muted`, `--border` / `--control-border`, `--accent` / `--accent-soft` / `--accent-gradient` / `--accent-glow` / `--on-accent`, `--shadow`.
-  - Never hardcode fixed dark/light background hexes or legacy/non-existent variables (such as `--text-muted` or retired `graphite`/`glass`/`mint`/`anime` selectors) that break contrast in light or dark mode.
-  - Before finishing any plugin UI change, verify visual harmony and text legibility under **both** bright (`ocean`/`sakura`/`light`) and dark (`dark`) palettes.
+- **Frontend bridge & 3 Style Modes**:
+  - Boot from `frontend/index.html` + `frontend/main.ts` using `createModuleBridge({ backdrop?: 'transparent' | 'opaque', ... })` from `apps/framework/module-sdk/src/index`.
+  - Choose one of the 3 official appearance modes:
+    1. **Host-integrated (`backdrop: 'transparent'`)**: import `themes.css`, `surface.css`, and `lumen-kit.css` so the host's live WebGL2 `LumenBackdrop`, frosted glass (`data-frosted="true"`), 4 palettes (`ocean`/`sakura`/`light`/`dark`), and `.md-card` / `.md-btn-primary` UE5 energy-sweep effects apply automatically.
+    2. **Standalone shell (`backdrop: 'opaque'`)**: host provides an opaque container; plugin owns its complete visual design.
+    3. **Hybrid toggleable**: subscribe to `bridge.host.appearance.onChange(...)` and call `bridge.host.appearance.setBackdrop('transparent' | 'opaque')` at runtime (like `deepseek-harness`, with ambient fallback when running in standalone top-level desktop windows).
+  - Restrict `backdrop-filter` to major containers (toolbars, sidebars, cards, dialogs) rather than individual list rows for smooth 60fps scrolling, and verify legibility in both bright (`ocean`/`sakura`) and dark (`dark`) palettes plus frosted mode.
 - **RPC limits (`runtime.rs`)**:
   - Single request payload <= **64 KiB** — use chunked upload (`upload.begin/chunk/finish`) for images/videos.
   - Single response payload <= **2 MiB**.
   - Short RPC timeout is **8 seconds** — run AI calls, network crawls, or media encoding in background threads with `job.start` / `job.poll` / `job.cancel`.
 - **Shared AI & Secrets**: Reuse `opendesk_worker.ai.SharedAI` via `OPENDESK_AI_CONFIG_DIR`. Store any module-specific keys/cookies strictly in `WindowsSecretStore` under a module-unique namespace (never plaintext JSON or logs).
-- **Immutable versions**: Never overwrite an already used or staged `(id, version)` with different bytes; bump `manifest.json` version before rebuilding.
+- **Lifecycle CLI & Immutable versions**: Use `npm run plugin:ops -- list|register|bump|doctor|build|import|export|stage`. Never overwrite an already used or staged `(id, version)` with different bytes; bump `manifest.json` version before rebuilding.

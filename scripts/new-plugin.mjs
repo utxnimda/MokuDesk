@@ -1,13 +1,43 @@
-/** Scaffold a new architecture-compliant MokuDesk versioned module plugin. */
+/**
+ * Scaffold a new architecture-compliant MokuDesk versioned module plugin.
+ *
+ * Usage:
+ *   npm run plugin:new -- <module-id> "<显示名称>" [--style host|standalone|hybrid] [--type internal|external]
+ */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root } from './environment.mjs';
 
-const [, , rawId, rawLabel] = process.argv;
+const args = process.argv.slice(2);
+let rawId = '';
+let rawLabel = '';
+let styleMode = 'host';
+let pluginType = 'internal';
+
+for (let i = 0; i < args.length; i++) {
+  const tok = args[i];
+  if (tok === '--style' && args[i + 1]) { styleMode = args[++i]; continue; }
+  if (tok.startsWith('--style=')) { styleMode = tok.slice(8); continue; }
+  if (tok === '--type' && args[i + 1]) { pluginType = args[++i]; continue; }
+  if (tok.startsWith('--type=')) { pluginType = tok.slice(7); continue; }
+  if (!tok.startsWith('--')) {
+    if (!rawId) rawId = tok;
+    else if (!rawLabel) rawLabel = tok;
+  }
+}
+
 if (!rawId || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(rawId) || rawId.length > 64) {
-  console.error('用法：npm run plugin:new -- <module-id> "<显示名称>"');
-  console.error('示例：npm run plugin:new -- my-notes "随手笔记"');
-  console.error('要求：module-id 只能包含小写字母、数字和连字符（如 my-notes）。');
+  console.error('用法：npm run plugin:new -- <module-id> "<显示名称>" [--style host|standalone|hybrid] [--type internal|external]');
+  console.error('示例：npm run plugin:new -- my-notes "随手笔记" --style host');
+  console.error('      npm run plugin:new -- my-webapp "外部工具" --type external --style hybrid');
+  process.exit(1);
+}
+if (!['host', 'standalone', 'hybrid'].includes(styleMode)) {
+  console.error(`不支持的 --style 参数：${styleMode}（仅支持 host | standalone | hybrid）。`);
+  process.exit(1);
+}
+if (!['internal', 'external'].includes(pluginType)) {
+  console.error(`不支持的 --type 参数：${pluginType}（仅支持 internal | external）。`);
   process.exit(1);
 }
 
@@ -15,7 +45,16 @@ const moduleId = rawId;
 const folder = moduleId.replaceAll('-', '_');
 const label = (rawLabel && rawLabel.trim()) ? rawLabel.trim() : moduleId;
 const methodPrefix = moduleId.replaceAll('-', '');
-const targetDir = join(root, 'apps/features', folder);
+const isExternal = pluginType === 'external';
+const targetDir = isExternal
+  ? join(root, 'plugins', moduleId, 'integrations', 'opendesk')
+  : join(root, 'apps', 'features', folder);
+const backendDir = isExternal
+  ? join(root, 'plugins', moduleId, 'backend', folder)
+  : join(targetDir, 'backend');
+const testsDir = isExternal
+  ? join(root, 'plugins', moduleId, 'tests')
+  : join(targetDir, 'tests');
 
 if (existsSync(targetDir)) {
   console.error(`目录已存在，未覆盖：${targetDir}`);
@@ -23,22 +62,24 @@ if (existsSync(targetDir)) {
 }
 
 mkdirSync(join(targetDir, 'frontend'), { recursive: true });
-mkdirSync(join(targetDir, 'backend'), { recursive: true });
-mkdirSync(join(targetDir, 'tests'), { recursive: true });
+mkdirSync(backendDir, { recursive: true });
+mkdirSync(testsDir, { recursive: true });
 
-writeFileSync(join(targetDir, 'manifest.json'), JSON.stringify({
+const manifest = {
   schemaVersion: 1,
   id: moduleId,
   label,
   version: '0.1.0',
-  hostApi: 1,
+  hostApi: isExternal ? 2 : 1,
+  ...(isExternal ? { webApp: true } : {}),
   target: 'windows-x64',
   frontend: 'frontend/index.html',
   worker: 'worker/module-worker.exe',
   methods: [`${methodPrefix}.ping`, `${methodPrefix}.state.get`, `${methodPrefix}.state.save`],
   dataSchema: 1,
   source: { commit: null, dirty: true },
-}, null, 2) + '\n', 'utf8');
+};
+writeFileSync(join(targetDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
 writeFileSync(join(targetDir, 'frontend/index.html'), `<!doctype html>
 <html lang="zh-CN">
@@ -47,13 +88,18 @@ writeFileSync(join(targetDir, 'frontend/index.html'), `<!doctype html>
 </html>
 `, 'utf8');
 
+const sdkPrefix = isExternal ? '../../../../../apps/framework' : '../../../framework';
+const backdropOpt = styleMode === 'standalone' ? 'opaque' : 'transparent';
+const kitImport = styleMode === 'standalone'
+  ? `import '${sdkPrefix}/module-sdk/src/surface.css';`
+  : `import '${sdkPrefix}/frontend/src/themes.css';\nimport '${sdkPrefix}/module-sdk/src/surface.css';\nimport '${sdkPrefix}/module-sdk/src/lumen-kit.css';`;
+
 writeFileSync(join(targetDir, 'frontend/main.ts'), `import { createApp } from 'vue';
-import { createModuleBridge, errorMessage } from '../../../framework/module-sdk/src/index';
-import '../../../framework/frontend/src/styles.css';
-import '../../../framework/module-sdk/src/surface.css';
+import { createModuleBridge, errorMessage } from '${sdkPrefix}/module-sdk/src/index';
+${kitImport}
 import App from './App.vue';
 
-const bridge = createModuleBridge();
+const bridge = createModuleBridge({ backdrop: '${backdropOpt}' });
 bridge.ready.then(() => createApp(App, { host: bridge.host }).mount('#app')).catch((error) => {
   const outlet = document.getElementById('app');
   if (outlet) {
@@ -63,15 +109,27 @@ bridge.ready.then(() => createApp(App, { host: bridge.host }).mount('#app')).cat
 });
 `, 'utf8');
 
+const hybridBlock = styleMode === 'hybrid' ? `
+const followHost = ref(true);
+function toggleStyleMode() {
+  followHost.value = !followHost.value;
+  void props.host.appearance?.setBackdrop(followHost.value ? 'transparent' : 'opaque');
+}
+` : '';
+
+const hybridBtn = styleMode === 'hybrid'
+  ? `<button type="button" class="md-btn" @click="toggleStyleMode">{{ followHost ? '当前：跟随主框架（点此切独立底）' : '当前：独立实底（点此跟随主框架）' }}</button>`
+  : '';
+
 writeFileSync(join(targetDir, 'frontend/App.vue'), `<script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { errorMessage, type LimitedHost } from '../../../framework/module-sdk/src/index';
+import { errorMessage, type LimitedHost } from '${sdkPrefix}/module-sdk/src/index';
 
 const props = defineProps<{ host: LimitedHost }>();
 const note = ref('');
 const status = ref('');
 const error = ref('');
-const busy = ref(false);
+const busy = ref(false);${hybridBlock}
 
 async function loadState() {
   busy.value = true;
@@ -105,24 +163,30 @@ onMounted(() => void loadState());
 </script>
 
 <template>
-  <main class="page-stack" style="padding:20px;max-width:760px;margin:0 auto">
-    <section class="panel">
-      <div class="panel-heading"><h3>${label}</h3><span class="panel-caption">${moduleId}</span></div>
-      <div v-if="error" class="alert alert-error" role="alert">{{ error }}</div>
-      <div v-if="status" class="alert alert-success" role="status">{{ status }}</div>
-      <label style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-        <span>本地持久示例内容（保存在 OPENDESK_MODULE_DATA_DIR）</span>
-        <textarea v-model="note" rows="4" maxlength="2000" :disabled="busy" style="padding:10px;border:1px solid var(--control-border);border-radius:8px;background:var(--bg);color:var(--text)" />
+  <main style="padding:20px;max-width:780px;margin:0 auto;display:grid;gap:14px">
+    <section class="md-card" style="padding:18px 20px;display:grid;gap:12px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <h3 style="margin:0;font-size:16px">${label}</h3>
+        <div style="display:flex;align-items:center;gap:8px">
+          ${hybridBtn}
+          <span class="md-badge">${moduleId} · ${styleMode}</span>
+        </div>
+      </div>
+      <div v-if="error" role="alert" style="padding:8px 12px;border-radius:8px;background:var(--error-bg,#fee2e2);color:var(--error-text,#991b1b)">{{ error }}</div>
+      <div v-if="status" role="status" style="padding:8px 12px;border-radius:8px;background:var(--success-bg,#dcfce7);color:var(--success-text,#166534)">{{ status }}</div>
+      <label style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-size:12.5px;color:var(--muted)">本地持久示例内容（保存在 OPENDESK_MODULE_DATA_DIR）</span>
+        <textarea v-model="note" class="md-input" rows="4" maxlength="2000" :disabled="busy" style="padding:10px;width:100%" />
       </label>
-      <button class="button button-primary" :disabled="busy" @click="saveState">保存</button>
+      <div><button class="md-btn md-btn-primary" :disabled="busy" @click="saveState">保存</button></div>
     </section>
   </main>
 </template>
 `, 'utf8');
 
-writeFileSync(join(targetDir, 'backend/__init__.py'), `"""${label} MokuDesk plugin backend."""\n`, 'utf8');
+writeFileSync(join(backendDir, '__init__.py'), `"""${label} MokuDesk plugin backend."""\n`, 'utf8');
 
-writeFileSync(join(targetDir, 'backend/service.py'), `"""Worker methods for ${moduleId}. Data stays inside OPENDESK_MODULE_DATA_DIR."""
+writeFileSync(join(backendDir, 'service.py'), `"""Worker methods for ${moduleId}. Data stays inside OPENDESK_MODULE_DATA_DIR."""
 from __future__ import annotations
 
 import os
@@ -189,10 +253,11 @@ def register(registry: MethodRegistry) -> None:
     registry.register('${methodPrefix}.state.save', state_save)
 `, 'utf8');
 
-writeFileSync(join(targetDir, 'tests/test_service.py'), `import tempfile
+const pyImport = isExternal ? `${folder}.service` : `apps.features.${folder}.backend.service`;
+writeFileSync(join(testsDir, 'test_service.py'), `import tempfile
 import unittest
 from pathlib import Path
-from apps.features.${folder}.backend.service import PluginStore
+from ${pyImport} import PluginStore
 
 
 class PluginStoreTests(unittest.TestCase):
@@ -200,19 +265,21 @@ class PluginStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PluginStore(Path(tmp))
             self.assertEqual(store.get()['note'], '')
-            saved = store.save('hello opendesk')
+            saved = store.save('hello mokudesk')
             self.assertEqual(saved['schemaVersion'], 1)
-            self.assertEqual(store.get()['note'], 'hello opendesk')
+            self.assertEqual(store.get()['note'], 'hello mokudesk')
 
 
 if __name__ == '__main__':
     unittest.main()
 `, 'utf8');
 
-console.log(`已创建插件脚手架：apps/features/${folder}`);
-console.log('\n下一步（将模块登记到构建清单后即可打包 .ndpkg）：');
-console.log(`1. 在 scripts/distribution.mjs 的 MODULE_DEFINITIONS 加入：`);
-console.log(`   '${moduleId}': Object.freeze({ folder: '${folder}', backend: 'apps.features.${folder}.backend.service', marker: '${moduleId}', testFixture: false }),`);
-console.log(`2. 在 config/distribution.json 的 publicModules 加入 "${moduleId}"`);
-console.log(`3. 构建页签包：npm run build:module -- ${moduleId}`);
-console.log(`4. 检查边界与类型：npm run test:architecture && npm run typecheck`);
+console.log(`已创建插件脚手架：${targetDir}（type=${pluginType}, style=${styleMode}）`);
+console.log('\n下一步（可直接手工执行或交由 manage-mokudesk-plugins / create-opendesk-plugin Skill 编排）：');
+const regArgs = isExternal
+  ? `npm run plugin:ops -- register --id ${moduleId} --source-path plugins/${moduleId}/integrations/opendesk --python-path plugins/${moduleId}/backend --backend ${folder}.service`
+  : `npm run plugin:ops -- register --id ${moduleId}`;
+console.log(`1. 登记构建白名单：${regArgs}`);
+console.log(`2. 检查边界与类型：npm run plugin:ops -- doctor --id ${moduleId}`);
+console.log(`3. 打包 .ndpkg：   npm run plugin:ops -- build --id ${moduleId}`);
+console.log(`4. 导入到本机收件箱：npm run plugin:ops -- import --id ${moduleId}`);

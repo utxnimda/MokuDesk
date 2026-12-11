@@ -2,10 +2,11 @@
 
 `deepseek-harness` 是 MokuDesk 的独立 `hostApi: 2`（`webApp: true`）页签包，用于完整承载 DeepSeek Harness 原生 Web 应用、本地源码仓编译、独立窗口运行与 MokuDesk 跨页签 MCP 操控桥接。
 
-- **独立页签下载**：[DeepSeek Harness 0.5.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.5.3)
+- **独立页签下载**：[DeepSeek Harness 0.6.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.1)
 - **官方上游项目**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
 - **配套增强源码仓**：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
 - **跨页签操控架构**：[DSH × MokuDesk 页签操控链路统一规划](dsh-opendesk-automation-plan.md)
+- **双模式外观与独立窗口**：支持「跟随主框架风格（透出 WebGL2 动态光场 + 深度磨砂 + UE5 扫光按钮）」与「独立控制（含 DSH 原生 / 4 套配色）」实时无刷新切换；独立窗口自动沿用配色并内置右下角悬浮风格切换钮。
 
 App 默认随附清单为空；`deepseek-harness` 属于按需独立构建、导入并启用的独立页签（也包含在 `minimal-dsh` 与 `full` 发行档位中）。
 
