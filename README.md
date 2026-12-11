@@ -95,14 +95,14 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 
 ### 标准化 Skills 与对应脚本
 
-- **新建插件**：[`create-opendesk-plugin`](.cursor/skills/create-opendesk-plugin/SKILL.md)
-  - 手动命令：`npm run plugin:new -- <id> "<名称>" --style host --type internal`
-- **管理与打包**：[`manage-mokudesk-plugins`](.cursor/skills/manage-mokudesk-plugins/SKILL.md)
-  - 手动命令：`npm run plugin:ops -- list | doctor | bump | build | import | export --id <id>`
-- **版本与发版**：[`opendesk-edition-release`](.cursor/skills/opendesk-edition-release/SKILL.md)
-  - 手动命令：`npm run version:prepare -- --file <草稿>`
-- **制作桌宠**：[`create-companion-pet`](.cursor/skills/create-companion-pet/SKILL.md)
-  - 手动方式：通过「桌宠工坊」上传图片或绿幕视频自动抠图注册
+| 行为场景 | Skill 名 | 手动方式 |
+|---|---|---|
+| **新建插件** | [`create-opendesk-plugin`](.cursor/skills/create-opendesk-plugin/SKILL.md) | `npm run plugin:new -- <id> "<名称>"` |
+| **管理与打包** | [`manage-mokudesk-plugins`](.cursor/skills/manage-mokudesk-plugins/SKILL.md) | `npm run plugin:ops -- <动作> --id <id>` |
+| **版本与发版** | [`opendesk-edition-release`](.cursor/skills/opendesk-edition-release/SKILL.md) | `npm run version:prepare -- --file <草稿>` |
+| **制作桌宠** | [`create-companion-pet`](.cursor/skills/create-companion-pet/SKILL.md) | 在「桌宠工坊」页签上传图片或绿幕视频一键注册 |
+
+> `plugin:new` 支持 `--style host|standalone|hybrid` 与 `--type internal|external`；`plugin:ops` 支持 `list / doctor / bump / build / import / export / stage`。
 
 ```powershell
 npm run dev                             # 启动桌面开发模式
