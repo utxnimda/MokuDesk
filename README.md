@@ -66,22 +66,15 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 
 ## 核心模块与特性
 
-- **UE5 虚幻炫光工作台**（[架构与边界](docs/architecture.md) · [通用 AI](docs/shared-ai.md)）
-  - 实时 WebGL2 光场着色器 + 可叠加深度磨砂玻璃，5 款配色一键联动。
-  - 内置 5 款 3D/4D 动态图形（有角色自动避让），支持一键「纯净背景」全屏展示。
-- **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠资源说明](docs/companion-assets.md)）
-  - 内置 3D 星月阿沐（用电脑 / 吃饭循环动图），支持像素级穿透与 `25%–100%` 滑块。
-  - 「桌宠工坊」支持上传单图或绿幕视频自动抠图去溢色，一键注册自定义桌宠。
+- **UE5 虚幻炫光工作台**（[架构](docs/architecture.md) · [通用 AI](docs/shared-ai.md)）
+  - WebGL2 实时光场、深度磨砂玻璃、5 款配色与 5 款 3D/4D 动态图形（含一键纯净背景）。
+- **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠说明](docs/companion-assets.md)）
+  - 内置 3D 阿沐（用电脑 / 吃饭）、透明穿透与 `25%–100%` 滑块；工坊支持单图或视频自动抠图注册。
 - **DeepSeek Harness**（`deepseek-harness` · [使用与源码编译](docs/deepseek-harness.md)）
-  - 支持 npm 预编译包，或直连本地源码仓一键执行依赖安装、构建产物与热开发。
-  - 支持跟随主框架光场或独立风格切换，支持脱离宿主以独立顶层窗口持续运行。
-  - 自动注入跨页签 MCP 桥接，读/导航/写操作分级授权，写操作强制 Rust 逐次审批。
-  - 官方上游（MIT）：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
-  - 衍生增强仓（基于 `0.2.3-alpha.2`）：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
-- **虚拟伙伴**（`virtual-partner` · [虚拟伙伴说明](docs/virtual-partner.md)）
-  - 纯本地 SQLite 三层记忆体（核心人设 / 语义事实 / 情景时间线）。
-  - 自主心跳逛 B 站与 AcFun，支持多层防诱导合规回复，自动整理见闻小册子分享。
-  - 支持未分栏实时进度流，或一键开启「动态分栏（网格模式）」集中浏览互动反馈。
+  - 支持预编译包或本地源码仓编译、风格切换、独立窗口运行与跨页签 MCP 分级审批。
+  - 上游（MIT）：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) · 衍生仓：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
+- **虚拟伙伴**（`virtual-partner` · [使用说明](docs/virtual-partner.md)）
+  - 本地三层记忆体 + 自主逛 B 站 / AcFun + 动态分栏（网格视图）查看互动反馈。
 
 ---
 
@@ -102,12 +95,14 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 
 ### 标准化 Skills 与对应脚本
 
-| 场景 | 对应 Skill | 手动脚本命令（无 AI 亦可复现） |
-|---|---|---|
-| **新建插件** | [`create-opendesk-plugin`](.cursor/skills/create-opendesk-plugin/SKILL.md) | `npm run plugin:new -- <id> "<名称>" --style host --type internal` |
-| **管理与打包** | [`manage-mokudesk-plugins`](.cursor/skills/manage-mokudesk-plugins/SKILL.md) | `npm run plugin:ops -- list \| doctor \| bump \| build \| import \| export --id <id>` |
-| **版本与发版** | [`opendesk-edition-release`](.cursor/skills/opendesk-edition-release/SKILL.md) | `npm run version:prepare -- --file <草稿>` |
-| **制作桌宠** | [`create-companion-pet`](.cursor/skills/create-companion-pet/SKILL.md) | 通过「桌宠工坊」上传图片或绿幕视频自动抠图注册 |
+- **新建插件**：[`create-opendesk-plugin`](.cursor/skills/create-opendesk-plugin/SKILL.md)
+  - 手动命令：`npm run plugin:new -- <id> "<名称>" --style host --type internal`
+- **管理与打包**：[`manage-mokudesk-plugins`](.cursor/skills/manage-mokudesk-plugins/SKILL.md)
+  - 手动命令：`npm run plugin:ops -- list | doctor | bump | build | import | export --id <id>`
+- **版本与发版**：[`opendesk-edition-release`](.cursor/skills/opendesk-edition-release/SKILL.md)
+  - 手动命令：`npm run version:prepare -- --file <草稿>`
+- **制作桌宠**：[`create-companion-pet`](.cursor/skills/create-companion-pet/SKILL.md)
+  - 手动方式：通过「桌宠工坊」上传图片或绿幕视频自动抠图注册
 
 ```powershell
 npm run dev                             # 启动桌面开发模式
