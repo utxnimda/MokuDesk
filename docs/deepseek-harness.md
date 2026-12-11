@@ -3,8 +3,9 @@
 `deepseek-harness` 是 MokuDesk 的独立 `hostApi: 2`（`webApp: true`）页签包，用于完整承载 DeepSeek Harness 原生 Web 应用、本地源码仓编译、独立窗口运行与 MokuDesk 跨页签 MCP 操控桥接。
 
 - **独立页签下载**：[DeepSeek Harness 0.6.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.1)
-- **官方上游项目**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
-- **配套增强源码仓**：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
+- **官方上游项目（MIT License）**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
+- **配套衍生增强源码仓（基于上游 `0.2.3-alpha.2`）**：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
+- **第三方声明**：本页签仅提供本地启动、反向代理、样式注入与 MCP 桥接封装，不打包再分发 `@deepseek-ai/dsh` 源码或二进制，亦非 DeepSeek AI 官方项目。
 - **跨页签操控架构**：[DSH × MokuDesk 页签操控链路统一规划](dsh-opendesk-automation-plan.md)
 - **双模式外观与独立窗口**：支持「跟随主框架风格（透出 WebGL2 动态光场 + 深度磨砂 + UE5 扫光按钮）」与「独立控制（含 DSH 原生 / 4 套配色）」实时无刷新切换；独立窗口自动沿用配色并内置右下角悬浮风格切换钮。
 
@@ -14,7 +15,7 @@ App 默认随附清单为空；`deepseek-harness` 属于按需独立构建、导
 
 ## 快速上手：安装、打开与设置
 
-1. **导入并启用页签**：在 MokuDesk 进入「功能管理 → 导入 .ndpkg」导入 `deepseek-harness-0.5.3.ndpkg`（或放入 `%AppData%\net.nimda.opendesk\module-packages\inbox\` 经自动扫描弹窗一键安装），启用后点击顶部「DeepSeek Harness」打开页签。
+1. **导入并启用页签**：在 MokuDesk 进入「功能管理 → 导入 .ndpkg」导入 `deepseek-harness-0.6.1.ndpkg`（或放入 `%AppData%\net.nimda.opendesk\module-packages\inbox\` 经自动扫描弹窗一键安装），启用后点击顶部「DeepSeek Harness」打开页签。
 2. **安装运行环境（二选一）**：
    - **预编译包方式**：需本机已安装 Node.js `>= 24.9.0`。在页签「DeepSeek Harness 运行环境」卡片点击 **「安装 `@deepseek-ai/dsh` 到插件数据目录」**（仅安装到模块隔离数据目录，不修改全局环境），完成后点击 **「启动 DeepSeek Harness」**。
    - **本地源码仓方式**：在设置卡片将「DSH 程序来源」切为 **本地源码仓 / 自定义入口** 并填入克隆路径（详见下文）。
