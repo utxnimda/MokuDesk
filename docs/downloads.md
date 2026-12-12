@@ -3,7 +3,7 @@
 最新稳定宿主为 **[MokuDesk v1.2.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.2.0)**（`2026-12-11`）。
 
 - 宿主安装包与便携包默认不随附业务页签，请按需下载下方 `.ndpkg` 插件导入启用。
-- 全部 5 个 Release 的 21 个远端附件均已复核字节大小与 SHA-256。
+- 2026-12-13 发布的作品管理器 0.9.2 与虚拟伙伴 1.10.1 共 8 个附件均已从 GitHub 重新下载，字节大小和 SHA-256 与发布清单一致。
 
 ---
 
@@ -23,14 +23,16 @@
 
 | 模块 | 最新版本 | 下载链接 | 契约 | 使用说明 |
 |---|---|---|---|---|
-| **虚拟伙伴** (`virtual-partner`) | [1.9.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.9.0) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.9.0/virtual-partner-1.9.0.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.9.0/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` | [虚拟伙伴](virtual-partner.md) |
+| **作品管理器** (`nimda-workspace`) | [0.9.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.9.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.9.2/nimda-workspace-0.9.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.9.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
+| **虚拟伙伴** (`virtual-partner`) | [1.10.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.10.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.10.1/virtual-partner-1.10.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.10.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` | [虚拟伙伴](virtual-partner.md) |
 | **桌宠工坊** (`companion-studio`) | [0.3.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fcompanion-studio%2Fv0.3.0) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.3.0/companion-studio-0.3.0.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.3.0/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [桌宠资源](companion-assets.md) |
 | **DeepSeek Harness** (`deepseek-harness`) | [0.6.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.1/deepseek-harness-0.6.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [DSH 说明](deepseek-harness.md) |
 | **UE 启动器** (`ue-launcher`) | [0.2.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fue-launcher%2Fv0.2.0) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fue-launcher%2Fv0.2.0/ue-launcher-0.2.0.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fue-launcher%2Fv0.2.0/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [UE 启动器](../plugins/ue-launcher/README.md) |
 
 ### 独立插件包 SHA-256
 
-- `virtual-partner-1.9.0.ndpkg`（`11,106,794 B`）：`7468b8e96ecaa98e626e94fc9398d83d45c4c492aa9d2c4ef1b92109a98e3e89`
+- `nimda-workspace-0.9.2.ndpkg`（`24,828,712 B`） · `e70b35ff10a37ef61fd32ec2f29cb8a1095934c5deea80a5b4fa57c5b818f511`
+- `virtual-partner-1.10.1.ndpkg`（`11,247,526 B`） · `ae8096736dd39ab2da81c9f3f0ebba36a163598ea64da496a3b5a5c04926d7cf`
 - `companion-studio-0.3.0.ndpkg`（`16,131,699 B`）：`2f913e5aa146fafbc1c742007c561914639a2505f7d3964fe96525408482d39d`
 - `deepseek-harness-0.6.1.ndpkg`（`15,093,816 B`）：`ed5de1cd92f7d63ca920fb4ce812fb5b48166e0047fb6c6377b97a9720ac9b9e`
 - `ue-launcher-0.2.0.ndpkg`（`9,487,091 B`）：`a427db7e2b384702f653c8c098e2505cfabc090a1bbc435a913c176fe8d5f8da`
@@ -39,5 +41,5 @@
 
 ## 3. 本地按需自建
 
-- **作品管理器**（`nimda-workspace` `0.4.0`）：执行 `npm run build:module -- nimda-workspace`。
+- 使用 `npm run build:module -- <模块 ID>` 构建单个插件。作品管理器的依赖准备步骤见[构建说明](media-manager.md#结构与构建)。
 - **多档位组合打包**：执行 `npm run build:edition:minimal`、`minimal-dsh` 或 `full`。
