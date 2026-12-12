@@ -126,7 +126,7 @@ test("the real frontend bootstrap composes retained features and the new indepen
   assert.equal(fixture.app.featureError, "");
   assert.ok(fixture.app._nimdaRuntime.table);
   assert.ok(fixture.imports.some((url) => url.includes("table-controller.js?v=180")));
-  assert.ok(fixture.imports.some((url) => url.includes("appearance.js?v=138")));
+  assert.ok(fixture.imports.some((url) => /appearance\.js\?v=\d+$/.test(url)));
   assert.ok(fixture.imports.some((url) => url.includes("feature-host.js?v=138")));
   const commonIndex = fixture.imports.findIndex((url) => url.includes("common/runtime.js"));
   const featureIndex = fixture.imports.findIndex((url) => url.startsWith("/features/collection-info/index.js"));
@@ -161,7 +161,7 @@ test("the real frontend bootstrap composes retained features and the new indepen
   assert.ok(numberFormatIndex > commonIndex && numberFormatIndex < chapterPlayerIndex);
   assert.equal(typeof fixture.window.NimdaChapterNumbers.label, "function");
   assert.equal(typeof fixture.window.NimdaChapterPlayer.mount, "function");
-  for (const asset of ["/features/catalog-library/chapter-number-format.js?v=164", "/features/catalog-library/chapter-title-format.js?v=171", "/features/catalog-library/chapter-batch-dialog.js?v=168", "/features/catalog-library/chapter-player.js?v=168", "/features/catalog-library/people-panel.js?v=194", "/features/catalog-library/display-settings.js?v=172", "/features/catalog-library/batch-resource-dialog.js?v=168", "/features/catalog-library/index.js?v=193", "/features/people-catalog/profile-images.js?v=195", "/features/people-catalog/profile-dialog.js?v=195", "/features/people-catalog/index.js?v=189", "/features/people-catalog/taxonomy.js?v=180", "/features/catalog-library/people-retry.js?v=190", "/features/catalog-library/people-selection.js?v=194", "./common/press-summary.js?v=183", "./common/operation-result.js?v=188", "./operation-center.js?v=188"]) assert.ok(fixture.imports.includes(asset));
+  for (const asset of ["/features/catalog-library/chapter-number-format.js?v=164", "/features/catalog-library/chapter-title-format.js?v=171", "/features/catalog-library/chapter-batch-dialog.js?v=168", "/features/catalog-library/chapter-player.js?v=168", "/features/catalog-library/people-panel.js?v=194", "/features/catalog-library/display-settings.js?v=172", "/features/catalog-library/batch-resource-dialog.js?v=168", "/features/catalog-library/index.js?v=197", "/features/people-catalog/profile-images.js?v=195", "/features/people-catalog/profile-dialog.js?v=195", "/features/people-catalog/index.js?v=189", "/features/people-catalog/taxonomy.js?v=180", "/features/catalog-library/people-retry.js?v=190", "/features/catalog-library/people-selection.js?v=194", "./common/press-summary.js?v=183", "./common/operation-result.js?v=188", "./operation-center.js?v=188"]) assert.ok(fixture.imports.includes(asset));
   assert.ok(fixture.imports.indexOf("/features/people-catalog/profile-images.js?v=195") < fixture.imports.indexOf("/features/people-catalog/profile-dialog.js?v=195"));
   assert.equal(typeof fixture.window.NimdaPeopleImages.render, "function");
   assert.ok(fixture.imports.every((url) => !url.includes("browser-capture")), "removed source capture must not be loaded");

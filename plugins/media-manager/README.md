@@ -1,6 +1,6 @@
 # 作品管理器
 
-原 Nimda 应用作为 MokuDesk 的独立页签继续维护。作品库、人物资料、作品数据、收集情况和目录整理功能保留原界面与业务实现。显示名称统一为「作品管理器」；稳定模块 ID 为 `nimda-workspace`，当前正式页签版本为 `0.3.1`，`hostApi=2`、`dataSchema=1`。
+作品管理器（原 Nimda）可独立运行，也可作为 MokuDesk 页签浏览作品、编辑人物资料、查看收集情况和整理目录。模块 ID 为 `nimda-workspace`，源码版本见[页签 manifest](integrations/opendesk/manifest.json)，使用 `hostApi=2`、`dataSchema=1`。
 
 [下载正式页签 0.3.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.3.1)；按需在 MokuDesk「功能管理」导入。此 Release 不含真实资料或带本机工作区配置的独立 EXE ZIP。
 
@@ -17,18 +17,22 @@ MokuDesk/
     defaults/config/            可公开的空配置模板
     integrations/opendesk/      页签包装、worker、认证与打包入口
     scripts/ packaging/         独立应用启动、测试和构建
-  workspaces/media-manager/      SVN 工作区：真实 config、data、历史档案
   runtime/                      宿主管理的本地运行信息，不进入 Git
   .venvs/media-manager/           构建/开发 Python，不进入 Git
   dist/modules/nimda-workspace/ 页签包、manifest、SHA256SUMS，不进入 Git
   dist/plugins/media-manager/   可选独立桌面包，不进入 Git
+
+<外部数据工作区>/                独立的本地 Git 工作树
+  config/                       作品管理器配置
+  data/                         作品、人物和收集资料
+  legacy-documents/             历史维护记录
 ```
 
-Git 管理程序、测试、空模板、版本 manifest 和公共说明。当前 SVN 数据独立位于 Manager/MokuDesk/media-manager，本地仍使用 workspaces/media-manager；后续插件在 MokuDesk 下使用各自的数据目录。SVN 管理用户选择纳入版本控制的作品数据、正式配置及历史记录；缓存、日志、浏览器资料和备份是否纳入 SVN 由工作区策略决定。`providers.local.yaml` 等访问凭据同时排除 Git 和 SVN，本地使用环境变量或明确的私密文件。
+MokuDesk 源码仓管理程序、测试、空模板、版本 manifest 和公共说明。把独立的数据工作树放在源码仓外，页签和独立程序连接同一个工作树。数据仓自己的忽略规则管理缓存、日志及本机私密文件。`providers.local.yaml` 等访问凭据仅保存在本机。
 
 `MEDIA_MANAGER_APPLICATION_ROOT` 指向本目录，`MEDIA_MANAGER_WORKSPACE_ROOT` 指向外部工作区。配置中的相对数据路径从工作区解析，不依赖启动目录。现有媒体库等外部绝对路径保持原值；移动代码不移动媒体或生成新的快捷方式。
 
-HTTP 路由由 `apps/composition/backend/media_manager_app/application.py` 统一装配。旧 `work_catalog_yaml.jp_tv.browse_app` 是兼容转发，保留旧 CLI 和测试导入；新的宿主入口直接使用组合层。原前端在独立文档中运行，MokuDesk 不操作业务 DOM 或注入宿主主题。
+HTTP 路由由 `apps/composition/backend/media_manager_app/application.py` 统一装配。旧 `work_catalog_yaml.jp_tv.browse_app` 保留旧 CLI 和测试导入。前端在独立文档中运行，由作品管理器负责渲染；宿主通过模块 SDK 提供外观，页签和弹窗可跟随宿主或选择自己的配色。独立 EXE 使用作品管理器自己的配色。
 
 ## 开发环境与空工作区
 
@@ -40,11 +44,9 @@ python -m venv .venvs/media-manager
 & ./.venvs/media-manager/Scripts/python.exe -m pip install --no-deps ./plugins/media-manager/apps/framework/backend
 ```
 
-已有数据使用迁移后的 `workspaces/media-manager`，不执行初始化。只有创建新的空工作区时运行：
+已有作品库可以直接连接其数据工作树。需要创建空工作区时，向初始化脚本传入新目录的绝对路径。
 
 ```powershell
-& ./plugins/media-manager/scripts/init-workspace.ps1
-# 或者指定另一个全新目录：
 & ./plugins/media-manager/scripts/init-workspace.ps1 -WorkspaceRoot 'E:\Workspaces\new-catalog'
 ```
 
@@ -55,15 +57,21 @@ python -m venv .venvs/media-manager
 本机独立启动快捷方式位于本插件目录的 `作品管理器.lnk`，指向已构建的独立程序；它由 Git 忽略，不放在 MokuDesk 根目录。页签内的嵌入与弹出入口保持原用法。
 
 ```powershell
-# 默认 .venvs/media-manager 和 workspaces/media-manager
-& ./plugins/media-manager/scripts/run-desktop.ps1
-# 显式选择另一个工作区；Python 也可用 -Python 指定
+# 示例路径请替换为实际数据工作树。Python 可用 -Python 指定。
 & ./plugins/media-manager/scripts/run-desktop.ps1 -WorkspaceRoot 'E:\Workspaces\catalog'
 # 本地浏览器开发入口
-& ./plugins/media-manager/scripts/run.ps1 -Port 8765
+& ./plugins/media-manager/scripts/run.ps1 -WorkspaceRoot 'E:\Workspaces\catalog' -Port 8765
 ```
 
 MokuDesk 使用已构建、导入并启用的 `nimda-workspace` 包。首次连接填写外部工作区绝对路径；切换工作区需要先停用并重新启用模块。包内不附用户数据库，运行包不要求安装 Python。宿主连接设置通过 `OPENDESK_MODULE_DATA_DIR` 管理，详见[接入说明](integrations/opendesk/README.md)。
+
+## 用 AI 建档与登记收集版本
+
+作品管理器 0.9.2 提供建档、登记版本和目录归档三个技能。用 `$media-intake` 可以从一个发布目录识别作品、核对已有版本和磁盘、逐版选择压制组，再预览归档及快捷方式。可选择保留原件继续做种。MokuDesk 的 DSH 从启用的页签读取技能，Codex 使用工程提供的 `media-manager` stdio MCP 配置和同一份技能。工作区选择、示例指令及其他 Agent 的接入方法见[使用说明](AI-WORKFLOWS.md#开始使用)。
+
+AI 归档预览列出拟新增的库项。用户未明确指定的新增项先询问，确认后再执行。BD Box 共通特典随正片保留，不单独登记收集。
+
+遇到英文原名和对应的片假名音译，技能先询问采用哪种写法。单版本作品可按明确选择同步更新库名、标准目录和受管快捷方式。音乐整包仅暂存到指定视频版本的 CD 分类，保留原件，不登记新收集。
 
 ## 构建与版本
 
@@ -82,7 +90,7 @@ npm run build:module -- media-manager
 ## 验证
 
 ```powershell
-# 完整回归：自动建立临时空工作区，并包含 MokuDesk 适配器；不读取 SVN 业务库
+# 完整回归在临时空工作区运行，包含 MokuDesk 适配器
 & ./plugins/media-manager/scripts/test.ps1
 # 只重跑适配器，不启动真实工作区
 $env:MEDIA_MANAGER_TEST_APPLICATION_ROOT = (Resolve-Path ./plugins/media-manager).Path

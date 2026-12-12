@@ -14,6 +14,7 @@ from collection_detail.payload import build_collectioned_ordered
 from collection_detail.work_detail import raw_work_records
 from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml_string
 from test_jp_tv_link_index import _settings, _catalog_yaml_mapped
+from test_press_group_edits import temporary_media_groups
 
 
 def attribute(record: dict, kind: str) -> dict:
@@ -21,6 +22,10 @@ def attribute(record: dict, kind: str) -> dict:
 
 
 class CatalogEditServiceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(temporary_media_groups())
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

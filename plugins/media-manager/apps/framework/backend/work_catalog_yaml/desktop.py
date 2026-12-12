@@ -415,10 +415,11 @@ def _show_information(title: str, message: str) -> None:
     print(f"{title}: {message}")
 
 
-def _load_application() -> Any:
-    from work_catalog_yaml.jp_tv.browse_app import app
+def _load_application(workspace: Path) -> Any:
+    from media_manager_app.application import build_jp_tv_browse_app
 
-    return app
+    return build_jp_tv_browse_app(operation_log_root=workspace / "data/framework/logs/operations",
+                                  tool_workspace=workspace)
 
 
 def _desktop_storage_path() -> Path:
@@ -460,7 +461,7 @@ def run_desktop(
     server: DesktopServer | None = None
     runtime_path: Path | None = None
     try:
-        server = DesktopServer(_load_application(), preferred_port=preferred_port)
+        server = DesktopServer(_load_application(shared_workspace), preferred_port=preferred_port)
         server.start()
         atexit.register(server.stop)
         runtime_path = _write_runtime_state(shared_workspace, server)

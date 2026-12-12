@@ -10,14 +10,14 @@ const html = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
 
 test("shared control tokens are loaded after all feature styles and opt in on the app body", () => {
   const styles = [...html.matchAll(/href="([^"]+\.css\?v=\d+)"/g)].map(match => match[1]);
-  assert.equal(styles.at(-1), "./styles/controls.css?v=168");
+  assert.equal(styles.at(-1), "./styles/controls.css?v=197");
   assert.match(html, /<body class="nimda-ui">/);
   for (const token of ["--ui-control-height", "--ui-control-padding", "--ui-control-font-size", "--ui-radius", "--ui-action-border", "--ui-active-bg", "--ui-hover-bg", "--ui-active-border"]) assert.ok(css.includes(token));
   assert.match(css, /--ui-control-height:\s*30px/);
 });
 
 test("ordinary commands have a quiet outline without changing compact geometry", () => {
-  assert.match(css, /--ui-action-border: color-mix\(in srgb, var\(--muted\) 40%, var\(--panel\)\)/);
+  assert.match(css, /--ui-action-border: var\(--control-border, color-mix\(in srgb, var\(--muted\) 40%, var\(--panel\)\)\)/);
   assert.match(css, /border: 1px solid var\(--ui-action-border\)/);
   assert.match(css, /body\.nimda-ui \.app-tab \{ border: 1px solid var\(--ui-action-border\)/);
   assert.match(css, /button\.sheet-edit-trigger \{ box-shadow: inset 0 0 0 1px var\(--ui-action-border\)/);
@@ -29,14 +29,14 @@ test("selected state is not hover or action primary state and works with theme t
   for (const marker of ['aria-pressed="true"', 'aria-selected="true"', 'aria-current="page"', 'data-filter-active="true"']) assert.ok(css.includes(marker));
   assert.match(css, /border-color:\s*var\(--ui-active-border\)/);
   assert.match(css, /background-color:\s*var\(--ui-active-bg\)/);
-  assert.match(css, /\.is-primary, \.ui-primary, \.organizer-primary-action\)[\s\S]*?background-color:\s*transparent/);
+  assert.match(css, /\.is-primary, \.ui-primary, \.organizer-primary-action\) \{[^}]*color: var\(--on-accent, var\(--btn-on-accent\)\);[^}]*background: var\(--ui-accent-ink\);/);
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, "control palettes must follow current theme, not hardcoded colors");
 });
 
 test("shared forms and exceptional controls preserve their feature contract", () => {
   assert.match(css, /select, textarea\):not\(:where\(table\.sheet \*, \[data-ui-custom\], \.organizer-json-editor\)\)[\s\S]*?padding: var\(--ui-control-padding\)/);
   assert.match(css, /\.library-pagination button\[aria-current="page"\]:disabled \{ opacity: 1/);
-  assert.match(css, /\.library-maintenance\[open\] > \.library-button \{ background: var\(--panel\)/);
+  assert.match(css, /\.library-maintenance\[open\] > \.library-button \{ background: var\(--select-option-bg\)/);
   assert.match(css, /\.collection-record-delete\):hover:not\(:where\(:disabled, \[aria-disabled="true"\]\)\)/);
   assert.match(css, /pointer: coarse[\s\S]*?\.organizer-child-name, \.library-card-link/);
   assert.match(css, /:hover:not\(:where\(:disabled, \[aria-disabled="true"\]\)\)/, "disabled guards must not increase ordinary hover specificity above danger hover");

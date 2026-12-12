@@ -15,13 +15,16 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from work_catalog_yaml.layout import feature_data_root, workspace_root
-from work_catalog_yaml.persistence import atomic_write_bytes
-from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml
+from work_catalog_yaml.persistence import FileWrite, commit_file_writes, directory_write_transaction, history_snapshot_name
+from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml, load_yaml_string
 
 
 _NOTE_RELATIVE_PATH = Path("data/source/Animation/Note.h")
 _REGISTRY_RELATIVE_PATH = Path("db/groups.yaml")
 _CODE_RE = re.compile(r"^[A-Z0-9]{1,16}$")
+_SECTIONS = {"release": "release_groups", "translation": "translation_groups",
+             "combination": "combinations", "catalog-only": "catalog_only_groups"}
+_JOINT = re.compile(r"\s*[+&×]\s*")
 _DEFINITION_RE = re.compile(r"^([A-Z0-9]+)(?:\s*-\s*(.*))?$")
 _COMBINATION_RE = re.compile(r"^([A-Z0-9]+)\s*=\s*(.+)$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T")
@@ -44,7 +47,7 @@ def default_media_group_note_path() -> Path:
 
 
 def default_media_group_registry_path() -> Path:
-    return (feature_data_root("media-group-registry") / _REGISTRY_RELATIVE_PATH).resolve()
+    return feature_data_root("media-group-registry") / _REGISTRY_RELATIVE_PATH
 
 
 def default_collection_catalog_root() -> Path:
@@ -337,10 +340,10 @@ def build_media_group_registry(
 
 
 def _validate_group_code(code: Any, *, label: str) -> str:
-    value = _clean_text(code).upper()
-    if not _CODE_RE.fullmatch(value):
+    value = unicodedata.normalize("NFKC", _clean_text(code))
+    if not value.isascii() or not _CODE_RE.fullmatch(value.upper()):
         raise ValueError(f"{label} has invalid code: {code!r}")
-    return value
+    return value.upper()
 
 
 def validate_media_group_registry(raw: Any) -> dict[str, Any]:
@@ -411,17 +414,236 @@ def load_media_group_registry(path: str | Path | None = None) -> dict[str, Any]:
     return validate_media_group_registry(load_yaml(registry_path))
 
 
+def _group_label(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+class _GroupIndex:
+    """Keep historical ambiguous labels readable without guessing their owner."""
+
+    def __init__(self, raw: dict[str, Any]):
+        self.kinds: dict[str, str] = {}
+        self.labels: dict[str, set[str]] = {}
+        self.joint: dict[frozenset[str], set[str]] = {}
+        for kind, section in _SECTIONS.items():
+            for row in raw[section]:
+                code = _validate_group_code(row["code"], label=section)
+                self.kinds[code] = kind
+                for name in (code, *row.get("names", []), *row.get("aliases", [])):
+                    if name:
+                        self.labels.setdefault(_group_label(str(name)), set()).add(code)
+                if kind == "combination":
+                    members = frozenset(_validate_group_code(v, label=code) for v in row["members"])
+                    self.joint.setdefault(members, set()).add(code)
+
+    def resolve(self, value: str, *, atomic: bool = False) -> str:
+        label = _group_label(value)
+        hits = self.labels.get(label)
+        if not hits and not atomic and _JOINT.search(label):
+            members = self.members(_JOINT.split(label))
+            hits = self.joint.get(frozenset(members))
+        if not hits:
+            raise ValueError(f"组名或简称「{value}」未登记，请先核对简称表并确认新增")
+        if len(hits) != 1:
+            raise ValueError(f"组名「{value}」有歧义，请指定简称：{'、'.join(sorted(hits))}")
+        code, = hits
+        if self.kinds[code] == "catalog-only":
+            raise ValueError(f"「{code}」仅见于历史收集记录，尚未在简称表确认")
+        if atomic and self.kinds[code] == "combination":
+            raise ValueError(f"联合组不能作为其他联合组的成员：{code}")
+        return code
+
+    def members(self, values: list[str]) -> list[str]:
+        if not 2 <= len(values) <= 4:
+            raise ValueError("联合组需要 2 至 4 个已登记成员")
+        codes = [self.resolve(value, atomic=True) for value in values]
+        if len(set(codes)) != len(codes):
+            raise ValueError("联合组不能包含重复成员")
+        return codes
+
+
+def resolve_press_group(value: str | None, path: str | Path | None = None) -> str:
+    """Resolve an explicit choice for a new catalog value. Never infer a new code."""
+    if value is not None and not isinstance(value, str):
+        raise ValueError("组名或简称必须为文本")
+    group = normalize_press_group(value)
+    if not group:
+        return ""
+    try:
+        registry = load_media_group_registry(path)
+    except FileNotFoundError as exc:
+        raise ValueError("尚无组简称表，请先确认并登记首个组") from exc
+    return _GroupIndex(registry).resolve(group)
+
+
+def _read_registry_for_edit(path: str | Path | None) -> tuple[Path, bytes | None, dict[str, Any]]:
+    target = Path(path or default_media_group_registry_path()).expanduser()
+    if not target.is_absolute() or target.is_symlink():
+        raise ValueError("组简称表必须是普通文件的绝对路径")
+    if target.exists():
+        previous = target.read_bytes()
+        return target, previous, validate_media_group_registry(load_yaml_string(previous.decode("utf-8")))
+    if path is None and default_media_group_note_path().is_file():
+        raw = build_media_group_registry()
+    else:
+        raw = {"version": 1, **{key: [] for key in _SECTIONS.values()}, "press_group_codes": [],
+               "rules": {"combination_member_limit": 4, "catalog_storage_field": "press_group"}}
+    return target, None, validate_media_group_registry(raw)
+
+
+def _registration_text(value: str) -> str:
+    if (not isinstance(value, str) or not normalize_press_group(value) or len(value) > 120
+            or any(unicodedata.category(c) in ("Cc", "Cf") for c in value)):
+        raise ValueError("请提供有效的组名、别名或成员，最长 120 个字符")
+    return value.strip()
+
+
+def _catalog_placeholder(raw, code):
+    for row in raw["catalog_only_groups"]:
+        if _validate_group_code(row["code"], label="catalog-only") == code:
+            if row.get("names") or row.get("aliases") or row.get("kind") != "catalog-only":
+                raise ValueError("历史组已有名称、别名或其他角色，请先核对原记录")
+            return row
+    raise ValueError("找不到待确认的历史简称，请重新核对简称表")
+
+
+def _registration(raw, previous, name, code, kind, aliases, members, *, confirm_catalog=False):
+    if kind not in ("release", "translation", "combination"):
+        raise ValueError("请选择压制组、字幕组或联合组")
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9]{1,16}", unicodedata.normalize("NFKC", code).strip(" ")):
+        raise ValueError("组简称只能包含 1 至 16 个英文字母或数字")
+    code = _validate_group_code(code, label="组简称")
+    name = _registration_text(name)
+    if not isinstance(aliases, (tuple, list)) or not isinstance(members, (tuple, list)):
+        raise ValueError("组别名和联合组成员须为数组")
+    aliases = [_registration_text(value) for value in aliases]
+    members = [_registration_text(value) for value in members]
+    if type(confirm_catalog) is not bool:
+        raise ValueError("确认历史简称需要明确的布尔值")
+    if confirm_catalog:
+        if (kind not in ("release", "translation") or aliases or members
+                or _validate_group_code(name, label="历史组名") != code):
+            raise ValueError("确认历史简称只能用原码作为同名压制组或字幕组，不可追加别名或成员")
+        _catalog_placeholder(raw, code)
+        name = code
+    index = _GroupIndex(raw)
+    if kind == "combination":
+        members = index.members(members)
+    elif members:
+        raise ValueError("只有联合组可以指定成员")
+    labels = [code, name, *aliases]
+    keys = [_group_label(label) for label in labels]
+    if len(set(keys)) != len(set(keys[:2])) + len(aliases):
+        raise ValueError("组别名重复或与组名、简称相同")
+    existing = index.kinds.get(code) == kind
+    for label, key in zip(labels, keys):
+        owners = index.labels.get(key, set())
+        if owners and (not (existing or confirm_catalog) or owners != {code}):
+            raise ValueError(f"简称、组名或别名「{label}」已被占用：{'、'.join(sorted(owners))}")
+        if existing and not owners:
+            raise ValueError(f"简称 {code} 已登记，不能直接覆盖原组名或别名")
+        if _JOINT.search(key):
+            if not members or set(index.members(_JOINT.split(key))) != set(members):
+                raise ValueError("组名或别名包含联合组分隔符，请核对成员并按联合组登记")
+    if members:
+        registered = index.joint.get(frozenset(members), set())
+        if registered != ({code} if existing else set()):
+            raise ValueError("联合组成员已登记或与原组不一致，请核对简称：" + "、".join(sorted(registered)))
+    title = {"release": "压制组", "translation": "字幕组", "combination": "联合组"}[kind]
+    action = "已登记" if existing else "初始化组简称表并新增" if previous is None else "新增"
+    summary = f"{action}{title}「{name}」简称 {code}"
+    if confirm_catalog:
+        summary = f"确认历史简称 {code} 为正式{title}「{code}」，保留原收集记录"
+    if aliases:
+        summary += "，别名 " + "、".join(aliases)
+    if members:
+        summary += "，成员 " + " + ".join(members)
+    if len(summary) > 320:
+        raise ValueError("登记确认摘要过长，请缩短组名或别名")
+    # A legacy Note.h import generates a timestamp on every read. Bind only the stable content.
+    snapshot = previous if previous is not None else dump_yaml_string(
+        {k: v for k, v in raw.items() if k != "generated_at"}).encode("utf-8")
+    return {"status": "existing" if existing else "ready", "code": code, "name": name,
+            "aliases": aliases, "members": members, "kind": kind, "summary": summary,
+            **({"confirm_catalog": True} if confirm_catalog else {}),
+            "registry_sha256": hashlib.sha256(snapshot).hexdigest()}
+
+
+def preview_add_media_group(name: str, code: str, *, kind: str = "release", aliases=(), members=(),
+                            confirm_catalog: bool = False, path: str | Path | None = None) -> dict[str, Any]:
+    """Read-only registration preview, including first use in an empty workspace."""
+    _, previous, raw = _read_registry_for_edit(path)
+    return _registration(raw, previous, name, code, kind, aliases, members, confirm_catalog=confirm_catalog)
+
+
+def _write_registry(target: Path, previous: bytes | None, raw: dict[str, Any]) -> None:
+    text = dump_yaml_string(validate_media_group_registry(raw))
+    if previous and b"\r\n" in previous:
+        text = text.replace("\n", "\r\n")
+    history = target.parent.parent / "history" if target.parent.name == "db" else target.parent / "history"
+    commit_file_writes([FileWrite(target, text.encode("utf-8"), previous, history / history_snapshot_name(target))])
+
+
+def apply_add_media_group(plan: dict[str, Any], *, summary: str,
+                          path: str | Path | None = None) -> dict[str, Any]:
+    """Recheck the session-owned preview under the registry lock before saving."""
+    if not isinstance(plan, dict) or not summary or summary != plan.get("summary"):
+        raise ValueError("简称登记摘要未确认或不匹配，请重新预览")
+    target, previous, raw = _read_registry_for_edit(path)
+    confirm_catalog = plan.get("confirm_catalog", False)
+    if _registration(raw, previous, *(plan.get(k) for k in ("name", "code", "kind", "aliases", "members")),
+                     confirm_catalog=confirm_catalog) != plan:
+        raise ValueError("组简称表或登记计划已变化，请重新预览")
+    if plan["status"] == "existing":
+        return dict(plan)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with directory_write_transaction(target.parent):
+        code, kind, members = plan["code"], plan["kind"], plan["members"]
+        row = {}
+        if confirm_catalog:
+            row = _catalog_placeholder(raw, code)
+            raw["catalog_only_groups"].remove(row)
+        else:
+            raw["press_group_codes"].append(code)
+            raw["press_group_codes"].sort()
+        row.update(code=code, kind=kind, names=[plan["name"]], aliases=plan["aliases"])
+        row["sources"] = [*row.get("sources", []), {"kind": "user-confirmed"}]
+        if kind == "release":
+            row["classifier_family"] = code
+        if kind == "combination":
+            index = _GroupIndex(raw)
+            releases = [m for m in members if index.kinds[m] == "release"]
+            translations = [m for m in members if index.kinds[m] == "translation"]
+            family = next((m for m in ("VCB", "JSUM") if m in releases), releases[0] if len(releases) == 1 else "")
+            row.update(members=members, release_groups=releases, translation_groups=translations,
+                       unknown_members=[], classifier_family=family)
+        raw[_SECTIONS[kind]].append(row)
+        stats = raw.setdefault("statistics", {})
+        for section in (*_SECTIONS.values(), "press_group_codes"):
+            stats[section[:-1] + "_count"] = len(raw[section])
+        _write_registry(target, previous, raw)
+    return {**plan, "status": "applied"}
+
+
 def save_media_group_registry(
     *,
     path: str | Path | None = None,
     note_path: str | Path | None = None,
     catalog_root: str | Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    registry_path = Path(path or default_media_group_registry_path()).expanduser().resolve()
+    registry_path = Path(path or default_media_group_registry_path()).expanduser()
     payload = validate_media_group_registry(
         build_media_group_registry(note_path=note_path, catalog_root=catalog_root)
     )
-    atomic_write_bytes(registry_path, dump_yaml_string(payload).encode("utf-8"))
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    with directory_write_transaction(registry_path.parent):
+        previous = registry_path.read_bytes() if registry_path.is_file() else None
+        if previous is not None:
+            current = validate_media_group_registry(load_yaml_string(previous.decode("utf-8")))
+            for section in _SECTIONS.values():
+                if any(row not in payload[section] for row in current[section]):
+                    raise ValueError("重新导入会覆盖既有简称表中的记录，请先核对差异")
+        _write_registry(registry_path, previous, payload)
     return registry_path, payload
 
 
@@ -463,8 +685,10 @@ def media_group_registry_api_payload(path: str | Path | None = None) -> dict[str
 
 
 def media_group_code_known(code: str, path: str | Path | None = None) -> bool:
-    wanted = _clean_text(code).upper()
-    return wanted in {str(item).upper() for item in load_media_group_registry(path)["press_group_codes"]}
+    wanted = normalize_press_group(code).upper()
+    raw = load_media_group_registry(path)
+    return any(_validate_group_code(row["code"], label=section) == wanted
+               for section in ("release_groups", "translation_groups", "combinations") for row in raw[section])
 
 
 def media_group_classifier_family(code: str, path: str | Path | None = None) -> str:
@@ -483,6 +707,9 @@ def media_group_classifier_family(code: str, path: str | Path | None = None) -> 
 
 
 __all__ = [
+    "apply_add_media_group",
+    "preview_add_media_group",
+    "resolve_press_group",
     "normalize_press_group",
     "normalized_press_group",
     "build_media_group_registry",

@@ -4,7 +4,21 @@
 
 ## 使用
 
-需要 MokuDesk 0.16.0 或兼容 hostApi 2 的更新版本。在「功能管理」导入已构建的 `nimda-workspace-0.3.1.ndpkg`，选择并启用。首次打开填写外部工作区的绝对路径，该目录应同时含 `config/` 与 `data/`；主仓默认是 `workspaces/media-manager`。之后点击「弹出窗口」或「嵌入页签」切换。
+在兼容 hostApi 2 的 MokuDesk 中打开「功能管理」，导入已构建的 `nimda-workspace-<版本>.ndpkg`，选择并启用。首次打开填写独立数据工作树的绝对路径，该目录应直接包含 `config/` 与 `data/`。之后点击「弹出窗口」或「嵌入页签」切换。
+
+### 在 DSH 中建档和登记收集版本
+
+作品管理器 0.9.2 通过 `tools.describe` v2 提供 16 个工具。连接数据工作区后，在 DSH 的「设置与日志」中重新请求宿主授权并同步工具。可让 DSH「按日漫整理这个目录，先查 Bangumi 和本地版本，列出可选压制组」。DSH 通过 `get_workflow` 读取随包的 `media-intake`，单独建档或登记版本可读取相应技能。宿主确认框逐次展示写操作的计划 ID 和摘要，确认后进入已有的磁盘任务队列。
+
+AI 归档预览列出拟新增的库项。用户未明确指定的新增项先询问，确认后再执行。BD Box 共通特典随正片保留，不单独登记收集。
+
+遇到英文原名和对应的片假名音译，技能先询问采用哪种写法。单版本作品可按明确选择同步更新库名、标准目录和受管快捷方式。音乐整包仅暂存到指定视频版本的 CD 分类，保留原件，不登记新收集。
+
+工作区尚未连接时，工具调用会提示先配置工作区。作品管理器后台重启、切换版本或计划过期后，需重新预览。技能参数和 Codex 本地接入见[工作流说明](../../AI-WORKFLOWS.md)。
+
+DSH 和本地 stdio MCP 都提供只读的 `get_task`。DSH 首次调用最多等 1 秒，快速完成时直接返回原业务结果。大库检索或已确认的保存还在排队、执行时，会先返回 `{"status":"pending","job_id":"…","instructions":"…"}`。用同一个编号调用 `get_task`，每次最多等 2 秒。收到 `completed` 时读取 `result`，收到 `failed` 时读取 `error.code` 和 `error.message`。查询任务不会重新提交操作。本地 stdio MCP 首次等待 10 秒，每次轮询最多等待 8 秒。
+
+任务回执仅属于当前运行的作品管理器工作区实例。它在内存中最多保留 64 项，每个完成结果最多保留 15 分钟；空间不足时优先回收已领取的结果。遇到过期编号、进程重启或丢失写入回执，应先查找作品核实实际记录。关闭页签时，队列取消尚未开始的操作，已经开始的操作完成后才释放工作区。
 
 0.3.1 从干净源码构建正式包，保留本地 0.3.0。0.3.0 将显示名称统一为作品管理器、英文名称统一为 Media Manager，并修复工作区解析、资料版本校验和关闭/启动失败重试。0.2.0 完成源码并入 MokuDesk（当时显示名为“作品管理工具”）；此前 0.1.1 的复制路径修复继续保留。
 
@@ -23,7 +37,7 @@ $env:OPENDESK_MEDIA_MANAGER_PYTHON = (Resolve-Path .venvs/media-manager/Scripts/
 npm run build:module -- media-manager
 ```
 
-输出版本由 manifest 决定，当前位于 `dist/modules/nimda-workspace/0.3.1/`，包含 `.ndpkg`、`manifest.json` 和 `SHA256SUMS`。底层 `build.mjs` 可用 `--opendesk`、`--project`、`--python`、`--output` 和 `--work` 显式指定输入输出。构建器从 manifest 生成冻结身份，编译原前端资源和后端，并在出包前验证冻结 worker 的身份、HTTP 鉴权和正常关闭。不会安装或激活包，也不会上传或提交 Git。
+输出版本由 manifest 决定，`dist/modules/nimda-workspace/<版本>/` 包含 `.ndpkg`、`manifest.json` 和 `SHA256SUMS`。底层 `build.mjs` 可用 `--opendesk`、`--project`、`--python`、`--output` 和 `--work` 显式指定输入输出。构建器从 manifest 生成冻结身份，编译原前端资源和后端，并在出包前验证冻结 worker 的身份、HTTP 鉴权和正常关闭。
 
 更改内容后提升本目录 manifest 的三段语义版本；同版本已有产物时构建拒绝覆盖。来源元数据从 MokuDesk 主 Git 读取，未提交或无法完整确定来源时如实标记 dirty。公开范围由主仓分发清单决定，不能递归上传本机工作区或运行目录。
 

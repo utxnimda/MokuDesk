@@ -31,6 +31,7 @@ from work_catalog_yaml.jp_tv.browse_settings import (
     load_jp_tv_browse_settings,
 )
 from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml_string
+from test_press_group_edits import temporary_media_groups
 
 
 def _settings(db: Path, *paths: Path) -> JpTvBrowseSettings:
@@ -74,6 +75,10 @@ def _catalog_yaml(*names: str, press_format: str = "A") -> str:
 
 
 class JpTvBrowseEditTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(temporary_media_groups())
+
     def test_invalid_row_save_records_exact_file_record_and_stage_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "DB"
@@ -233,13 +238,12 @@ class JpTvBrowseEditTest(unittest.TestCase):
                     "press_format": "BDRip", "press_group": "VCB", "press_path": "Fixture_BDRip",
                 }],
             }
-            with patch.object(catalog_save, "media_group_code_known", return_value=True):
-                preview = catalog_save.preview_catalog_work_append(draft, settings=_settings(db))
-                self.assertEqual(preview["patch"]["date"], draft["date"])
-                self.assertFalse(Path(preview["target"]).exists())
-                _, receipt = catalog_save.append_catalog_work_from_preview(
-                    draft, settings=_settings(db), expected_before_sha256=preview["before_sha256"],
-                )
+            preview = catalog_save.preview_catalog_work_append(draft, settings=_settings(db))
+            self.assertEqual(preview["patch"]["date"], draft["date"])
+            self.assertFalse(Path(preview["target"]).exists())
+            _, receipt = catalog_save.append_catalog_work_from_preview(
+                draft, settings=_settings(db), expected_before_sha256=preview["before_sha256"],
+            )
             self.assertIsNotNone(receipt)
             raw = load_yaml_string(Path(preview["target"]).read_text(encoding="utf-8"))
             self.assertEqual(raw[0]["attributes"][0]["data"], {
@@ -295,7 +299,7 @@ class JpTvBrowseEditTest(unittest.TestCase):
                     source.write_bytes(original.replace(b"Fixture", b"Changed"))
                 return content
 
-            with patch.object(Path, "read_bytes", new=replace_after_read), patch.object(catalog_save, "media_group_code_known", return_value=True):
+            with patch.object(Path, "read_bytes", new=replace_after_read):
                 preview = catalog_save.preview_catalog_work_append(draft, settings=_settings(db, source))
             self.assertEqual(preview["action"], "already_exists")
             self.assertEqual(preview["before_sha256"], hashlib.sha256(original).hexdigest())

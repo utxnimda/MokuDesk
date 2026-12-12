@@ -109,6 +109,7 @@ const chatRef = ref<InstanceType<typeof ChatWorkspace>>();
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let liveTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
+let bootstrapRequest = 0;
 
 const needsDefaultAvatar = computed(() => {
   const id = snapshot.value?.identity;
@@ -130,13 +131,15 @@ function makeReqId() {
 }
 
 async function loadBootstrap(topicId?: string) {
+  const request = ++bootstrapRequest;
+  const previousTopicId = snapshot.value?.currentTopicId;
   loading.value = true;
   try {
     const next = await props.host.callWorker<BootstrapSnapshot>(
       'partner.bootstrap',
       topicId ? { topicId } : {},
     );
-    if (disposed) return;
+    if (disposed || request !== bootstrapRequest || snapshot.value?.currentTopicId !== previousTopicId) return;
     const prev = snapshot.value;
     if (
       prev
@@ -161,9 +164,9 @@ async function loadBootstrap(topicId?: string) {
       scheduleLiveBehaviorPoll();
     }
   } catch (cause) {
-    if (!disposed) error.value = errorMessage(cause);
+    if (!disposed && request === bootstrapRequest) error.value = errorMessage(cause);
   } finally {
-    if (!disposed) loading.value = false;
+    if (!disposed && request === bootstrapRequest) loading.value = false;
   }
 }
 
@@ -245,12 +248,14 @@ async function createTopic(title: string) {
 
 async function loadEarlier() {
   if (!snapshot.value || !snapshot.value.oldestSeq || loadingEarlier.value) return;
+  const { currentTopicId, oldestSeq } = snapshot.value;
   loadingEarlier.value = true;
   try {
     const page = await props.host.callWorker<{ messages: BootstrapSnapshot['messages']; hasOlder: boolean; oldestSeq: number | null }>(
       'partner.chat.earlier',
-      { topicId: snapshot.value.currentTopicId, beforeSeq: snapshot.value.oldestSeq },
+      { topicId: currentTopicId, beforeSeq: oldestSeq },
     );
+    if (disposed || snapshot.value.currentTopicId !== currentTopicId || snapshot.value.oldestSeq !== oldestSeq) return;
     snapshot.value.messages = [...page.messages, ...snapshot.value.messages];
     snapshot.value.hasOlder = page.hasOlder;
     snapshot.value.oldestSeq = page.oldestSeq;
@@ -319,11 +324,11 @@ async function pollLiveBehavior() {
     snapshot.value.behaviors = res.behaviors;
     if (res.live) {
       scheduleLiveBehaviorPoll();
-    } else if (!chatBusy.value) {
+    } else {
       await loadBootstrap(snapshot.value.currentTopicId);
     }
-  } catch {
-    if (!disposed && snapshot.value) snapshot.value.liveBehavior = null;
+  } catch (cause) {
+    if (!disposed) error.value = errorMessage(cause);
   }
 }
 

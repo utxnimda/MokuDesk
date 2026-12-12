@@ -22,7 +22,7 @@ class YamlCacheTest(unittest.TestCase):
         source = "works:\n  - name: One\n    tags: [a, b]\n"
         with tempfile.TemporaryDirectory() as td, patch.object(yaml_io, "_yaml_reader", wraps=yaml_io._yaml_reader) as reader:
             path = Path(td) / "db.yaml"
-            path.write_text(source, encoding="utf-8")
+            path.write_bytes(source.encode("utf-8"))
             first = yaml_io.load_yaml(path)
             first["works"][0]["tags"].append("changed")
             second = yaml_io.load_yaml_string(source)
@@ -30,6 +30,16 @@ class YamlCacheTest(unittest.TestCase):
             third = yaml_io.load_yaml(path)
         self.assertEqual(reader.call_count, 1)
         self.assertEqual(third, {"works": [{"name": "One", "tags": ["a", "b"]}]})
+
+    def test_crlf_snapshot_and_path_share_parse_and_preserve_scalar_semantics(self) -> None:
+        raw = b'text: |\r\n  first\r\n  second\r\nescaped: "one\\r\\ntwo"\r\n'
+        expected = {"text": "first\nsecond\n", "escaped": "one\r\ntwo"}
+        with tempfile.TemporaryDirectory() as td, patch.object(yaml_io, "_yaml_reader", wraps=yaml_io._yaml_reader) as reader:
+            path = Path(td) / "windows.yaml"
+            path.write_bytes(raw)
+            self.assertEqual(yaml_io.load_yaml(path), expected)
+            self.assertEqual(yaml_io.load_yaml_string(raw.decode("utf-8")), expected)
+            self.assertEqual(reader.call_count, 1)
 
     def test_same_size_same_mtime_edit_is_seen_immediately(self) -> None:
         with tempfile.TemporaryDirectory() as td:

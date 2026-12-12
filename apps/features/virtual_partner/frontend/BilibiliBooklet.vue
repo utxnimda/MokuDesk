@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { BookOpen, ChevronDown, ChevronUp, Copy, ExternalLink, MessagesSquare, Play, ShieldAlert, X } from '@lucide/vue';
+import { ChevronDown, ChevronUp, Copy, ExternalLink, MessagesSquare, Play, ShieldAlert, X } from '@lucide/vue';
 import { errorMessage, type LimitedHost } from '../../../framework/module-sdk/src/index';
 import PartnerReply from './PartnerReply.vue';
 import EvaluationBar from './EvaluationBar.vue';
 import BilibiliActionBar from './BilibiliActionBar.vue';
 import AcfunActionBar from './AcfunActionBar.vue';
+import FeedTagButton from './FeedTagButton.vue';
+import { bookletContentType, bookletTag } from './feedTags';
 import { resolveSourceBadge, type AcfunAccountState, type BilibiliAccountState, type Episode } from './types';
 
 // Gentle serial queue for lazy-fetching legacy video/article thumbnails without bursting Bilibili
@@ -24,10 +26,12 @@ const props = defineProps<{
   expanded?: boolean;
   removable?: boolean;
   displayMode?: 'strip' | 'grid' | 'row';
+  tagSelected: boolean;
 }>();
 
 const emit = defineEmits<{
   toggle: [];
+  filterTag: [];
   dismiss: [];
   updated: [Episode];
   acfunAccountUpdated: [AcfunAccountState];
@@ -53,7 +57,7 @@ const streamQuality = ref('');
 
 const isAcfun = computed(() => props.episode.kind === 'acfun' || props.episode.meta?.platform === 'acfun');
 const sourceBadge = computed(() => resolveSourceBadge(props.episode.meta?.platform, props.episode.kind, props.episode.sourceUrl));
-const contentType = computed(() => props.episode.meta?.contentType ?? (props.episode.meta?.cvid ? 'article' : 'video'));
+const contentType = computed(() => bookletContentType(props.episode));
 const isBiliVideo = computed(() => !isAcfun.value && contentType.value === 'video' && Boolean(props.episode.meta?.bvid || props.episode.sourceRef));
 const isVideo = computed(() => contentType.value === 'video' && Boolean(props.episode.meta?.bvid || props.episode.meta?.acId || props.episode.sourceRef));
 const isArticle = computed(() => contentType.value === 'article');
@@ -62,16 +66,7 @@ const isInbox = computed(() => contentType.value === 'inbox');
 const canOpenExternal = computed(() => isVideo.value || isArticle.value || (isAcfun.value && isMoment.value && Boolean(props.episode.meta?.momentId)));
 const visualMode = computed(() => props.displayMode ?? 'strip');
 
-const badgeLabel = computed(() => {
-  if (isAcfun.value) {
-    if (isMoment.value) return 'A站发帖';
-    if (isArticle.value) return 'A站文章';
-    return 'A站视频';
-  }
-  if (isInbox.value) return '消息回复';
-  if (isArticle.value) return '专栏';
-  return '视频';
-});
+const badgeLabel = computed(() => bookletTag(props.episode));
 
 const remote = computed(() => props.episode.meta?.remoteActions ?? {});
 const trace = computed(() => props.episode.meta?.outingTrace);
@@ -216,6 +211,7 @@ async function copyUrl() {
   >
     <!-- Plan 1: Bilibili-style Visual Grid Card (uniform folded geometry; expands full-row) -->
     <div v-if="visualMode === 'grid' && !isExpanded" class="vp-bgrid-card">
+      <FeedTagButton :label="badgeLabel" :selected="tagSelected" @click="emit('filterTag')" />
       <button
         type="button"
         class="vp-bgrid-hit"
@@ -232,7 +228,6 @@ async function copyUrl() {
           <div v-else class="vp-thumb-placeholder">
             <span>{{ coverLoading ? '加载封面…' : badgeLabel }}</span>
           </div>
-          <span class="vp-cover-kind">{{ badgeLabel }}</span>
           <span v-if="episode.meta?.durationText" class="vp-cover-dur">{{ episode.meta.durationText }}</span>
           <span v-else-if="isInbox" class="vp-cover-dur">{{ blockedList.length ? '拦截 ' + blockedList.length : '合规通过' }}</span>
         </div>
@@ -285,6 +280,7 @@ async function copyUrl() {
 
     <!-- Plan 2: Bilibili History-style Horizontal Row Card (uniform folded height) -->
     <div v-else-if="visualMode === 'row'" class="vp-brow-head">
+      <FeedTagButton :label="badgeLabel" :selected="tagSelected" @click="emit('filterTag')" />
       <button
         type="button"
         class="vp-brow-hit"
@@ -301,7 +297,6 @@ async function copyUrl() {
           <div v-else class="vp-thumb-placeholder">
             <span>{{ coverLoading ? '…' : badgeLabel }}</span>
           </div>
-          <span class="vp-cover-kind">{{ badgeLabel }}</span>
           <span v-if="episode.meta?.durationText" class="vp-cover-dur">{{ episode.meta.durationText }}</span>
           <span v-else-if="isInbox && blockedList.length" class="vp-cover-dur">拦{{ blockedList.length }}</span>
         </div>
@@ -359,6 +354,7 @@ async function copyUrl() {
 
     <!-- Strip Header (used in inline chat, inbox cards, and expanded grid header) -->
     <div v-else class="vp-booklet-bar">
+      <FeedTagButton :label="badgeLabel" :selected="tagSelected" @click="emit('filterTag')" />
       <button
         type="button"
         class="vp-booklet-strip"
@@ -366,9 +362,6 @@ async function copyUrl() {
         :aria-label="(isExpanded ? '收起小册子：' : '展开小册子：') + episode.title"
         @click="handleToggle"
       >
-        <span class="vp-chip accent vp-booklet-kind">
-          <BookOpen :size="11" aria-hidden="true" />{{ badgeLabel }}
-        </span>
         <strong class="vp-booklet-title" :title="episode.title">{{ episode.title }}</strong>
         <span v-if="episode.meta?.author || episode.meta?.durationText" class="vp-muted vp-booklet-meta">
           {{ episode.meta?.author }}{{ episode.meta?.durationText ? ' · ' + episode.meta.durationText : '' }}

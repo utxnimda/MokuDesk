@@ -993,7 +993,9 @@
     ui.sidebarContent.hidden = collapsed;
     ui.sidebarToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
     ui.sidebarToggle.setAttribute("aria-label", label); ui.sidebarToggle.title = label;
-    ui.sidebarToggleIcon.textContent = collapsed ? "‹" : "›";
+    var narrow = ui.narrowBrowse && ui.narrowBrowse.matches;
+    var arrows = narrow ? ["▴", "▾"] : ["›", "‹"];
+    ui.sidebarToggleIcon.textContent = arrows[collapsed ? 1 : 0];
     var count = ["year", "classification_id"].concat(QUICK_FILTERS.map(function (definition) { return definition.field; }))
       .filter(function (field) { return !!controller.state.filters[field]; }).length;
     ui.sidebarCount.textContent = text(count); ui.sidebarCount.hidden = !count;
@@ -1001,8 +1003,16 @@
     ui.sidebarToggle.setAttribute("data-filter-active", count ? "true" : "false");
     if (ui.cardLayout) ui.cardLayout.refresh();
   }
+  function sidebarPreferenceKey() {
+    return ui.narrowBrowse && ui.narrowBrowse.matches ? SIDEBAR_PREFERENCE + ".narrow" : SIDEBAR_PREFERENCE;
+  }
+  function restoreSidebar() {
+    var saved = global.NimdaCommon.readPreference && global.NimdaCommon.readPreference(sidebarPreferenceKey());
+    ui.sidebarCollapsed = saved == null ? !!(ui.narrowBrowse && ui.narrowBrowse.matches) : saved === "true";
+    syncSidebar();
+  }
   function mountBrowseSidebar(sidebar) {
-    ui.sidebarCollapsed = !!(global.NimdaCommon.readPreference && global.NimdaCommon.readPreference(SIDEBAR_PREFERENCE) === "true");
+    ui.narrowBrowse = global.matchMedia && global.matchMedia("(max-width: 760px)");
     ui.sidebarContent = el("div", "library-sidebar-content"); ui.sidebarContent.id = "library-sidebar-content";
     var header = el("div", "library-sidebar-header");
     ui.resetFilters = button("清除筛选", function () { return controller.setFilters({ query: "", domain: "", year: "", classification_id: "", country: "", release_type: "", press_group: "", press_format: "" }); }, true, "library-text-button");
@@ -1028,13 +1038,15 @@
     var rail = el("div", "library-sidebar-rail");
     ui.sidebarToggle = button("", function () {
       ui.sidebarCollapsed = !ui.sidebarCollapsed; syncSidebar();
-      if (global.NimdaCommon.writePreference) global.NimdaCommon.writePreference(SIDEBAR_PREFERENCE, text(ui.sidebarCollapsed));
+      if (global.NimdaCommon.writePreference) global.NimdaCommon.writePreference(sidebarPreferenceKey(), text(ui.sidebarCollapsed));
     }, false, "library-sidebar-toggle");
     ui.sidebarToggle.setAttribute("aria-controls", ui.sidebarContent.id);
     ui.sidebarToggleIcon = el("span", "library-sidebar-toggle-icon"); ui.sidebarToggleIcon.setAttribute("aria-hidden", "true");
     ui.sidebarCount = el("span", "library-sidebar-filter-count");
     append(ui.sidebarToggle, ui.sidebarToggleIcon, el("span", "library-sidebar-toggle-label", "筛选"), ui.sidebarCount);
-    rail.appendChild(ui.sidebarToggle); append(sidebar, ui.sidebarContent, rail); syncSidebar();
+    rail.appendChild(ui.sidebarToggle); append(sidebar, ui.sidebarContent, rail);
+    if (ui.narrowBrowse) ui.narrowBrowse.addEventListener("change", restoreSidebar);
+    restoreSidebar();
   }
   function refreshFacets(state) {
     clear(ui.domains);
@@ -1695,6 +1707,7 @@
     if (global.NimdaPeoplePanel && global.NimdaPeoplePanel.dispose) global.NimdaPeoplePanel.dispose();
   }
   function dispose() {
+    if (ui.narrowBrowse) ui.narrowBrowse.removeEventListener("change", restoreSidebar);
     document.removeEventListener("nimda-people-changed", peopleChanged);
     if (global.NimdaPersonProfile) global.NimdaPersonProfile.close();
     if (ui.clearDialog) ui.clearDialog.closePanel();

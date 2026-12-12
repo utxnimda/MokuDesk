@@ -56,7 +56,7 @@ async function main() {
   copyTree(join(integration, 'nimda_opendesk'), join(pythonSource, 'nimda_opendesk'));
   copyFileSync(join(integration, 'worker_entry.py'), join(pythonSource, 'worker_entry.py'));
   writeFileSync(join(pythonSource, 'nimda_opendesk/_build_identity.py'),
-    `IDENTITY = ${JSON.stringify({ id: manifest.id, version: manifest.version, hostApi: manifest.hostApi })}\n`);
+    `IDENTITY = ${JSON.stringify({ id: manifest.id, version: manifest.version, hostApi: manifest.hostApi })}\nMETHODS = ${JSON.stringify(manifest.methods)}\n`);
   const run = (command, args, env = {}) => {
     const result = spawnSync(command, args, { cwd: project, stdio: 'inherit', windowsHide: true, env: { ...process.env, ...env } });
     if (result.error || result.status !== 0) throw result.error || new Error(`${command} failed (${result.status}).`);

@@ -14,6 +14,10 @@ from collection_detail import catalog_edit_service as catalog
 from collection_detail import shortcut_service as shortcuts
 from collection_detail.catalog_repository import work_key
 from work_catalog_yaml.layout import feature_data_root
+from work_catalog_yaml.media_groups import resolve_press_group
+from work_catalog_yaml.media_groups_naming import (
+    is_standard_release_name, release_directory_name, release_directory_names, release_format_key,
+)
 from work_catalog_yaml.operation_progress import operation_context, report_exception, report_progress
 from work_catalog_yaml.persistence import directory_write_transaction
 from work_catalog_yaml.common.record_merge import merge_confirmed_changes
@@ -26,7 +30,7 @@ from .strategies import infer_release_metadata, list_strategies, propose_layout
 
 DB_ISSUE_CODES = frozenset({"new-record-confirmation", "name-required", "press-key-stale", "press-order-changed", "press-selection",
                           "unselected-press-target", "format-required", "binding-target-mismatch", "binding-invalid",
-                          "record-required", "catalog-edit-invalid"})
+                          "record-required", "catalog-edit-invalid", "group-unregistered"})
 
 
 def _attribute(record, kind, default=None):
@@ -109,6 +113,56 @@ def _matched_presses(item, source, proposal):
     if len(matches) == 1:
         return matches
     return []
+
+
+def _changed_groups(presses, previous):
+    for index, press in enumerate(presses):
+        group = press.get("press_group", "")
+        if index >= len(previous) or previous[index].get("press_group", "") != group:
+            yield press, group
+
+
+def _release_name(draft, original, proposal, issues, typed_group):
+    """Recompute the automatic target for a single selected edition only."""
+    entry = draft["records"][0]
+    positions = entry["_press_positions"]
+    if len(positions) != 1:
+        return
+    position, = positions
+    presses = list(_presses(entry["record"]))
+    press = presses[position]
+    title = _attribute(entry["record"], "name", "")
+    fmt, group = press.get("press_format"), press.get("press_group")
+    name = draft["release_name"]
+    if not all(isinstance(v, str) and v for v in (title, fmt, name)) or press.get("press_path") != name:
+        return  # A manual mismatch must remain visible in the binding check.
+    previous = list(_presses(original["record"])) if original else []
+    old = previous[position] if position < len(previous) else {}
+    existing = [row for i, row in enumerate(presses) if i != position]
+    if old.get("press_path") == name:
+        # Existing bindings take priority, including a custom or translated
+        # release title. Reorganizing their contents must not rename them.
+        count = sum(release_format_key(row.get("press_format")) == release_format_key(fmt) for row in presses)
+        expected = release_directory_name(title, fmt, group, format_count=count)
+        if (name.casefold() != expected.casefold() and
+                is_standard_release_name(name, title, old.get("press_format"), old.get("press_group"))):
+            old_count = sum(release_format_key(row.get("press_format")) == release_format_key(fmt) for row in previous)
+            changed = old.get("press_group") != group or old.get("press_format") != fmt or count != old_count
+            issues.append(_issue("release-name-review", f"原目录保留，请核对建议名称：{name} → {expected}",
+                                 path=name, blocking=changed))
+        return
+    try:
+        expected, = release_directory_names(title, [press], existing=existing)
+    except ValueError as exc:
+        issues.append(_issue("release-name-conflict", str(exc)))
+        return
+    if (is_standard_release_name(name, title, fmt, group)
+            or is_standard_release_name(name, title, fmt, typed_group)
+            or is_standard_release_name(name, title, old.get("press_format"), old.get("press_group"))
+            or name == proposal.get("release_name")):
+        name = draft["release_name"] = press["press_path"] = expected
+    if any((row.get("press_path") or "").casefold() == name.casefold() for row in existing):
+        issues.append(_issue("release-name-conflict", "目标版本目录已登记，请核对同格式版本并指定独立目录", path=name))
 
 
 def _new_record_identity(record):
@@ -293,16 +347,9 @@ class OrganizerService:
                                      "press_keys": [], "confirmed": False}]
         if not isinstance(draft["records"], list) or len(draft["records"]) > 100:
             raise ValueError("一个子目录关联的作品记录必须为数组且不超过 100 项")
-        work_root = safe_target(absolute_path(draft["work_root"]))
-        release = relative_path(draft["release_name"])
-        target = work_root / release
-        safe_target(target)
         issues = deepcopy(facts["issues"])
-        if source.stat().st_dev != nearest_existing(target).stat().st_dev:
-            issues.append(_issue("cross-volume", "当前只支持同卷安全移动；跨盘整理请先选择同卷目标目录", path=target))
-        if target in source.parents:
-            issues.append(_issue("target-ancestor", "目标压制目录不能是来源目录的上级", path=target))
         selected = draft["records"]
+        typed_group = ""
         for item in selected:
             if not isinstance(item, dict) or not isinstance(item.get("record"), dict):
                 raise ValueError("作品草稿须包含完整 record 对象")
@@ -337,6 +384,14 @@ class OrganizerService:
                 positions = {0}
             if not positions:
                 issues.append(_issue("press-selection", "请选择当前子目录对应的压制记录；不会自动修改其他压制版本"))
+            item["_press_positions"] = sorted(positions)
+            if len(selected) == len(positions) == 1:
+                typed_group = presses[item["_press_positions"][0]].get("press_group", "")
+            for press, group in _changed_groups(presses, original_presses):
+                try:
+                    press["press_group"] = resolve_press_group(group)
+                except ValueError as exc:
+                    issues.append(_issue("group-unregistered", str(exc)))
             for index, previous in enumerate(original_presses):
                 if index in positions:
                     continue
@@ -344,7 +399,20 @@ class OrganizerService:
                 after_path = _binding_path({"record": item["record"]}, presses[index]) if index < len(presses) else ""
                 if before_path != after_path:
                     issues.append(_issue("unselected-press-target", "作品根目录或压制行修改影响了未选中的其他压制记录；请保持其原有实际目标，或在收集列表单独修改", path=before_path))
-            for position in positions:
+        if len(selected) == 1 and not completed and not any(issue["code"] == "group-unregistered" for issue in issues):
+            _release_name(draft, by_key.get(_work_key(selected[0])), proposal, issues, typed_group)
+        work_root = safe_target(absolute_path(draft["work_root"]))
+        target = work_root / relative_path(draft["release_name"])
+        safe_target(target)
+        if source.stat().st_dev != nearest_existing(target).stat().st_dev:
+            issues.append(_issue("cross-volume", "当前只支持同卷安全移动；跨盘整理请先选择同卷目标目录", path=target))
+        if target in source.parents:
+            issues.append(_issue("target-ancestor", "目标压制目录不能是来源目录的上级", path=target))
+        if path_key(source) != path_key(target) and os.path.lexists(target):
+            issues.append(_issue("target-directory-exists", "目标版本目录已存在，请核对已有版本，不会合并或覆盖", path=target))
+        for item in selected:
+            presses = list(_presses(item["record"]))
+            for position in item["_press_positions"]:
                 press = presses[position]
                 if not str(press.get("press_format", "")).strip():
                     issues.append(_issue("format-required", "请填写压制格式；压制组允许为空"))
@@ -354,7 +422,6 @@ class OrganizerService:
                         issues.append(_issue("binding-target-mismatch", "DB 作品根目录 / 所选压制目录与整理目标不同，请手动统一后重新预览", path=binding))
                 except ValueError as exc:
                     issues.append(_issue("binding-invalid", str(exc)))
-            item["_press_positions"] = sorted(positions)
         if selected and not completed:
             positions = selected[0].get("_press_positions") or []
             presses = list(_presses(selected[0]["record"]))
@@ -423,8 +490,14 @@ class OrganizerService:
             "shortcut_preview": {"pending_after_save": True, "message": "整理和 DB 保存后，按关联记录预检具体快捷方式；再次确认后生成，不影响其他记录"},
             "can_execute": not blocking, "summary": f"{len(files)} 个文件，计划移动 {len(moves)} 个，关联 {len(selected)} 条 DB 记录",
             "_snapshot": facts, "_moves": moves, "_edits": db_preview.get("edits", edits), "_created": time.monotonic(),
+            "_exclusive_target": path_key(source) != path_key(target),
             "_catalog_root": str(settings.filesystem_root), "_completion": completion}
         associated_keys = {_work_key(item) for item in selected if item.get("ref")}
+        group_codes = {str(press.get("press_group") or "") for item in selected
+                       for index, press in enumerate(_presses(item["record"])) if index in item["_press_positions"]}
+        # A disk unit can belong to several works. Only a unanimous assignment
+        # identifies its publishing group for future category suggestions.
+        plan["release_groups"] = {target.name: next(iter(group_codes)) if len(group_codes) == 1 else ""}
         plan["_record_before"] = {_work_key(item): deepcopy(item["record"]) for item in records if _work_key(item) in associated_keys}
         self.plans.put(plan)
         return {key: deepcopy(value) for key, value in plan.items() if not key.startswith("_")}
@@ -435,6 +508,8 @@ class OrganizerService:
         if not plan["can_execute"] or plan["_catalog_root"] != str(settings.filesystem_root):
             raise ValueError("预览包含未决问题或数据库配置已变化，不能执行")
         self._check_completion(plan)
+        if path_key(Path(plan["target_path"])) != path_key(Path(plan["source_path"])) and os.path.lexists(plan["target_path"]):
+            raise ValueError("预览后出现同名版本目录，不会合并或覆盖，请重新预览")
         edits = catalog.preview_catalog_edits(plan["_edits"], settings=settings)
         if any(item.get("blocking", True) for item in edits.get("issues", [])):
             raise ValueError("DB 校验已变化：" + "；".join(item.get("message", "") for item in edits["issues"]))
@@ -500,9 +575,16 @@ class OrganizerService:
                 if not plan["can_execute"] or plan["_catalog_root"] != str(settings.filesystem_root):
                     raise ValueError("批次包含未决目录或数据库配置已变化，请重新预览：" + plan["child"])
                 checked = catalog.preview_catalog_edits(plan["_edits"], settings=settings)
-                if any(item.get("blocking", True) for item in checked.get("issues", [])):
-                    raise ValueError("批次中的 DB 预览已失效，请重新预览：" + plan["child"])
+                blocked = next((item for item in checked.get("issues", []) if item.get("blocking", True)), None)
+                if blocked is not None:
+                    detail = blocked.get("message") or blocked.get("reason") or "数据库校验未通过"
+                    raise ValueError(f"批次中的 DB 预览已失效，请重新预览：{plan['child']}（{detail}）")
                 for edit in plan["_edits"]:
+                    original = plan["_record_before"].get(_work_key(edit))
+                    previous = list(_presses(original)) if original else []
+                    for _, group in _changed_groups(_presses(edit["record"]), previous):
+                        if resolve_press_group(group) != group:
+                            raise ValueError("压制组登记已变化，请重新预览")
                     if not edit.get("ref"):
                         identity = _new_record_identity(edit["record"])
                         if identity in new_identities:
@@ -523,6 +605,9 @@ class OrganizerService:
                     other_source = Path(other["source_path"])
                     if target_root == other_source or other_source in target_root.parents or target_root in other_source.parents:
                         raise ValueError("批次中的整理目标与另一来源目录重叠，请分开处理或调整目标")
+                    other_target = Path(other["target_path"])
+                    if target_root.is_relative_to(other_target) or other_target.is_relative_to(target_root):
+                        raise ValueError("批次中的目标版本目录重叠，请按版本分别指定独立目录")
                 for move in plan["_moves"]:
                     key = path_key(Path(move["target"]))
                     if key in targets:

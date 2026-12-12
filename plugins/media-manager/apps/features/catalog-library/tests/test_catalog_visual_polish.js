@@ -12,7 +12,7 @@ test("card format summaries are borderless text and hover matches click panel th
   assert.match(chip, /border:\s*0;/); assert.match(chip, /padding:\s*0;/); assert.match(chip, /background:\s*transparent;/);
   const hover = feature.match(/\.library-card-tooltip\s*\{([^}]+)\}/)[1];
   const click = feature.match(/\.library-card-popover\s*\{([^}]+)\}/)[1];
-  for (const rule of [hover, click]) { assert.match(rule, /background:\s*var\(--panel\)/); assert.match(rule, /color:\s*var\(--text\)/); }
+  for (const rule of [hover, click]) { assert.match(rule, /background:\s*var\(--select-option-bg\)/); assert.match(rule, /color:\s*var\(--text\)/); }
   assert.match(hover, /white-space:\s*pre-line/); assert.match(hover, /text-align:\s*left/);
   assert.doesNotMatch(feature, /\.library-resource-count/);
 });

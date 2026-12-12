@@ -32,7 +32,9 @@ def load_yaml(path: str | Path | IO[str]) -> Any:
     if isinstance(path, (str, Path)):
         # Always read current content, even on a cache hit. Path/mtime caches can
         # miss same-size edits or atomic replacements with preserved timestamps.
-        with Path(path).open(encoding="utf-8") as fp:
+        # Catalog snapshots pass decoded bytes to load_yaml_string. Keep the
+        # same source text here so CRLF files hit that content cache as well.
+        with Path(path).open(encoding="utf-8", newline="") as fp:
             source = fp.read()
         return _load_yaml_content(source, name=str(path))
     # Preserve caller-owned stream position, lifetime and parser diagnostics.

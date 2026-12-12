@@ -69,8 +69,22 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
         self.gate.target = target
 
     async def test_all_private_requests_require_session(self):
-        for path, method in [("/api/read", "GET"), ("/api/write", "POST"), ("/__opendesk/preferences", "GET"), ("/__opendesk/status", "GET")]:
+        for path, method in [("/api/read", "GET"), ("/api/write", "POST"), ("/__opendesk/preferences", "GET"), ("/__opendesk/status", "GET"),
+                             ("/__opendesk/appearance", "GET"), ("/__opendesk/appearance", "POST")]:
             self.assertEqual((await request(self.gate, path, method))[0], 401)
+
+    async def test_windows_share_only_valid_host_snapshot_and_appearance_preferences(self):
+        path = "/__opendesk/appearance"
+        self.controller.saved.update({"jp-tv-browse-theme": "forest", "nimda.other": "unrelated"})
+        for style in ("lumen", "fractal"):
+            value = {"theme": "sakura", "uiStyle": style, "frosted": True}
+            self.assertEqual((await request(self.gate, path, headers=self.headers, body=json.dumps(value).encode()))[0], 200)
+            for field, invalid in (("theme", "forest"), ("frosted", "false"), ("uiStyle", "other")):
+                bad = json.dumps({**value, field: invalid}).encode()
+                self.assertEqual((await request(self.gate, path, headers=self.headers, body=bad))[0], 400)
+            code, _, body = await request(self.gate, path, "GET", headers=self.headers)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body), {"host": value, "preferences": {"jp-tv-browse-theme": "forest"}})
 
     async def test_exact_loopback_authority_and_origin_are_enforced(self):
         for host in ["evil.example:45678", "localhost:45678", "127.0.0.1:9999", "127.0.0.1:45678.evil.example"]:
@@ -204,9 +218,159 @@ class ControllerTests(unittest.TestCase):
         hello = self.controller.dispatch("runtime.hello", {})
         self.assertEqual(hello["worker"], "opendesk-python")
         self.assertEqual(hello["capabilities"], CAPABILITIES)
-        self.assertEqual(len(CAPABILITIES), 9)
+        manifest = json.loads(Path(__file__).resolve().parents[1].joinpath("manifest.json").read_text("utf-8"))
+        self.assertEqual(set(CAPABILITIES), set(manifest["methods"]) |
+                         {"runtime.hello", "runtime.ping", "runtime.shutdown", "module.identity",
+                          "module.webapp", "module.prepareShutdown"})
         self.assertEqual(self.controller.dispatch("module.identity", {}), IDENTITY)
         self.assertFalse(self.controller.status()["configured"])
+
+    def test_descriptors_negotiate_without_opening_a_workspace(self):
+        setup_python(Path(__file__).resolve().parents[3])
+        describe = lambda params: self.controller.dispatch("tools.describe", params)
+        self.assertEqual(describe({}), {"contractVersion": 1, "tools": []})
+        for params in ({"maxContractVersion": True}, {"maxContractVersion": 0}, {"unexpected": 1}):
+            with self.subTest(params=params), self.assertRaises(ProtocolError):
+                describe(params)
+        catalog = describe({"maxContractVersion": 2})
+        self.assertEqual(catalog["contractVersion"], 2)
+        self.assertEqual({t["name"] for t in catalog["tools"] if t["access"] == "write"},
+                         {"apply_work", "apply_collection", "apply_source", "apply_archive", "apply_shortcuts", "cleanup_source"})
+        self.assertEqual(len(catalog["tools"]), 16)
+        poll = next(t for t in catalog["tools"] if t["name"] == "get_task")
+        self.assertEqual((poll["access"], poll["readOnly"]), ("read", True))
+        self.assertEqual({t["method"] for t in catalog["tools"]},
+                         {m for m in CAPABILITIES if m.startswith("nimda.")}
+                         - {"nimda.status", "nimda.presentation", "nimda.configure"})
+        with self.assertRaises(ProtocolError) as caught:
+            self.controller.dispatch("nimda.apply.work", {"plan_id": "unknown"})
+        self.assertEqual(caught.exception.code, "WORKSPACE_REQUIRED")
+        self.assertFalse(self.controller._started)
+
+    def test_tool_uses_active_disk_queue_and_drains_started_call(self):
+        setup_python(Path(__file__).resolve().parents[3])
+        from work_catalog_yaml.api_runtime import api_lifespan, install_api_queues
+        app = Starlette(lifespan=api_lifespan)
+        install_api_queues(app)
+        self.controller.app_factory = lambda root, workspace: app
+        started, release = threading.Event(), threading.Event()
+        def perform(name, arguments):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("test operation timed out")
+            return {"name": name, **arguments}
+        app.state.ai_tool_session = SimpleNamespace(call=perform)
+        self.controller.start()
+        self.controller.configure(str(self.workspace))
+        self.controller._loader.join(2)
+        self.assertTrue(self.controller.configured)
+        result = []
+        thread = threading.Thread(target=lambda: result.append(
+            self.controller.dispatch("nimda.get.plan", {"plan_id": "fixture"})))
+        thread.start()
+        try:
+            self.assertTrue(started.wait(2))
+            self.assertEqual(app.state.api_disk_queue.snapshot()["running"], 1)
+            self.assertFalse(self.controller.prepare_shutdown()["ready"])
+            with self.assertRaises(ProtocolError) as caught:
+                self.controller.dispatch("nimda.get.plan", {"plan_id": "other"})
+            self.assertEqual(caught.exception.code, "MODULE_STOPPING")
+        finally:
+            release.set()
+            thread.join(2)
+        self.assertEqual(result, [{"name": "get_plan", "plan_id": "fixture"}])
+        self.assertTrue(self.controller.prepare_shutdown()["ready"])
+
+    def _start_tool_queue(self, perform):
+        setup_python(Path(__file__).resolve().parents[3])
+        from work_catalog_yaml.api_runtime import api_lifespan, install_api_queues
+        app = Starlette(lifespan=api_lifespan)
+        install_api_queues(app)
+        app.state.ai_tool_session = SimpleNamespace(call=perform)
+        self.controller.app_factory = lambda root, workspace: app
+        # Include real queue cancellation and graceful draining.
+        del self.controller.gate.queues
+        self.controller.start()
+        self.controller.configure(str(self.workspace))
+        self.controller._loader.join(2)
+        self.assertTrue(self.controller.configured)
+        return self.controller.dispatch
+
+    def test_slow_read_and_queued_write_return_receipts_and_run_once(self):
+        from nimda_opendesk import tool_tasks
+        release = threading.Event()
+        calls = []
+        def perform(name, params):
+            calls.append(name)
+            if name == "find_work":
+                if not release.wait(3):
+                    raise RuntimeError("test did not release the disk queue")
+                return {"matches": []}
+            return {"status": "applied"}
+
+        call = self._start_tool_queue(perform)
+        with patch.object(tool_tasks, "FIRST_WAIT", 0.02), patch.object(tool_tasks, "POLL_WAIT", 0.02):
+            try:
+                read = call("nimda.find.work", {"query": "demo"})
+                write = call("nimda.apply.work", {"plan_id": "demo", "summary": "demo"})
+                for receipt in (read, write):
+                    self.assertEqual(receipt["status"], "pending")
+                    self.assertIn("get_task", receipt["instructions"])
+                    self.assertRegex(receipt["job_id"], r"^[a-f0-9]{32}$")
+                    self.assertEqual(call("nimda.get.task", {"job_id": receipt["job_id"]}), receipt)
+                self.assertNotEqual(read["job_id"], write["job_id"])
+                self.assertEqual(calls, ["find_work"])
+                other = Controller(self.base, self.base / "other-module-data", FakeNative())
+                with self.assertRaises(ProtocolError) as caught:
+                    other.dispatch("nimda.get.task", {"job_id": write["job_id"]})
+                self.assertEqual(caught.exception.code, "TASK_UNKNOWN")
+            finally:
+                release.set()
+        for receipt, expected in [(read, {"matches": []}), (write, {"status": "applied"})]:
+            params = {"job_id": receipt["job_id"]}
+            finished = call("nimda.get.task", params)
+            self.assertEqual(finished, {**params, "status": "completed", "result": expected})
+            self.assertEqual(call("nimda.get.task", params), finished)
+        self.assertEqual(calls, ["find_work", "apply_work"])
+        self.assertTrue(self.controller.prepare_shutdown()["ready"])
+
+    def test_delayed_errors_pending_limit_expiry_and_shutdown_drain(self):
+        from nimda_opendesk import tool_tasks
+        release = threading.Event()
+        started = threading.Event()
+        def perform(name, params):
+            started.set()
+            release.wait(3)
+            raise ValueError("fixture rejected")
+
+        call = self._start_tool_queue(perform)
+        with patch.object(tool_tasks, "FIRST_WAIT", 0.02), patch.object(tool_tasks, "MAX_TASKS", 2):
+            try:
+                running = call("nimda.apply.collection", {"plan_id": "demo", "summary": "demo"})
+                self.assertTrue(started.wait(1))
+                queued = call("nimda.find.work", {"query": "demo"})
+                with self.assertRaises(ProtocolError) as caught:
+                    call("nimda.find.work", {"query": "full"})
+                self.assertEqual(caught.exception.code, "MODULE_BUSY")
+                self.assertFalse(self.controller.prepare_shutdown()["ready"])
+                cancelled = call("nimda.get.task", {"job_id": queued["job_id"]})
+                self.assertEqual((cancelled["status"], cancelled["error"]["code"]), ("failed", "MODULE_STOPPING"))
+                with self.assertRaises(ProtocolError):
+                    call("nimda.find.work", {"query": "stopping"})
+            finally:
+                release.set()
+        params = {"job_id": running["job_id"]}
+        outcome = call("nimda.get.task", params)
+        self.assertEqual(outcome, {**params, "status": "failed", "error": {"code": "TOOL_REJECTED", "message": "fixture rejected"}})
+        for bad in ({}, {"job_id": ["bad"]}, {"job_id": "x"}, {**params, "other": True}):
+            with self.assertRaises(ProtocolError) as invalid:
+                call("nimda.get.task", bad)
+            self.assertEqual(invalid.exception.code, "INVALID_PARAMS")
+        self.controller.tool_tasks.tasks[params["job_id"]].expires_at = 0
+        with self.assertRaises(ProtocolError) as expired:
+            call("nimda.get.task", params)
+        self.assertEqual(expired.exception.code, "TASK_UNKNOWN")
+        self.assertTrue(self.controller.prepare_shutdown()["ready"])
 
     def test_configure_reuses_port_backend_mutex_and_native_popup(self):
         first = self.controller.dispatch("module.webapp", {})["url"]

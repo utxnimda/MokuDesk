@@ -7,12 +7,12 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { withCommonRuntime } = require("./frontend_runtime_fixture");
 
-function setup(stored = {}, failStorage = false) {
+function setup(stored = {}, failStorage = false, adapter) {
   const attributes = {};
   const changes = [];
   const values = { ...stored };
   const selectors = new Map();
-  for (const id of ["theme-select", "font-select"]) {
+  for (const id of ["theme-select", "font-select", "appearance-mode", "appearance-mode-control", "theme-control"]) {
     const listeners = new Set();
     selectors.set(id, {
       value: "", listeners,
@@ -29,7 +29,7 @@ function setup(stored = {}, failStorage = false) {
     getItem(key) { if (failStorage) throw new Error("blocked"); return values[key] || null; },
     setItem(key, value) { if (failStorage) throw new Error("blocked"); values[key] = value; },
   };
-  const window = { document };
+  const window = { document, NimdaOpenDeskAdapter: adapter && { appearance: adapter } };
   vm.runInNewContext(withCommonRuntime(fs.readFileSync(path.resolve(__dirname, "../frontend/src/appearance.js"), "utf8")), { window });
   const controller = window.NimdaAppearance.create({
     document, storage,
@@ -43,7 +43,8 @@ test("stored appearance is applied on mount without notifying collection state",
   const app = setup({ "jp-tv-browse-theme": "forest", "jp-tv-browse-font": "mono" });
   assert.deepEqual(app.attributes, {});
   app.controller.mount();
-  assert.deepEqual(app.attributes, { "data-theme": "forest", "data-font": "mono" });
+  assert.deepEqual(app.attributes, { "data-theme": "forest", "data-font": "mono", "data-appearance-mode": "independent" });
+  assert.equal(app.selectors.get("appearance-mode-control").hidden, true);
   assert.equal(app.selectors.get("theme-select").value, "forest");
   assert.equal(app.selectors.get("font-select").value, "mono");
   assert.deepEqual(app.changes, []);
@@ -52,7 +53,7 @@ test("stored appearance is applied on mount without notifying collection state",
 test("invalid preferences and blocked browser storage use safe visible defaults", () => {
   for (const app of [setup({ "jp-tv-browse-theme": "invalid", "jp-tv-browse-font": "invalid" }), setup({}, true)]) {
     app.controller.mount();
-    assert.deepEqual(app.attributes, { "data-font": "reference" });
+    assert.deepEqual(app.attributes, { "data-font": "reference", "data-appearance-mode": "independent" });
     assert.equal(app.selectors.get("theme-select").value, "midnight");
     assert.equal(app.selectors.get("font-select").value, "reference");
     app.selectors.get("theme-select").change("paper");
@@ -96,7 +97,41 @@ test("missing appearance controls still allow programmatic preferences", () => {
   app.controller.mount();
   app.controller.applyTheme("contrast");
   app.controller.applyFont("yahei");
-  assert.deepEqual(app.attributes, { "data-theme": "contrast", "data-font": "yahei" });
+  assert.deepEqual(app.attributes, { "data-theme": "contrast", "data-font": "yahei", "data-appearance-mode": "independent" });
+});
+
+test("live host and independent palettes preserve the user's tone across updates and remounts", () => {
+  let update;
+  const reports = [];
+  const adapter = { watch(fn) { update = fn; return () => { update = null; }; }, reportMode(mode) { reports.push(mode); } };
+  const app = setup({ "jp-tv-browse-theme": "forest", "jp-tv-browse-font": "mono" }, false, adapter);
+  const source = app.selectors.get("appearance-mode");
+  app.controller.mount();
+  assert.equal(source.value, "host");
+  assert.equal(app.selectors.get("theme-control").hidden, true);
+  for (const style of ["lumen", "fractal"]) {
+    for (const theme of ["dark", "sakura", "light", "ocean"]) {
+      update({ theme, uiStyle: style, frosted: true, transparentHost: true });
+      assert.equal(app.attributes["data-mokudesk-theme"], theme);
+      assert.equal(app.attributes["data-mokudesk-ui-style"], style);
+      assert.equal(app.attributes["data-mokudesk-transparent"], "true");
+      assert.equal(app.values["jp-tv-browse-theme"], "forest");
+    }
+  }
+  source.change("independent");
+  assert.equal(app.selectors.get("theme-control").hidden, false);
+  update({ theme: "dark", uiStyle: "lumen", frosted: false });
+  assert.equal(app.attributes["data-theme"], "forest");
+  assert.equal(app.attributes["data-mokudesk-theme"], undefined);
+  app.controller.dispose();
+  assert.equal(update, null);
+  app.controller.mount();
+  assert.equal(source.value, "independent");
+  update({ theme: "sakura", uiStyle: "lumen", frosted: false }, { "jp-tv-browse-appearance-mode": "host", "jp-tv-browse-theme": "paper" });
+  assert.equal(app.attributes["data-mokudesk-theme"], "sakura");
+  assert.equal(app.attributes["data-mokudesk-transparent"], "false");
+  assert.equal(app.selectors.get("theme-select").value, "paper");
+  assert.equal(reports.at(-1), "host");
 });
 
 test("theme rules change palette only, never the component geometry or typography", () => {

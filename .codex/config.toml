@@ -1,0 +1,14 @@
+[mcp_servers.media-manager]
+command = "node"
+args = ["-e", '''
+const { execFileSync, spawnSync } = require('node:child_process');
+const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trimEnd();
+const python = root + '/.venvs/media-manager/Scripts/python.exe';
+const server = root + '/plugins/media-manager/integrations/mcp/server.py';
+const child = spawnSync(python, ['-X', 'utf8', server], { stdio: 'inherit' });
+if (child.error) throw child.error;
+process.exitCode = child.status ?? 1;
+''']
+env_vars = ["MEDIA_MANAGER_WORKSPACE_ROOT"]
+startup_timeout_sec = 30
+tool_timeout_sec = 120

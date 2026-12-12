@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import unicodedata
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,6 +36,7 @@ from work_catalog_yaml.jp_tv.validate import (
     entry_domain_slug,
     entry_release_type_slug,
     load_jp_tv_entries_from_yaml,
+    strip_tv_jp_tag_decoration,
 )
 from work_catalog_yaml.layout import feature_data_root
 from work_catalog_yaml.input_validation import parse_record_index
@@ -48,9 +50,9 @@ from work_catalog_yaml.persistence import (
     history_snapshot_name,
 )
 from work_catalog_yaml.media_groups import (
-    media_group_code_known,
     normalize_press_group,
     normalized_press_group,
+    resolve_press_group,
 )
 from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml_string
 
@@ -129,6 +131,72 @@ def _set_scalar_attr(work: dict[str, Any], typ: str, data: Any) -> None:
 
 def _clean_rel_path(raw: Any) -> str:
     return normalize_copied_path(raw).replace("\\", "/").strip("/")
+
+
+def _edited_group(value: str) -> str:
+    """Keep the editor's empty placeholders. Every new non-empty group must resolve."""
+    return resolve_press_group(value) if normalize_press_group(value) else value
+
+
+def _press_location(row: dict) -> tuple[str, str]:
+    fmt = strip_tv_jp_tag_decoration(str(row.get("press_format") or "").strip())
+    return fmt.casefold(), _clean_rel_path(row.get("press_path")).casefold()
+
+
+def _reject_new_duplicates(rows: list, prior: list) -> None:
+    """Count per collection segment. Preserve old repeats, including old aliases."""
+    locations = Counter(_press_location(row) for row in rows if isinstance(row, dict))
+    if not any(count > 1 for count in locations.values()):
+        return
+    codes = {}
+
+    def identities(items):
+        for row in items:
+            if not isinstance(row, dict) or locations[place := _press_location(row)] < 2:
+                continue
+            value = strip_tv_jp_tag_decoration(str(row.get("press_group") or "").strip())
+            if value not in codes:
+                try:
+                    codes[value] = normalized_press_group(resolve_press_group(value))
+                except ValueError:
+                    # Only old values can be unregistered. Changed groups have already passed _edited_group.
+                    codes[value] = normalized_press_group(value)
+            yield place, codes[value]
+
+    was = Counter(identities(prior))
+    for key, count in Counter(identities(rows)).items():
+        if count > 1 and count > was[key]:
+            (fmt, path), group = key
+            raise ValueError(f"同一收集内存在重复压制记录：{fmt}/{group or '无组'}，目录 {path or '未指定'}")
+
+
+def _resolve_changed_groups(collection: dict, previous: dict | None = None) -> None:
+    """Do not force corrections of unrelated historical groups during a full-record save."""
+    old_blocks = [previous, *(previous.get("continuations") or [])] if previous else []
+    used_blocks = set()
+    for index, block in enumerate([collection, *collection.get("continuations", [])]):
+        if index:
+            same_title = [i for i, item in enumerate(old_blocks) if i and i not in used_blocks
+                          and item.get("title") == block.get("title")]
+            if len(same_title) == 1:
+                index = same_title[0]
+        old = old_blocks[index] if index < len(old_blocks) and index not in used_blocks else {}
+        used_blocks.add(index)
+        prior_rows = old.get("collectioned") or []
+        rows = block.get("collectioned", [])
+        available = {i: row for i, row in enumerate(prior_rows) if isinstance(row, dict)}
+        for position, row in enumerate(rows):
+            group = row["press_group"]
+            # A preceding row may have been removed or reordered. Match a remaining
+            # version first, then fall back to position for an in-place path edit.
+            matches = [i for i, candidate in available.items() if str(candidate.get("press_group") or "").strip() == group]
+            matched = next((i for i in matches if _press_location(available[i]) == _press_location(row)),
+                           position if position in matches else None)
+            if matched is not None:
+                row["press_group"] = available.pop(matched)["press_group"]
+            else:
+                row["press_group"] = _edited_group(group)
+        _reject_new_duplicates(rows, prior_rows)
 
 
 def _collection_ordered_to_coll_data(
@@ -257,6 +325,7 @@ def _new_work_from_row_patch(patch: dict[str, Any]) -> dict[str, Any]:
         path=patch.get("path"),
         markers=patch.get("markers"),
     )
+    _resolve_changed_groups(coll_data)
     record = {
         "schema_version": 1,
         "attributes": [
@@ -389,7 +458,13 @@ def _preserve_collection_extensions(previous: dict[str, Any], updated: dict[str,
                 used.add(index)
             extras = {key: copy.deepcopy(value) for key, value in base.items()
                       if key not in {"press_format", "press_group", "press_path"}}
+            prior_group = str(base.get("press_group") or "")
+            if row["press_group"] in (prior_group.strip(), strip_tv_jp_tag_decoration(prior_group.strip())):
+                row["press_group"] = prior_group
+            else:
+                row["press_group"] = _edited_group(row["press_group"])
             merged.append({**extras, **row})
+        _reject_new_duplicates(merged, old)
         return merged
 
     result["collectioned"] = merge_rows(previous.get("collectioned"), updated.get("collectioned"),
@@ -489,6 +564,7 @@ def normalize_raw_record(raw: Any, *, previous: dict[str, Any] | None = None) ->
                 raise ValueError("压制记录 press_format 不能为空")
             if "press_path" in row:
                 row["press_path"] = clean_relative_catalog_path(row["press_path"], label="press_path")
+    _resolve_changed_groups(coll, prior_attrs.get("collection-type"))
     load_jp_tv_entries_from_yaml([record])
     return record
 
@@ -794,7 +870,7 @@ def _strict_new_work_patch(patch: Any) -> dict[str, Any]:
         raw_group = raw.get(TV_JP_PRESS_GROUP_KEY)
         if TV_JP_PRESS_GROUP_KEY not in raw or not isinstance(raw_group, str):
             raise ValueError(f"新增作品压制记录 {index + 1} 必须选择组简称或无压制组")
-        press_group = normalize_press_group(raw_group).upper()
+        press_group = resolve_press_group(raw_group)
         press_path_raw = raw.get(TV_JP_PRESS_PATH_KEY)
         if not isinstance(press_path_raw, str):
             press_path = ""
@@ -808,8 +884,6 @@ def _strict_new_work_patch(patch: Any) -> dict[str, Any]:
             press_path = "/".join(parts)
         if not press_format or not press_path:
             raise ValueError(f"新增作品压制记录 {index + 1} 必须填写格式和目标目录")
-        if press_group and not media_group_code_known(press_group):
-            raise ValueError(f"新增作品压制记录 {index + 1} 使用了未登记的组简称：{press_group}")
         key = (press_format.casefold(), normalized_press_group(press_group))
         if key in press_keys:
             raise ValueError(f"新增作品存在重复压制记录：{press_format}/{press_group}")
@@ -1218,6 +1292,8 @@ def _normalize_enum_edits(raw: Any) -> list[dict[str, str]]:
             raise ValueError(f"edits[{i}].value 不能为空")
         if act in {"add", "rename"} and not new_s:
             raise ValueError(f"edits[{i}].new_value 不能为空")
+        if enum_key.strip() == TV_JP_PRESS_GROUP_KEY and act in {"add", "rename"}:
+            new_s = _edited_group(new_s)
         if act == "rename" and val_s == new_s:
             continue
         out.append(
@@ -1258,6 +1334,8 @@ def _apply_enum_renames_to_doc(doc: Any, renames: list[dict[str, str]]) -> int:
         for rows in row_lists:
             if not isinstance(rows, list):
                 continue
+            before = [dict(row) for row in rows if isinstance(row, dict)]
+            old_count = changed
             for row in rows:
                 if not isinstance(row, dict):
                     continue
@@ -1266,6 +1344,8 @@ def _apply_enum_renames_to_doc(doc: Any, renames: list[dict[str, str]]) -> int:
                     if row.get(k) == rn["value"]:
                         row[k] = rn["new_value"]
                         changed += 1
+            if changed != old_count:
+                _reject_new_duplicates(rows, before)
     return changed
 
 

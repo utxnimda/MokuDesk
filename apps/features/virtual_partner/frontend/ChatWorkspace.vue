@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowUp, BookmarkCheck, BookmarkPlus, Check, ChevronDown, ChevronUp, Columns2, Copy, LayoutGrid, List, MessageCircle, PanelRight, Plus, RefreshCw, Sparkles, Square, X } from '@lucide/vue';
-import { errorMessage, type LimitedHost } from '../../../framework/module-sdk/src/index';
+import { ArrowUp, BookmarkCheck, BookmarkPlus, Check, ChevronDown, ChevronUp, Columns2, Copy, LayoutGrid, List, MessageCircle, PanelRight, Plus, Sparkles, Square, X } from '@lucide/vue';
+import type { LimitedHost } from '../../../framework/module-sdk/src/index';
 import PartnerAvatar from './PartnerAvatar.vue';
 import PartnerReply from './PartnerReply.vue';
+import ChatModelPicker from './ChatModelPicker.vue';
 import BilibiliBooklet from './BilibiliBooklet.vue';
+import FeedTagButton from './FeedTagButton.vue';
+import { feedGroup, feedTag, isBookletMessage, proactiveLabels, type FeedGroup } from './feedTags';
 import {
   resolveSourceBadge,
   type AcfunAccountState,
@@ -92,16 +95,26 @@ const transcript = ref<HTMLElement>();
 const feedScrollEl = ref<HTMLElement>();
 const chatBodyEl = ref<HTMLElement>();
 const inputEl = ref<HTMLTextAreaElement>();
-const modelsLoading = ref(false);
-const modelError = ref('');
-const customModelOpen = ref(false);
-const customModelDraft = ref('');
 const expandedCardId = ref<string | null>(null);
 const splitFeed = ref<boolean>(readSplitFeed());
 const feedView = ref<'grid' | 'row'>(readFeedView());
 const feedWidth = ref<number>(readFeedWidth());
 const draggingFeed = ref(false);
-const feedFilter = ref<'all' | 'content' | 'inbox' | 'other'>('all');
+const feedFilter = ref<FeedGroup>('all');
+const selectedTag = ref('');
+function selectGroup(group: FeedGroup) {
+  feedFilter.value = group;
+  selectedTag.value = '';
+}
+function selectCardTag(message: ChatMessage) {
+  const tag = feedTag(message);
+  if (!splitFeed.value) {
+    selectGroup('all');
+    toggleSplitFeed();
+  }
+  selectedTag.value = tag === selectedTag.value ? '' : tag;
+}
+watch(() => props.currentTopicId, () => selectGroup('all'));
 const copiedMsgId = ref('');
 
 async function copyMessageText(msg: ChatMessage) {
@@ -185,19 +198,21 @@ function toggleCard(messageId: string) {
   expandedCardId.value = expandedCardId.value === messageId ? null : messageId;
 }
 
-const directMessages = computed(() => props.messages.filter(m => m.kind !== 'proactive'));
+function isCheckin(msg: ChatMessage): boolean {
+  return msg.kind === 'proactive' && (msg.refs?.kind === 'checkin' || msg.refs?.behaviorId === 'proactive_checkin');
+}
+const directMessages = computed(() => props.messages.filter(m => m.kind !== 'proactive' || isCheckin(m)));
 const proactiveMessages = computed(() => props.messages.filter(m => m.kind === 'proactive'));
 const visibleChatMessages = computed(() => (splitFeed.value ? directMessages.value : props.messages));
-const filteredProactiveMessages = computed(() => {
-  const list = proactiveMessages.value;
-  if (feedFilter.value === 'all') return list;
-  return list.filter(m => {
-    const ctype = m.episode?.meta?.contentType;
-    if (feedFilter.value === 'inbox') return ctype === 'inbox';
-    if (feedFilter.value === 'content') return (m.episode?.kind === 'bilibili' || m.episode?.kind === 'acfun' || m.episode?.kind === 'followup') && ctype !== 'inbox';
-    return m.episode?.kind !== 'bilibili' && m.episode?.kind !== 'acfun' && m.episode?.kind !== 'followup';
-  });
+const groupedMessages = computed(() => feedFilter.value === 'all' ? proactiveMessages.value
+  : proactiveMessages.value.filter(m => feedGroup(m) === feedFilter.value));
+const availableTags = computed(() => {
+  const tags = new Set(groupedMessages.value.map(feedTag));
+  if (selectedTag.value) tags.add(selectedTag.value);
+  return [...tags];
 });
+const filteredProactiveMessages = computed(() => selectedTag.value
+  ? groupedMessages.value.filter(m => feedTag(m) === selectedTag.value) : groupedMessages.value);
 
 let feedNearBottom = true;
 function onFeedScroll() {
@@ -211,10 +226,10 @@ function scrollFeedToBottom() {
 }
 
 watch(
-  () => [splitFeed.value, feedFilter.value, filteredProactiveMessages.value.at(-1)?.id, props.liveBehavior?.runId] as const,
+  () => [splitFeed.value, feedFilter.value, selectedTag.value, filteredProactiveMessages.value.at(-1)?.id, props.liveBehavior?.runId] as const,
   async (now, before) => {
     if (!now[0]) return;
-    const justOpenedOrFiltered = !before?.[0] || now[1] !== before?.[1];
+    const justOpenedOrFiltered = !before?.[0] || now[1] !== before?.[1] || now[2] !== before?.[2];
     await nextTick();
     if ((justOpenedOrFiltered || feedNearBottom) && feedScrollEl.value) {
       feedScrollEl.value.scrollTop = feedScrollEl.value.scrollHeight;
@@ -228,10 +243,6 @@ onMounted(() => {
     if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight;
   });
 });
-
-function isBookletMessage(msg: ChatMessage): boolean {
-  return Boolean(msg.kind === 'proactive' && msg.episode && (msg.episode.kind === 'bilibili' || msg.episode.kind === 'acfun' || msg.episode.kind === 'followup'));
-}
 
 function proactiveSummary(msg: ChatMessage): string {
   const firstLine = (msg.text || '').split(/\r?\n/).find(l => l.trim()) || '伙伴主动动态';
@@ -265,69 +276,7 @@ const liveElapsedText = computed(() => {
 });
 const connectionReady = computed(() => props.connection.ready ?? props.connection.hasKey);
 const sharedApiMode = computed(() => props.connection.source === 'shared' && props.connection.sharedProvider === 'api' && Boolean(props.connection.sharedConfigured));
-const sharedModelOptions = computed(() => {
-  const list = props.connection.sharedModels ?? [];
-  return props.connection.model && !list.includes(props.connection.model) ? [props.connection.model, ...list] : list;
-});
-
-async function fetchSharedModels() {
-  if (!sharedApiMode.value || modelsLoading.value) return;
-  modelsLoading.value = true;
-  modelError.value = '';
-  try {
-    const res = await props.host.callWorker<{ models: string[]; connection: Connection }>('partner.connection.shared.models', {});
-    emit('connectionUpdated', res.connection);
-  } catch (cause) {
-    modelError.value = errorMessage(cause);
-  } finally {
-    modelsLoading.value = false;
-  }
-}
-
-async function selectSharedModel(modelId: string) {
-  const clean = modelId.trim();
-  if (!clean || streaming.value) return;
-  modelError.value = '';
-  try {
-    const conn = await props.host.callWorker<Connection>('partner.connection.shared.model', { model: clean });
-    emit('connectionUpdated', conn);
-    customModelOpen.value = false;
-    customModelDraft.value = '';
-  } catch (cause) {
-    modelError.value = errorMessage(cause);
-  }
-}
-
-function onSharedModelChange(event: Event) {
-  const val = (event.target as HTMLSelectElement).value;
-  if (val === '__custom__') {
-    customModelOpen.value = true;
-    customModelDraft.value = props.connection.model;
-  } else if (val) {
-    void selectSharedModel(val);
-  }
-}
-
-onMounted(() => {
-  if (sharedApiMode.value && !(props.connection.sharedModels?.length)) {
-    void fetchSharedModels();
-  }
-});
-
-watch(sharedApiMode, ready => {
-  if (ready && !(props.connection.sharedModels?.length)) {
-    void fetchSharedModels();
-  }
-});
 const currentTopicTitle = computed(() => props.topics.find(t => t.id === props.currentTopicId)?.title ?? '当前话题');
-const proactiveLabels: Record<string, string> = {
-  bilibili: 'B 站外出分享',
-  acfun: 'AcFun 外出动态',
-  followup: '念头追查动态',
-  reflection: '记忆反思日记',
-  reply_draft: '来评回复草稿',
-  checkin: '伙伴主动搭话',
-};
 
 function proactiveBehaviorLabel(msg: ChatMessage): string {
   const ctype = msg.episode?.meta?.contentType;
@@ -396,7 +345,7 @@ watch(
 );
 
 watch(
-  () => [props.currentTopicId, props.messages.at(-1)?.id, props.activeReply?.text] as const,
+  () => [props.currentTopicId, visibleChatMessages.value.at(-1)?.id, props.activeReply?.text] as const,
   async (now, before) => {
     const switched = now[0] !== before?.[0];
     await nextTick();
@@ -529,7 +478,7 @@ defineExpose({ focusInput });
             />
             <h2>和 {{ identity.name }} 开始聊聊</h2>
             <p class="vp-muted">
-              {{ splitFeed ? '当前已开启「动态分栏」，左侧仅显示直接对话，外出/回复动态都在右侧独立栏目中。' : (connectionReady ? '可以随便聊聊近况，或点右上角「心智栏」让我去 B 站逛逛并带回小册子。' : '先记一件事，或前往「设定与连接」配置模型开始对话。') }}
+              {{ splitFeed ? '你们的对话和伙伴的主动问候会显示在这里。' : (connectionReady ? '可以随便聊聊近况，或点右上角「心智栏」让我去 B 站逛逛并带回小册子。' : '先记一件事，或前往「设定与连接」配置模型开始对话。') }}
             </p>
             <div class="vp-empty-actions">
               <button v-if="hasOlder" type="button" class="vp-btn-primary" :disabled="loadingEarlier" @click="emit('loadEarlier')">
@@ -559,7 +508,7 @@ defineExpose({ focusInput });
               :class="[msg.role, msg.kind]"
             >
               <!-- Proactive Behavior Turn inside Main Chat Stream (keeps speaker header like a normal partner turn) -->
-              <template v-if="msg.kind === 'proactive'">
+              <template v-if="msg.kind === 'proactive' && !isCheckin(msg)">
                 <div class="vp-assistant-turn vp-proactive-turn">
                   <div class="vp-assistant-head">
                     <PartnerAvatar
@@ -578,6 +527,8 @@ defineExpose({ focusInput });
 
                   <BilibiliBooklet
                     v-if="isBookletMessage(msg) && msg.episode"
+                    :tag-selected="false"
+                    @filter-tag="selectCardTag(msg)"
                     :host="host"
                     :episode="msg.episode"
                     :account="bilibiliAccount"
@@ -598,6 +549,7 @@ defineExpose({ focusInput });
 
                   <section v-else class="vp-booklet vp-booklet-row" :class="{ open: expandedCardId === msg.id }">
                     <div class="vp-brow-head">
+                      <FeedTagButton :label="feedTag(msg)" :selected="false" @click="selectCardTag(msg)" />
                       <button
                         type="button"
                         class="vp-brow-hit"
@@ -610,7 +562,6 @@ defineExpose({ focusInput });
                             <Sparkles :size="18" aria-hidden="true" />
                             <span>{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '动态' }}</span>
                           </div>
-                          <span class="vp-cover-kind">{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '动态' }}</span>
                         </div>
                         <div class="vp-brow-info">
                           <strong class="vp-brow-title" :title="proactiveSummary(msg)">{{ proactiveSummary(msg) }}</strong>
@@ -682,6 +633,8 @@ defineExpose({ focusInput });
                       @unavailable="emit('avatarError', $event)"
                     />
                     <span class="vp-msg-sender">{{ identity.name }}</span>
+                    <small v-if="isCheckin(msg)" class="vp-turn-origin is-checkin"><Sparkles :size="11" aria-hidden="true" />主动</small>
+                    <small v-else-if="msg.kind === 'reply'" class="vp-turn-origin"><MessageCircle :size="11" aria-hidden="true" />回答</small>
                     <span v-if="msg.kind === 'memory'" class="vp-inline-pill">
                       <BookmarkCheck :size="11" aria-hidden="true" />已写入记忆
                     </span>
@@ -735,6 +688,7 @@ defineExpose({ focusInput });
                     @unavailable="emit('avatarError', $event)"
                   />
                   <span class="vp-msg-sender">{{ identity.name }}</span>
+                  <small class="vp-turn-origin"><MessageCircle :size="11" aria-hidden="true" />回答</small>
                   <span class="vp-thinking-pill" role="status">
                     <span class="vp-pulse-dot" aria-hidden="true"></span>
                     {{ activeReply?.status === 'cancelling' ? '正在停止…' : (activeReply?.text ? '回复中…' : '正在思考…') }}
@@ -764,31 +718,8 @@ defineExpose({ focusInput });
               @keydown="onKeydown"
             />
             <div class="vp-composer-foot">
-              <div v-if="sharedApiMode" class="vp-inline-model">
-                <select
-                  :value="customModelOpen ? '__custom__' : connection.model"
-                  aria-label="选择通用 AI 模型"
-                  :disabled="streaming || modelsLoading"
-                  @change="onSharedModelChange"
-                >
-                  <option value="" disabled>{{ modelsLoading ? '正在拉取模型列表…' : '请选择要使用的模型' }}</option>
-                  <option v-for="m in sharedModelOptions" :key="m" :value="m">{{ m }}</option>
-                  <option value="__custom__">手动输入模型 ID…</option>
-                </select>
-                <button
-                  type="button"
-                  class="vp-icon-btn"
-                  title="从服务商拉取可用模型列表"
-                  aria-label="拉取模型列表"
-                  :disabled="modelsLoading"
-                  @click="fetchSharedModels"
-                ><RefreshCw :size="13" :class="{ 'vp-spin': modelsLoading }" /></button>
-                <template v-if="customModelOpen">
-                  <input v-model="customModelDraft" type="text" placeholder="输入模型 ID" aria-label="手动输入模型 ID" @keydown.enter.prevent="selectSharedModel(customModelDraft)" />
-                  <button type="button" class="vp-btn-outline vp-btn-xs" :disabled="!customModelDraft.trim()" @click="selectSharedModel(customModelDraft)">应用</button>
-                </template>
-                <span v-if="modelError" class="vp-error-inline">{{ modelError }}</span>
-              </div>
+              <ChatModelPicker v-if="sharedApiMode" :host="host" :connection="connection" :disabled="streaming"
+                @change="emit('connectionUpdated', $event)" />
               <span v-else class="vp-muted vp-conn-hint">
                 <template v-if="connectionReady">
                   {{ connection.source === 'shared' ? '通用 AI · ' : (connection.inferenceMode === 'dsh' ? 'DSH · ' : '') }}{{ connection.model }}
@@ -836,7 +767,7 @@ defineExpose({ focusInput });
       >
         <header class="vp-feed-head">
           <div class="vp-feed-head-top">
-            <strong>伙伴动态（{{ proactiveMessages.length }}）</strong>
+            <strong>伙伴动态（{{ selectedTag || feedFilter !== 'all' ? filteredProactiveMessages.length + '/' : '' }}{{ proactiveMessages.length }}）</strong>
             <div class="vp-layout-switch" role="group" aria-label="切换动态卡片排布">
               <button
                 type="button"
@@ -860,17 +791,25 @@ defineExpose({ focusInput });
               </button>
             </div>
           </div>
-          <div class="vp-filter-pills">
-            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'all'" @click="feedFilter = 'all'">全部</button>
-            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'content'" @click="feedFilter = 'content'">视频/专栏</button>
-            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'inbox'" @click="feedFilter = 'inbox'">消息回复</button>
-            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'other'" @click="feedFilter = 'other'">其他</button>
+          <div class="vp-filter-pills" role="group" aria-label="动态分类">
+            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'all'" @click="selectGroup('all')">全部</button>
+            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'content'" @click="selectGroup('content')">视频/专栏</button>
+            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'inbox'" @click="selectGroup('inbox')">消息回复</button>
+            <button type="button" class="vp-pill-btn" :aria-pressed="feedFilter === 'other'" @click="selectGroup('other')">其他</button>
+          </div>
+          <div v-if="availableTags.length" class="vp-feed-tags" role="group" aria-label="按标签筛选">
+            <span class="vp-feed-tags-caption">标签</span>
+            <FeedTagButton v-for="tag in availableTags" :key="tag" :label="tag" :selected="selectedTag === tag"
+              @click="selectedTag = selectedTag === tag ? '' : tag" />
           </div>
         </header>
 
         <div ref="feedScrollEl" class="vp-feed-scroll" @scroll="onFeedScroll">
+          <button v-if="hasOlder" type="button" class="vp-ghost-sm vp-feed-earlier" :disabled="loadingEarlier" @click="emit('loadEarlier')">
+            {{ loadingEarlier ? '正在加载…' : '加载更早记录' }}
+          </button>
           <p v-if="!filteredProactiveMessages.length && !liveBehavior" class="vp-muted vp-feed-empty">
-            暂无符合条件的非直接动态。外出逛 B 站、回复评论与 @ 或反思日记都会集中显示在这里。
+            {{ hasOlder ? '已加载的记录中暂无匹配动态。' : '暂无匹配动态。' }}
           </p>
 
           <div class="vp-feed-list" :class="'vp-feed-' + feedView">
@@ -882,6 +821,8 @@ defineExpose({ focusInput });
             >
               <BilibiliBooklet
                 v-if="isBookletMessage(msg) && msg.episode"
+                :tag-selected="selectedTag === feedTag(msg)"
+                @filter-tag="selectCardTag(msg)"
                 :host="host"
                 :episode="msg.episode"
                 :account="bilibiliAccount"
@@ -902,6 +843,7 @@ defineExpose({ focusInput });
               <section v-else class="vp-booklet" :class="['vp-booklet-' + feedView, { open: expandedCardId === msg.id }]">
                 <!-- Uniform Grid Card for Reflections / Check-ins / Other Proactive Feed -->
                 <div v-if="feedView === 'grid' && expandedCardId !== msg.id" class="vp-bgrid-card">
+                  <FeedTagButton :label="feedTag(msg)" :selected="selectedTag === feedTag(msg)" @click="selectCardTag(msg)" />
                   <button
                     type="button"
                     class="vp-bgrid-hit"
@@ -914,7 +856,6 @@ defineExpose({ focusInput });
                         <Sparkles :size="24" aria-hidden="true" />
                         <strong>{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '伙伴动态' }}</strong>
                       </div>
-                      <span class="vp-cover-kind">{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '动态' }}</span>
                     </div>
                     <div class="vp-bgrid-info">
                       <strong class="vp-bgrid-title" :title="proactiveSummary(msg)">{{ proactiveSummary(msg) }}</strong>
@@ -943,6 +884,7 @@ defineExpose({ focusInput });
 
                 <!-- Uniform Row Card for Reflections / Check-ins / Other Proactive Feed -->
                 <div v-else-if="feedView === 'row'" class="vp-brow-head">
+                  <FeedTagButton :label="feedTag(msg)" :selected="selectedTag === feedTag(msg)" @click="selectCardTag(msg)" />
                   <button
                     type="button"
                     class="vp-brow-hit"
@@ -955,7 +897,6 @@ defineExpose({ focusInput });
                         <Sparkles :size="18" aria-hidden="true" />
                         <span>{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '动态' }}</span>
                       </div>
-                      <span class="vp-cover-kind">{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '动态' }}</span>
                     </div>
                     <div class="vp-brow-info">
                       <strong class="vp-brow-title" :title="proactiveSummary(msg)">{{ proactiveSummary(msg) }}</strong>
@@ -988,13 +929,13 @@ defineExpose({ focusInput });
 
                 <!-- Expanded Grid Header -->
                 <div v-else class="vp-booklet-bar">
+                  <FeedTagButton :label="feedTag(msg)" :selected="selectedTag === feedTag(msg)" @click="selectCardTag(msg)" />
                   <button
                     type="button"
                     class="vp-booklet-strip"
                     :aria-expanded="true"
                     @click="toggleCard(msg.id)"
                   >
-                    <span class="vp-chip accent vp-booklet-kind">{{ proactiveLabels[msg.refs?.kind ?? msg.episode?.kind ?? ''] ?? '伙伴动态' }}</span>
                     <strong class="vp-booklet-title">{{ proactiveSummary(msg) }}</strong>
                     <span v-if="msg.createdAt" class="vp-msg-time vp-booklet-pushed" :title="'推送时间：' + formatMsgTimeFull(msg.createdAt)">{{ formatMsgTime(msg.createdAt) }}</span>
                     <span class="vp-booklet-caret">

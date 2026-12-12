@@ -27,6 +27,8 @@ def add_tree(datas, source, destination):
 
 
 datas = []
+for skill in ("media-add-work", "media-add-collection", "media-intake"):
+    datas.append((str(repo_root / "skills" / skill / "SKILL.md"), "skills/" + skill))
 add_tree(datas, repo_root / "apps" / "framework" / "frontend", "apps/framework/frontend")
 for frontend in sorted((repo_root / "apps" / "features").glob("*/frontend")):
     add_tree(datas, frontend, frontend.relative_to(repo_root))

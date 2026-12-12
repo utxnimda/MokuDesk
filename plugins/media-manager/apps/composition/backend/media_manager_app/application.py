@@ -1,6 +1,9 @@
 """ASGI composition: routes, static resources, local-origin checks and worker lifecycle."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+import logging
 import os
 from pathlib import Path
 
@@ -96,7 +99,54 @@ class _BrowseLocalApiSecurityMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def build_jp_tv_browse_app(*, operation_log_root: Path | None = None) -> Starlette:
+def _tool_lifespan(workspace):
+    from media_manager_app.ai_tools import ToolSession
+    from media_manager_app.mcp_owner import WorkspaceToolOwner
+    from work_catalog_yaml.jp_tv.browse_settings import get_resolved_browse_settings
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with api_lifespan(app):
+            loop = asyncio.get_running_loop()
+            queue = app.state.api_disk_queue
+
+            class CatalogSession:
+                def __init__(self):
+                    self.current = None
+
+                def call(self, name, arguments):
+                    # Runs on the same serial queue as UI edits. A change of DB configuration
+                    # also invalidates plans from the previous configuration.
+                    settings, _ = get_resolved_browse_settings()
+                    if self.current is None or self.current.settings.filesystem_root != settings.filesystem_root:
+                        self.current = ToolSession(settings)
+                    return self.current.call(name, arguments)
+
+            class ConnectedSession(CatalogSession):
+                def call(self, name, arguments):
+                    job = queue.run(super().call, name, arguments)
+                    return asyncio.run_coroutine_threadsafe(job, loop).result()
+
+            app.state.ai_tool_session = CatalogSession()
+            owner = WorkspaceToolOwner(workspace, ConnectedSession)
+            try:
+                owner.start()
+            except OSError as exc:
+                # The catalog UI and DSH still have their own normal in-process entry point.
+                logging.getLogger(__name__).warning("Local MCP connection unavailable (%s): %s", type(exc).__name__, exc)
+                yield
+                return
+            try:
+                yield
+            finally:
+                owner.begin_shutdown()
+                queue.begin_shutdown()
+                await asyncio.to_thread(owner.stop)
+    return lifespan
+
+
+def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
+                           tool_workspace: Path | None = None) -> Starlette:
     # Some legacy feature adapters initialize workspace-scoped services on
     # import. Load them only after the runtime has selected its workspace.
     from collection_detail import web as api
@@ -298,7 +348,7 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None) -> Starlet
         ),
     ]
     app = Starlette(
-        lifespan=api_lifespan,
+        lifespan=_tool_lifespan(tool_workspace) if tool_workspace is not None else api_lifespan,
         routes=routes,
         middleware=[
             Middleware(_BrowseLocalApiSecurityMiddleware),

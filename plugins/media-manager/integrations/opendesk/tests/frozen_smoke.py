@@ -12,6 +12,11 @@ import urllib.request
 
 def main():
     executable, version = sys.argv[1:]
+    skills = Path(executable).parent / '_internal' / 'application' / 'skills'
+    source_skills = Path(__file__).resolve().parents[3] / 'skills'
+    for name in ('media-add-work', 'media-add-collection', 'media-intake'):
+        relative = Path(name) / 'SKILL.md'
+        assert (skills / relative).read_bytes() == (source_skills / relative).read_bytes()
     # WebView2 can release its metrics cache shortly after the GUI process exits.
     # A locked throwaway browser cache must not invalidate the protocol assertions.
     with tempfile.TemporaryDirectory(prefix='nimda-module-smoke-', ignore_cleanup_errors=True) as directory:
@@ -46,6 +51,23 @@ def main():
                 assert call('module.identity') == dict(id='nimda-workspace', version=version, hostApi=2)
                 hello = call('runtime.hello')
                 assert 'module.prepareShutdown' in hello['capabilities']
+                catalog = call('tools.describe', {'maxContractVersion': 2})
+                assert catalog['contractVersion'] == 2
+                assert {row['method'] for row in catalog['tools']} == {
+                    method for method in hello['capabilities'] if method.startswith('nimda.')
+                    and method not in ('nimda.status', 'nimda.presentation', 'nimda.configure')
+                }
+                assert {row['name'] for row in catalog['tools'] if row['access'] == 'write'} == {
+                    'apply_work', 'apply_collection', 'apply_source', 'apply_archive', 'apply_shortcuts', 'cleanup_source'
+                }
+                schemas = {row['name']: row['inputSchema']['properties'] for row in catalog['tools']}
+                assert 'group_query' in schemas['get_workflow']
+                assert set(schemas['preview_add_collection']['operation']['enum']) == {
+                    'add', 'register_group', 'confirm_catalog', 'normalize_directory', 'rename_work'
+                }
+                assert 'cd_press_path' in schemas['preview_archive'] and 'new_title' in schemas['preview_add_collection']
+                poll = next(row for row in catalog['tools'] if row['name'] == 'get_task')
+                assert poll['method'] == 'nimda.get.task' and poll['readOnly'] and poll['access'] == 'read'
                 url = call('module.webapp')['url']
                 assert url.startswith('http://127.0.0.1:') and '#nimda_session=' in url
                 origin = url.split('/#')[0]
@@ -62,7 +84,7 @@ def main():
                 assert call('runtime.shutdown')['status'] == 'stopping'
                 process.stdin.close()
                 assert process.wait(timeout=30) == 0
-                print('Frozen worker: identity, HTTP gate, stable URL and graceful GUI shutdown passed.')
+                print('Frozen worker: identity, tool catalog, packaged skills, HTTP gate and graceful shutdown passed.')
             finally:
                 if process.poll() is None:
                     # This test never configures a workspace or starts business work.

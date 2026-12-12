@@ -52,6 +52,8 @@ class MediaExecution:
                "planned_moves": len(self.plan["_moves"]), "moved_count": len(self.moved),
                "rollback_count": self.receipt["rollback_count"], "created_directory_count": len(self.created),
                **details}
+        if event == "execution-start" and "release_groups" in self.plan:
+            row["release_groups"] = self.plan["release_groups"]
         payload = (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         descriptor = None
         try:
@@ -138,9 +140,16 @@ class MediaExecution:
         current = snapshot(self.source)
         if current["fingerprint"] != self.plan["_snapshot"]["fingerprint"]:
             raise ValueError("来源目录已变化；请重新预览，尚未移动文件")
-        safe_target(Path(self.plan["target_path"]))
+        destination = safe_target(Path(self.plan["target_path"]))
         self.save_receipt("execution-start", source_fingerprint=current["fingerprint"])
-        self.mkdir(Path(self.plan["target_path"]))
+        if self.plan.get("_exclusive_target"):
+            # A directory appearing after preview belongs to someone else
+            # even if its files happen to have completely different names.
+            self.mkdir(destination.parent)
+            destination.mkdir(exist_ok=False)
+            self.created.append(destination)
+        else:
+            self.mkdir(destination)
         moves = self.plan["_moves"]
         for index, move in enumerate(moves):
             source, target = Path(move["source"]), Path(move["target"])

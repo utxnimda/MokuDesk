@@ -48,6 +48,10 @@ class OrganizerServiceTest(unittest.TestCase):
         self.settings = JpTvBrowseSettings(version=1, filesystem_root=self.db, resolved_default_readable=None,
             resolved_catalog_yaml_paths=(), enum_options={}, enum_labels={}, enum_section_labels={}, app_features=())
         self.service = OrganizerService(journal_root=self.base / "receipts")
+        self.registry = {"release_groups": [{"code": "JSUM"}, {"code": "VCB", "aliases": ["VCB-Studio"]},
+                                            {"code": "VCBA"}],
+                         "translation_groups": [], "catalog_only_groups": [], "combinations": []}
+        self.enterContext(patch("work_catalog_yaml.media_groups.load_media_group_registry", return_value=self.registry))
 
     def seed(self, records=None):
         self.source = self.db / "catalog.yaml"
@@ -85,15 +89,107 @@ class OrganizerServiceTest(unittest.TestCase):
         draft["records"][0]["record"]["user_extra"] = {"keep": "value"}
         plan = self.preview(draft=draft)
         self.assertTrue(plan["can_execute"], plan["issues"])
+        self.assertEqual(plan["draft"]["release_name"], "Demo_BDRip")
         result = self.execute(plan)
         self.assertEqual(result["results"][0]["status"], "succeeded", result)
         self.assertEqual(len(catalog_records(self.settings)), 1)
         self.assertEqual(catalog_records(self.settings)[0]["record"]["user_extra"], {"keep": "value"})
+        self.assertEqual(catalog_records(self.settings)[0]["press"][0]["press_group"], "JSUM")
+        receipt = Path(result["results"][0]["receipt_path"])
+        self.assertEqual(json.loads(receipt.read_bytes().splitlines()[0])["release_groups"], {"Demo_BDRip": "JSUM"})
         for row in plan["files"]:
             self.assertTrue(Path(row["target_path"]).is_file())
         replay = self.execute(plan)
         self.assertTrue(replay["results"][0]["replayed"])
         self.assertEqual(len(catalog_records(self.settings)), 1)
+
+    def test_old_directory_is_preserved_until_explicitly_renamed(self):
+        self.seed()
+        plan = self.preview()
+        self.assertEqual(plan["draft"]["release_name"], self.child.name)
+        warning, = [issue for issue in plan["issues"] if issue["code"] == "release-name-review"]
+        self.assertIn("Demo_BDRip(Jsum) → Demo_BDRip", warning["message"])
+        self.assertFalse(warning["blocking"])
+        draft = plan["draft"]
+        draft["release_name"] = "Demo_BDRip"
+        collection(draft["records"][0]["record"])["collectioned"][0]["press_path"] = draft["release_name"]
+        reviewed = self.preview(draft=draft)
+        self.assertTrue(reviewed["can_execute"], reviewed["issues"])
+        self.assertEqual(Path(reviewed["target_path"]).name, "Demo_BDRip")
+        self.assertTrue(self.child.is_dir())
+
+    def test_second_edition_uses_registered_code_and_keeps_plain_category_names(self):
+        existing = record("Demo", self.root, ["Demo_BDRip"])
+        collection(existing)["collectioned"][0]["press_group"] = "JSUM"
+        self.seed([existing])
+        other = self.root / "Demo_BDRip(VCB)"
+        other.mkdir()
+        (other / "01.mkv").write_bytes(b"another version")
+        draft = self.preview(other)["draft"]
+        item = draft["records"][0]
+        item["press_keys"] = ["1:manual"]
+        collection(item["record"])["collectioned"].append({"press_format": "BDRip", "press_group": "VCB-Studio",
+                                                           "press_path": draft["release_name"]})
+        revised = self.preview(other, draft=draft)
+        self.assertTrue(revised["can_execute"], revised["issues"])
+        self.assertEqual(revised["draft"]["release_name"], "Demo_BDRip(VCB)")
+        self.assertEqual(revised["files"][0]["target_rel"], "Demo_BDRip_Disc/01.mkv")
+        self.assertEqual(collection(revised["draft"]["records"][0]["record"])["collectioned"][1]["press_group"], "VCB")
+        self.registry["release_groups"] = []
+        with self.assertRaisesRegex(ValueError, "未登记"):
+            self.execute(revised)
+        self.assertTrue((other / "01.mkv").exists())
+
+    def test_existing_non_jsum_single_edition_requires_review_before_adding_another(self):
+        existing = record("Demo", self.root, ["Demo_BDRip"])
+        collection(existing)["collectioned"][0]["press_group"] = "VCB"
+        self.seed([existing])
+        draft = self.preview()["draft"]
+        item = draft["records"][0]
+        item["press_keys"] = ["1:manual"]
+        collection(item["record"])["collectioned"].append({"press_format": "BDRip", "press_group": "JSUM",
+                                                           "press_path": draft["release_name"]})
+        plan = self.preview(draft=draft)
+        self.assertFalse(plan["can_execute"])
+        self.assertTrue(any("Demo_BDRip → Demo_BDRip(VCB)" in issue["message"] for issue in plan["issues"]))
+        self.assertEqual(catalog_records(self.settings)[0]["press"][0]["press_path"], "Demo_BDRip")
+
+    def test_unknown_group_is_blocked_on_change_but_grandfathered_on_unchanged_rows(self):
+        existing = record("Demo", self.root, [self.child.name])
+        collection(existing)["collectioned"][0]["press_group"] = "LEGACY"
+        self.seed([existing])
+        first = self.preview()
+        self.assertTrue(first["can_execute"], first["issues"])
+        draft = first["draft"]
+        collection(draft["records"][0]["record"])["collectioned"][0]["press_group"] = "UNKNOWN"
+        invalid = self.preview(draft=draft)
+        self.assertFalse(invalid["can_execute"])
+        self.assertTrue(any(issue["code"] == "group-unregistered" for issue in invalid["issues"]))
+
+    def test_distinct_source_cannot_be_merged_with_existing_release(self):
+        (self.root / "Demo_BDRip").mkdir()
+        plan = self.preview()
+        self.assertTrue(any(issue["code"] == "target-directory-exists" for issue in plan["issues"]))
+        self.assertTrue(self.child.is_dir())
+
+    def test_release_created_during_execution_is_never_adopted(self):
+        draft = self.preview()["draft"]
+        draft["records"][0]["confirmed"] = True
+        plan = self.preview(draft=draft)
+        target = Path(plan["target_path"])
+        original = MediaExecution.save_receipt
+
+        def race(execution, event, **kwargs):
+            original(execution, event, **kwargs)
+            if event == "execution-start":
+                target.mkdir()
+                (target / "external.txt").write_bytes(b"keep")
+
+        with patch.object(MediaExecution, "save_receipt", race):
+            self.assertEqual(self.execute(plan)["failed_count"], 1)
+        self.assertEqual(list(target.iterdir()), [target / "external.txt"])
+        self.assertEqual((self.child / "Demo 01.mkv").read_bytes(), b"episode-one")
+        self.assertEqual(catalog_records(self.settings), [])
 
     def test_existing_work_and_unknown_metadata_are_preserved(self):
         self.seed()
@@ -623,6 +719,7 @@ class OrganizerServiceTest(unittest.TestCase):
         self.assertEqual(plan["counts"]["db_changes"], len(plan["db_changes"]))
 
     def test_media_and_database_states_are_independent(self):
+        self.child = self.child.rename(self.root / "Demo_BDRip")
         sources = [row["relative_path"] for row in snapshot(self.child)["files"]]
         plan = self.preview(strategy="generic", draft={"file_targets": {path: path for path in sources}})
         self.assertEqual(plan["media_status"], "complete")

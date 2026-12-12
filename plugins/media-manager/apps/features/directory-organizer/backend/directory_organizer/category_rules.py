@@ -28,9 +28,10 @@ _SUBTITLE_HINT = re.compile(r"(?i)(?:^|[^a-z])(?:subs?|subtitles?|ass|ssa|srt|su
 _FONT_HINT = re.compile(r"(?i)(?:^|[^a-z])fonts?(?:[^a-z]|$)|字体|字體")
 _MENU = re.compile(r"(?i)(?:^|[^a-z])menu(?:\d*|s)(?:[^a-z]|$)|メニュー|菜[单單]|選單")
 _CM = re.compile(r"(?i)(?:^|[^a-z])cm\d*(?:[^a-z]|$)|コマーシャル")
-_OP_ED = re.compile(r"(?i)(?:^|[^a-z])(?:nc[ _-]?(?:op|ed)\d*|(?:op|ed)\d{0,2}|opening|ending|creditless)(?:[^a-z]|$)|ノン(?:クレジット|テロップ)|オープニング|エンディング|片[头頭尾]|[开開][场場][动動][画畫]|[结結]束[动動][画畫]")
+# Codec annotations such as H264(ED30fps) describe the episode encode.
+OP_ED_MARKER = re.compile(r"(?i)(?:^|[^a-z])(?:nc[ _-]?(?:op|ed)\d*|(?:op|ed)(?![ _-]*\d+(?:[.]\d+)?\s*fps)\d{0,2}|opening|ending|creditless)(?:[^a-z]|$)|ノン(?:クレジット|テロップ)|オープニング|エンディング|片[头頭尾]|[开開][场場][动動][画畫]|[结結]束[动動][画畫]")
 _BONUS = re.compile(r"(?i)(?:^|[^a-z])(?:pv\d*|cm\d*|sp\d*|(?:op|ed)?mv\d*|trailer|teaser|commercial|preview|interview|specialtalk|specials?|extras?|bonus(?:es)?)(?:[^a-z]|$)|映像特典|予告|特報")
-_LOGO_LABEL = re.compile(r"(?i)(?:producer[ _-]+)?logo")
+_NON_EPISODE_LABEL = re.compile(r"(?i)(?:producer[ _-]+)?logo|advice")
 _EPISODE_LABEL = re.compile(r"(?i)(?:ep?(?:isode)?[ ._-]*)?\d{1,3}(?:v\d+)?")
 
 
@@ -72,19 +73,19 @@ def _clean_name(name: str) -> str:
     return _GROUP_BRACKETS.sub(remove_group, name).strip()
 
 
-def _is_logo_resource(name: str) -> bool:
+def _is_non_episode_resource(name: str) -> bool:
     stem = _clean_name(name.rsplit(".", 1)[0])
     tags = list(_GROUP_BRACKETS.finditer(stem))
     values = [next(value for value in tag.groups() if value is not None).strip() for tag in tags]
     for index, (tag, value) in enumerate(zip(tags, values)):
-        if not _LOGO_LABEL.fullmatch(value):
+        if not _NON_EPISODE_LABEL.fullmatch(value):
             continue
         # A leading [Logo] followed by an episode tag can be the work title;
         # [Work][Logo] and [Work][Producer Logo] are resource-type labels.
         if not stem[:tag.start()].strip() and any(_EPISODE_LABEL.fullmatch(value) for value in values[index + 1:]):
             continue
         return True
-    return bool(_LOGO_LABEL.fullmatch(stem))
+    return bool(_NON_EPISODE_LABEL.fullmatch(stem))
 
 
 def _directory_match(context: ResourceContext, category: str, aliases: set[str], *, protect: bool = False,
@@ -230,7 +231,7 @@ class CommonCategoryClassifier:
         match = _directory_match(context, "OP+ED", {"op+ed", "ncop+nced", "ncop&nced", "ncoped", "opening&ending", "ncop", "nced", "ncops", "nceds", "op", "ed", "opening", "ending"})
         if match:
             return match
-        if not context.is_directory and context.ext in VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS and _OP_ED.search(context.name):
+        if not context.is_directory and context.ext in VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS and OP_ED_MARKER.search(context.name):
             return CategoryMatch("OP+ED", "开场 / 结束动画或配套字幕")
         return None
 
@@ -247,7 +248,7 @@ class CommonCategoryClassifier:
         match = _directory_match(context, "Disc", {"disc", "discs"})
         if match:
             return match
-        if not context.is_directory and context.ext in VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS and not _BONUS.search(context.name) and not _is_logo_resource(context.name):
+        if not context.is_directory and context.ext in VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS and not _BONUS.search(context.name) and not _is_non_episode_resource(context.name):
             return CategoryMatch("Disc", "正片视频或字幕")
         return None
 

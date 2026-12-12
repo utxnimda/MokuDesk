@@ -5,8 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../nimda_opendesk/bootstrap.js'), 'utf8');
 
-async function fixture() {
+async function fixture(options = {}) {
   const requests = [], responses = [];
+  const listeners = new Map(), timers = new Map();
   class Element {
     constructor() { this.attributes = {}; this.style = {}; }
     setAttribute(name, value) { this.attributes[name] = value; }
@@ -30,11 +31,20 @@ async function fixture() {
   const context = { console, URL, URLSearchParams, Headers, Request: BrowserRequest, Response, Promise,
     Storage, localStorage: new Storage(), sessionStorage: new Storage(), Element, HTMLImageElement, HTMLAnchorElement,
     location: { origin, href: origin + '/#nimda_session=synthetic-token', hash: '#nimda_session=synthetic-token', pathname: '/', search: '' },
-    history: { replaceState() {} }, addEventListener() {}, document: { getElementById() { return null; }, createElement() { return new Element(); }, body: new Element() },
+    history: { replaceState() {} }, parent: options.parent,
+    addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener(type) { listeners.delete(type); },
+    setInterval(fn) { timers.set(1, fn); return 1; }, clearInterval(id) { timers.delete(id); },
+    document: { getElementById() { return null; }, createElement() { return new Element(); }, body: new Element(),
+      addEventListener() {}, removeEventListener() {} },
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new BrowserRequest(input, init);
       requests.push(request);
-      const response = new Response('{}', { status: request.url.includes('/failure') ? 409 : 200, headers: { 'Content-Type': 'application/json' } });
+      let body = {};
+      if (options.session && request.url.endsWith('/__opendesk/appearance')) {
+        if (request.method === 'POST') options.session.host = await request.json();
+        else body = options.session;
+      }
+      const response = new Response(JSON.stringify(body), { status: request.url.includes('/failure') ? 409 : 200, headers: { 'Content-Type': 'application/json' } });
       responses.push(response);
       return response;
     } };
@@ -42,8 +52,46 @@ async function fixture() {
   vm.runInNewContext(source, context, { filename: 'bootstrap.js' });
   await context.NimdaOpenDeskReady;
   requests.length = 0; responses.length = 0;
-  return { context, requests, responses, origin };
+  return { context, requests, responses, origin, listeners, timers };
 }
+
+test('a hidden frame relays only valid parent snapshots and the native window reads them without transparency', async () => {
+  const session = { host: null, preferences: { 'jp-tv-browse-theme': 'forest' } };
+  const parentOrigin = 'http://127.0.0.1:44567';
+  const parent = { messages: [], postMessage(value, target) { this.messages.push({ value, target }); } };
+  const frame = await fixture({ session, parent });
+  frame.context.location.ancestorOrigins = [parentOrigin];
+  frame.context.document.hidden = true;
+  const receive = (source, origin, theme, uiStyle) => frame.listeners.get('message')({
+    source, origin, data: { type: 'mokudesk:appearance', theme, uiStyle, frosted: true, transparentHost: true },
+  });
+  receive({}, parentOrigin, 'dark', 'lumen');
+  receive(parent, 'http://127.0.0.1:42222', 'dark', 'lumen');
+  receive(parent, parentOrigin, 'bogus', 'lumen');
+  assert.equal(frame.requests.length, 0);
+  receive(parent, parentOrigin, 'sakura', 'fractal');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(session.host, { theme: 'sakura', uiStyle: 'fractal', frosted: true });
+  assert.equal(frame.requests.at(-1).headers.get('X-Nimda-Session'), 'synthetic-token');
+  frame.context.NimdaOpenDeskAdapter.appearance.reportMode('independent');
+  assert.equal(parent.messages.at(-1).target, parentOrigin);
+  assert.equal(parent.messages.at(-1).value.mode, 'independent');
+
+  const popup = await fixture({ session });
+  const seen = [];
+  const stop = popup.context.NimdaOpenDeskAdapter.appearance.watch((host, prefs) => seen.push({ host, prefs }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(seen.at(-1).host.theme, 'sakura');
+  assert.equal(seen.at(-1).host.transparentHost, undefined);
+  assert.equal(seen.at(-1).prefs['jp-tv-browse-theme'], 'forest');
+  receive(parent, parentOrigin, 'dark', 'lumen');
+  await new Promise(resolve => setImmediate(resolve));
+  await popup.timers.get(1)();
+  assert.equal(seen.at(-1).host.theme, 'dark');
+  stop();
+  assert.equal(popup.timers.size, 0);
+  assert.equal(popup.listeners.has('focus'), false);
+});
 
 test('same-origin API fetch authenticates Request objects without changing failure responses', async () => {
   const f = await fixture();

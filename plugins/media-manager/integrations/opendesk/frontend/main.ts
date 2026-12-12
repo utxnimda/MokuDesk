@@ -37,15 +37,25 @@ let stopAppearance: (() => void) | undefined;
 function pushAppearanceToInner() {
   if (!frame?.contentWindow || !serviceOrigin) return;
   const snap = bridge.host.appearance?.getSnapshot();
-  const theme = snap?.theme ?? document.documentElement.dataset.theme ?? 'ocean';
-  const frosted = snap?.frosted ?? document.documentElement.dataset.frosted === 'true';
-  try {
-    frame.contentWindow.postMessage(
-      { type: 'mokudesk:appearance', theme, frosted, transparentHost: true },
-      serviceOrigin,
-    );
-  } catch {
-    // Inner web app may still be initializing; frame load handler retries automatically.
+  if (!snap) return;
+  frame.contentWindow.postMessage({
+    type: 'mokudesk:appearance', theme: snap.theme, uiStyle: snap.uiStyle, frosted: snap.frosted,
+    transparentHost: snap.backdrop === 'transparent',
+  }, serviceOrigin);
+}
+
+function receiveAppearanceMode(event: MessageEvent) {
+  if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== serviceOrigin ||
+      event.data?.type !== 'nimda:appearance-mode') return;
+  const mode = event.data.mode;
+  if (mode !== 'host' && mode !== 'independent') return;
+  const backdrop = mode === 'host' ? 'transparent' : 'opaque';
+  const appearance = bridge.host.appearance;
+  if (appearance && appearance.getSnapshot().backdrop !== backdrop) {
+    void appearance.setBackdrop(backdrop).catch(cause => {
+      operationError = errorMessage(cause);
+      showError(operationError);
+    });
   }
 }
 
@@ -114,6 +124,7 @@ async function changeMode(mode: Mode) {
 }
 
 embedded.addEventListener('click', () => void changeMode('embedded'));
+window.addEventListener('message', receiveAppearanceMode);
 popup.addEventListener('click', () => void changeMode('popup'));
 element('return').addEventListener('click', () => void changeMode('embedded'));
 retry.addEventListener('click', () => void refresh());
@@ -155,6 +166,7 @@ void bridge.ready.then(async () => {
 window.addEventListener('pagehide', () => {
   disposed = true;
   if (pollTimer) clearTimeout(pollTimer);
+  window.removeEventListener('message', receiveAppearanceMode);
   stopAppearance?.();
   bridge.dispose();
 }, { once: true });

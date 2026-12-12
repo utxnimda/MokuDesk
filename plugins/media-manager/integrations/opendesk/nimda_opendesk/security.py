@@ -14,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 RESOURCE = re.compile(r"^/api/(?:catalog-library/(?:people/)?assets/[^/]+|operations/[^/]+/log/file)$")
 PREFERENCE = re.compile(r"^(?:nimda\.|jp-tv-browse-)[A-Za-z0-9_.-]{1,120}$")
+APPEARANCE_KEYS = ("jp-tv-browse-appearance-mode", "jp-tv-browse-theme", "jp-tv-browse-font")
 BOOTSTRAP_PATH = Path(__file__).with_name("bootstrap.js")
 CONFIG_HTML = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>作品管理器</title></head>
 <body style="background:#101827;color:#dce5ef;font:15px system-ui;padding:28px"><h2>作品管理器</h2>
@@ -29,6 +30,7 @@ class SessionGate:
         self.origin = ""
         self.authority = ""
         self.target = None
+        self.host_appearance = None
         self.state = SimpleNamespace()
         self.loop = None
         self.lock = threading.RLock()
@@ -123,7 +125,7 @@ class SessionGate:
         query_tokens = [value for key, value in query if key == "__nimda_session"]
         header_ok = len(session_headers) == 1 and secrets.compare_digest(session_headers[0].encode("utf-8"), self.token.encode("ascii"))
         resource_ok = method in {"GET", "HEAD"} and RESOURCE.fullmatch(path) and len(query_tokens) == 1 and secrets.compare_digest(query_tokens[0].encode("utf-8"), self.token.encode("ascii"))
-        protected = path == "/api" or path.startswith("/api/") or path in {"/__opendesk/status", "/__opendesk/preferences"}
+        protected = path == "/api" or path.startswith("/api/") or path in {"/__opendesk/status", "/__opendesk/preferences", "/__opendesk/appearance"}
         origins = [v.decode("latin1") for k, v in headers if k.lower() == b"origin"]
         if protected and (not (header_ok or resource_ok) or (origins and origins != [self.origin])):
             return await reject(401, "Media Manager session authentication required")
@@ -140,6 +142,23 @@ class SessionGate:
             if stopping:
                 return await reject(503, "Media Manager is finishing active operations and shutting down")
         try:
+            if path == "/__opendesk/appearance":
+                if method == "GET":
+                    prefs = self.controller.preferences()
+                    result = {"host": self.host_appearance, "preferences": {key: prefs[key] for key in APPEARANCE_KEYS if key in prefs}}
+                    return await JSONResponse(result, headers={"Cache-Control": "no-store"})(scope, receive, safe_send)
+                if method != "POST":
+                    return await reject(405, "Method not allowed")
+                try:
+                    value = json.loads(await self.body(receive))
+                except ValueError:
+                    return await reject(400, "Invalid host appearance")
+                if (not isinstance(value, dict) or set(value) != {"theme", "uiStyle", "frosted"} or
+                        value["theme"] not in ("ocean", "sakura", "light", "dark") or value["uiStyle"] not in ("lumen", "fractal") or
+                        type(value["frosted"]) is not bool):
+                    return await reject(400, "Invalid host appearance")
+                self.host_appearance = value
+                return await JSONResponse({"ok": True})(scope, receive, safe_send)
             if path == "/__opendesk/preferences":
                 try:
                     if method == "GET":

@@ -13,9 +13,11 @@ import EvaluationBar from '../../apps/features/virtual_partner/frontend/Evaluati
 import BilibiliActionBar from '../../apps/features/virtual_partner/frontend/BilibiliActionBar.vue';
 import AcfunActionBar from '../../apps/features/virtual_partner/frontend/AcfunActionBar.vue';
 import BilibiliBooklet from '../../apps/features/virtual_partner/frontend/BilibiliBooklet.vue';
+import FeedTagButton from '../../apps/features/virtual_partner/frontend/FeedTagButton.vue';
 import BilibiliAccountPanel from '../../apps/features/virtual_partner/frontend/BilibiliAccountPanel.vue';
 import AcfunAccountPanel from '../../apps/features/virtual_partner/frontend/AcfunAccountPanel.vue';
 import ChatWorkspace from '../../apps/features/virtual_partner/frontend/ChatWorkspace.vue';
+import ChatModelPicker from '../../apps/features/virtual_partner/frontend/ChatModelPicker.vue';
 import MindSidePanel from '../../apps/features/virtual_partner/frontend/MindSidePanel.vue';
 import MemoryWorkspace from '../../apps/features/virtual_partner/frontend/MemoryWorkspace.vue';
 import BehaviorWorkspace from '../../apps/features/virtual_partner/frontend/BehaviorWorkspace.vue';
@@ -27,8 +29,8 @@ import type { LimitedHost } from '../../apps/framework/module-sdk/src';
 beforeAll(() => {
   const components = {
     PartnerApp, PartnerAvatar, PartnerAvatarEditor, PartnerReply, BehaviorClock,
-    EvaluationBar, BilibiliActionBar, AcfunActionBar, BilibiliBooklet, BilibiliAccountPanel, AcfunAccountPanel,
-    ChatWorkspace, MindSidePanel, MemoryWorkspace, BehaviorWorkspace, SettingsWorkspace,
+    EvaluationBar, BilibiliActionBar, AcfunActionBar, BilibiliBooklet, FeedTagButton, BilibiliAccountPanel, AcfunAccountPanel,
+    ChatModelPicker, ChatWorkspace, MindSidePanel, MemoryWorkspace, BehaviorWorkspace, SettingsWorkspace,
   };
   for (const [name, component] of Object.entries(components)) {
     const filename = resolve('apps/features/virtual_partner/frontend', name + '.vue');
@@ -201,6 +203,110 @@ function sampleBootstrap(): BootstrapSnapshot {
 }
 
 describe('Virtual Partner v1.0.0 rebuilt UI', () => {
+  it('filters activity by the exact card label across layouts, categories and earlier pages', async () => {
+    vi.stubGlobal('document', new EventTarget());
+    const snap = sampleBootstrap();
+    const base = snap.messages[0];
+    const card = (seq: number, kind: Episode['kind'], meta: Episode['meta']) => {
+      const episode = { ...sampleEpisode(), id: 'ep' + seq, kind, meta: { ...meta, coverDataUrl: 'data:,' } };
+      return { ...base, id: 'msg' + seq, seq, episode, episodeId: episode.id, refs: { kind } };
+    };
+    snap.messages = [
+      card(3, 'bilibili', { cvid: 123 }), card(4, 'acfun', { contentType: 'article' }),
+      card(5, 'reflection', {}), card(6, 'bilibili', { contentType: 'inbox' }),
+    ];
+    snap.hasOlder = true;
+    snap.oldestSeq = 3;
+    const callWorker = vi.fn(async (method: string) => {
+      if (method === 'partner.bootstrap') return snap;
+      if (method === 'partner.chat.earlier') return { messages: [card(1, 'bilibili', { contentType: 'article' }), card(2, 'acfun', { contentType: 'moment' })], oldestSeq: 1, hasOlder: false };
+      throw new Error('Unexpected RPC: ' + method);
+    });
+    const root = new StubEl('div');
+    const app = renderer.createApp(PartnerApp, { host: { available: true, callWorker } as unknown as LimitedHost });
+    app.provide(Vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    mounted.push(app);
+    await flush();
+    const byLabel = (parent: StubEl, label: string) => parent.nodes.find(el => el.props['aria-label'] === label)!;
+    const button = (parent: StubEl, name: string) => parent.nodes.find(el => el.tag === 'button' && el.label === name)!;
+    const click = async (el: StubEl) => { el.click(); await flush(); };
+    await click(byLabel(root, '筛选标签：专栏'));
+    const feed = byLabel(root, '伙伴动态独立栏目');
+    const tags = () => byLabel(feed, '按标签筛选');
+    const cards = () => feed.nodes.filter(el => String(el.props.class ?? '').split(' ').includes('vp-feed-item'));
+    expect(cards()).toHaveLength(1);
+    expect(byLabel(tags(), '筛选标签：专栏').props['aria-pressed']).toBe(true);
+    await click(button(feed, '加载更早记录'));
+    expect(callWorker).toHaveBeenCalledWith('partner.chat.earlier', { topicId: 'topic-1', beforeSeq: 3 });
+    expect(cards()).toHaveLength(2);
+    await click(button(byLabel(feed, '动态分类'), '视频/专栏'));
+    expect(cards()).toHaveLength(4);
+    expect(byLabel(tags(), '筛选标签：消息回复')).toBeUndefined();
+    await click(byLabel(tags(), '筛选标签：A站文章'));
+    await click(byLabel(feed, '单列横卡视图'));
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].nodes.some(el => String(el.props.class ?? '').includes('vp-brow-head'))).toBe(true);
+    await click(byLabel(cards()[0], '筛选标签：A站文章'));
+    expect(cards()).toHaveLength(4);
+    await click(button(byLabel(feed, '动态分类'), '其他'));
+    expect(byLabel(cards()[0], '筛选标签：记忆反思日记')).toBeDefined();
+    await click(button(byLabel(feed, '动态分类'), '全部'));
+    expect(cards()).toHaveLength(6);
+  });
+  it('delivers a scheduled check-in as a chat turn in both feed layouts', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('document', new EventTarget());
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => key.endsWith('.splitFeed') ? '1' : null,
+        setItem: vi.fn(),
+      });
+      const snap = sampleBootstrap();
+      const base = snap.messages[0];
+      const answer = { ...base, id: 'answer', seq: 2, kind: 'reply' as const, episode: null, episodeId: null, refs: {}, text: '明天有空。' };
+      const greeting = { ...answer, id: 'checkin', seq: 3, kind: 'proactive' as const, refs: { kind: 'checkin' }, text: '上次说的那幅画，画得怎么样了？' };
+      snap.messages.push(answer);
+      snap.behaviors.nextAt = Date.now();
+      let greeted = false;
+      const callWorker = vi.fn(async (method: string) => {
+        if (method === 'partner.bootstrap') return { ...snap, messages: greeted ? [...snap.messages, greeting] : [...snap.messages] };
+        if (method === 'partner.behaviors.tick') {
+          greeted = true;
+          return { startedId: 'scheduled-run', startedBehaviorId: 'proactive_checkin', behaviors: { ...snap.behaviors, activeAutoCount: 0 } };
+        }
+        if (method === 'partner.behaviors.live') return { live: null, behaviors: { ...snap.behaviors, activeAutoCount: 0 } };
+        if (method === 'partner.bilibili.cover') return { episode: sampleEpisode(), coverDataUrl: '' };
+        throw new Error('Unexpected RPC: ' + method);
+      });
+      const root = new StubEl('div');
+      const app = renderer.createApp(PartnerApp, { host: { available: true, callWorker } as unknown as LimitedHost });
+      app.provide(Vue.ssrContextKey, { modules: new Set() });
+      app.mount(root);
+      mounted.push(app);
+      await flush();
+      const transcript = () => root.nodes.find(el => el.props['aria-label'] === '对话消息流')!;
+      const hasBody = (el: StubEl, text: string) => el.nodes.some(node => String(node.props.innerHTML ?? '').includes(text));
+      expect(transcript().label).toContain('回答');
+      expect(hasBody(transcript(), greeting.text)).toBe(false);
+      const assertGreeting = () => {
+        const turns = transcript().nodes.filter(el => el.tag === 'article' && hasBody(el, greeting.text));
+        expect(turns).toHaveLength(1);
+        expect(turns[0].nodes.find(el => el.tag === 'small')?.label).toBe('主动');
+        expect(turns[0].nodes.some(el => el.props['aria-expanded'] !== undefined)).toBe(false);
+      };
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      assertGreeting();
+      expect(transcript().label).not.toContain(base.text);
+      root.nodes.find(el => el.props['aria-label'] === '切换非直接对话独立栏目')!.click();
+      await flush();
+      assertGreeting();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('renders left identity rail, proactive chat card with like/rating, split right Mind/Behaviors panel, and switches workspaces', async () => {
     vi.stubGlobal('document', new EventTarget());
     const snap = sampleBootstrap();
@@ -308,6 +414,8 @@ describe('Virtual Partner v1.0.0 rebuilt UI', () => {
 
   it('fetches and lets user select shared OpenAI-compatible model right inside chat workspace', async () => {
     vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('Document', EventTarget);
+    vi.stubGlobal('ShadowRoot', EventTarget);
     const snap = sampleBootstrap();
     snap.connection = {
       source: 'shared',
@@ -346,12 +454,27 @@ describe('Virtual Partner v1.0.0 rebuilt UI', () => {
     await flush();
 
     expect(callWorker).toHaveBeenCalledWith('partner.connection.shared.models', {});
-    const select = root.nodes.find(el => el.tag === 'select' && el.props['aria-label'] === '选择通用 AI 模型');
-    expect(select).toBeTruthy();
-    expect(select!.label).toContain('deepseek-chat');
-    (select!.props.onChange as (e: unknown) => void)({ target: { value: 'deepseek-chat' } });
+    const picker = root.nodes.find(el => el.props['aria-label'] === '选择通用 AI 模型')!;
+    picker.click();
+    await flush();
+    const search = () => root.nodes.find(el => el.props.role === 'combobox')!;
+    const options = () => root.nodes.filter(el => el.props.role === 'option');
+    expect(options().map(el => el.label)).toEqual(['deepseek-chat', 'gpt-4.1-mini']);
+    search().props['onUpdate:modelValue']('DEEP');
+    await flush();
+    expect(options().map(el => el.label)).toEqual(['deepseek-chat', '使用自定义 ID · DEEP']);
+    search().props.onKeydown({ key: 'Enter', preventDefault() {} });
     await flush();
     expect(callWorker).toHaveBeenCalledWith('partner.connection.shared.model', { model: 'deepseek-chat' });
+    expect(picker.label).toContain('deepseek-chat');
+    picker.click();
+    await flush();
+    expect(options()[0].props['aria-selected']).toBe(true);
+    search().props['onUpdate:modelValue']('custom/small');
+    await flush();
+    options()[0].click();
+    await flush();
+    expect(callWorker).toHaveBeenCalledWith('partner.connection.shared.model', { model: 'custom/small' });
   });
 
   it('encodes valid local SVG QR code and executes real Bilibili like, favorite, and comment reply from chat card', async () => {

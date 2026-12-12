@@ -18,8 +18,31 @@ try {
 const source = fs.readFileSync(path.join(__dirname, '../frontend/main.ts'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('inner documents use the host palette for text, surfaces and accents', () => {
+  const project = hostRoot || path.resolve(__dirname, '../../../../..');
+  const host = fs.readFileSync(path.join(project, 'apps/framework/frontend/src/themes.css'), 'utf8');
+  const inner = fs.readFileSync(path.join(__dirname, '../../../apps/framework/frontend/styles/app.css'), 'utf8');
+  function readTokens(css, selector) {
+    const block = css.split(selector + ' {')[1].split('}')[0];
+    return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)]
+      .map(([, key, value]) => [key, value.replace(/\s+/g, ' ').trim()]));
+  }
+  for (const theme of ['ocean', 'sakura', 'light', 'dark']) {
+    const expected = readTokens(host, `[data-theme-preview="${theme}"]`);
+    const actual = readTokens(inner, `html[data-mokudesk-theme="${theme}"]`);
+    for (const key of ['bg', 'bg-ambient', 'surface', 'surface-soft', 'control-border', 'border',
+      'text', 'muted', 'accent', 'accent-gradient', 'accent-glow', 'shadow']) {
+      assert.ok(expected[key], key);
+      assert.equal(actual[key], expected[key], `${theme}: --${key}`);
+    }
+  }
+});
+
 async function fixture(configured = false) {
   const elements = new Map(), timers = new Map(), calls = [], frames = [];
+  const windowListeners = new Map(), posted = [], backdrops = [];
+  const appearance = { theme: 'sakura', uiStyle: 'lumen', backdrop: 'transparent', frosted: true };
+  let appearanceListener;
   let nextTimer = 0, configureFailure = null, presentationFailure = null;
   let session = { url: 'http://127.0.0.1:45678/#nimda_session=synthetic', mode: 'embedded', configured };
   class Element {
@@ -34,6 +57,7 @@ async function fixture(configured = false) {
       this.listeners = new Map();
       this.navigations = 0;
       this.contentDocument = { unsavedInput: '' };
+      this.contentWindow = { postMessage(value, origin) { posted.push({ value, origin }); } };
     }
     set src(value) { this.source = value; this.navigations++; }
     get src() { return this.source; }
@@ -53,6 +77,11 @@ async function fixture(configured = false) {
     ready: Promise.resolve(),
     dispose() {},
     host: {
+      appearance: {
+        getSnapshot: () => appearance,
+        onChange(fn) { appearanceListener = fn; return () => { appearanceListener = null; }; },
+        async setBackdrop(value) { appearance.backdrop = value; backdrops.push(value); appearanceListener(appearance); },
+      },
       async callWorker(method, params) {
         calls.push({ method, params });
         if (method === 'nimda.configure') {
@@ -86,7 +115,7 @@ async function fixture(configured = false) {
         return element;
       },
     },
-    window: { addEventListener() {} },
+    window: { addEventListener(type, fn) { windowListeners.set(type, fn); }, removeEventListener(type) { windowListeners.delete(type); } },
     setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; },
     clearTimeout(id) { timers.delete(id); },
   };
@@ -97,7 +126,8 @@ async function fixture(configured = false) {
   vm.runInNewContext(compiled.outputText, context, { filename: 'wrapper.js' });
   await settle();
   return {
-    elements, calls, frames,
+    elements, calls, frames, posted, backdrops, windowListeners,
+    setHostTheme(value) { appearance.theme = value; appearanceListener(appearance); },
     failConfiguration(message) { configureFailure = message; },
     failPresentation(message) { presentationFailure = message; },
     async poll() {
@@ -109,6 +139,29 @@ async function fixture(configured = false) {
     },
   };
 }
+
+test('host updates reach the single inner frame and only that service may negotiate its backdrop', async () => {
+  const f = await fixture(true);
+  const frame = f.frames[0], origin = 'http://127.0.0.1:45678';
+  await frame.dispatch('load');
+  assert.equal(f.posted.at(-1).origin, origin);
+  assert.equal(f.posted.at(-1).value.theme, 'sakura');
+  await f.elements.get('popup').dispatch('click');
+  assert.equal(f.elements.get('viewport').hidden, true);
+  f.setHostTheme('dark');
+  assert.equal(f.posted.at(-1).value.theme, 'dark');
+  const negotiate = (source, origin, mode) => f.windowListeners.get('message')({ source, origin, data: { type: 'nimda:appearance-mode', mode } });
+  negotiate({}, origin, 'independent');
+  negotiate(frame.contentWindow, 'http://127.0.0.1:18181', 'independent');
+  negotiate(frame.contentWindow, origin, 'unknown');
+  assert.deepEqual(f.backdrops, []);
+  negotiate(frame.contentWindow, origin, 'independent');
+  assert.equal(f.posted.at(-1).value.transparentHost, false);
+  negotiate(frame.contentWindow, origin, 'host');
+  assert.deepEqual(f.backdrops, ['opaque', 'transparent']);
+  f.windowListeners.get('pagehide')();
+  assert.equal(f.windowListeners.has('message'), false);
+});
 
 test('configuration errors survive successful status polling until the user edits or retries', async () => {
   const f = await fixture();

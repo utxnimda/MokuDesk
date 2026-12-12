@@ -1,5 +1,5 @@
 /* Shared interaction vocabulary. Feature styles own layout, not button themes.
- * All action buttons have a quiet outline; selection uses accent text + border.
+ * Secondary actions have a quiet outline; primary actions use a solid accent.
  * Dense cells, tree hit targets and whole-card buttons keep feature geometry.
  * Use aria-pressed / aria-selected / aria-current for persistent selection;
  * data-filter-active marks applied filters, never unsubmitted input drafts.
@@ -9,12 +9,13 @@
   --ui-control-height: 30px;
   --ui-control-padding: 4px 9px;
   --ui-control-font-size: 13px;
-  --ui-radius: 5px;
-  --ui-panel-radius: 8px;
-  --ui-action-border: color-mix(in srgb, var(--muted) 40%, var(--panel));
+  --ui-radius: 7px;
+  --ui-panel-radius: 12px;
+  --ui-action-border: var(--control-border, color-mix(in srgb, var(--muted) 40%, var(--panel)));
+  --ui-accent-ink: color-mix(in srgb, var(--accent) 65%, var(--text));
   --ui-active-border: var(--accent);
-  --ui-active-bg: color-mix(in srgb, var(--accent) 6%, var(--panel));
-  --ui-hover-bg: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  --ui-active-bg: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  --ui-hover-bg: color-mix(in srgb, var(--accent) 7%, var(--panel));
   --ui-focus-ring: var(--accent);
   --browse-btn-py: 4px;
   --browse-btn-px: 9px;
@@ -28,6 +29,19 @@
   --text-color: var(--text);
   --text-secondary: var(--muted);
 }
+
+/* Standalone palettes provide the same surface roles as the embedded page. */
+:root:not([data-mokudesk-theme]) {
+  --bg-ambient: radial-gradient(ellipse at top left, color-mix(in srgb, var(--accent) 6%, transparent), transparent 55%), var(--bg);
+  --surface: var(--panel);
+  --surface-soft: color-mix(in srgb, var(--bg) 24%, var(--panel));
+  --control-border: color-mix(in srgb, var(--muted) 40%, var(--panel));
+  --accent-gradient: linear-gradient(105deg, var(--accent), var(--ui-accent-ink));
+  --accent-glow: color-mix(in srgb, var(--accent) 20%, transparent);
+  --on-accent: var(--btn-on-accent);
+  --shadow: 0 4px 16px color-mix(in srgb, var(--text) 3%, rgb(0 0 0 / 9%));
+}
+:root:not([data-mokudesk-theme]) body.nimda-ui { background: var(--bg-ambient); }
 
 body.nimda-ui :is(button, input, select, textarea):not(:where([data-ui-custom], .organizer-json-editor)) { font-family: var(--app-font-family); }
 body.nimda-ui button:not(:where(
@@ -44,8 +58,8 @@ body.nimda-ui .btn:not(:where([data-ui-custom])) {
   padding: var(--ui-control-padding);
   border: 1px solid var(--ui-action-border);
   border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--muted);
+  background: var(--surface-soft, var(--panel));
+  color: var(--text);
   -webkit-text-fill-color: currentColor;
   box-shadow: none;
   font-family: var(--app-font-family);
@@ -56,14 +70,8 @@ body.nimda-ui .btn:not(:where([data-ui-custom])) {
   cursor: pointer;
 }
 
-body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary, .organizer-primary-action) {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
-  -webkit-text-fill-color: currentColor;
-  background-color: transparent;
-}
 body.nimda-ui :is(button, .btn):not(:where([data-ui-custom], .library-card-link, .operation-launcher, .operation-history-item, .operation-log-match)):hover:not(:where(:disabled, [aria-disabled="true"])) {
-  color: var(--accent);
+  color: var(--ui-accent-ink);
   border-color: var(--accent);
   -webkit-text-fill-color: currentColor;
   background-color: var(--ui-hover-bg);
@@ -74,11 +82,23 @@ body.nimda-ui :is(
   .app-tab.is-active, .app-tab.on, .nimda-section-tab.is-active,
   .sheet-filter-trigger-active, .ui-filter-active, [data-filter-active="true"]
 ) {
-  color: var(--accent);
+  color: var(--ui-accent-ink);
   -webkit-text-fill-color: currentColor;
   border-color: var(--ui-active-border);
   background-color: var(--ui-active-bg);
   box-shadow: none;
+}
+body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary, .organizer-primary-action) {
+  color: var(--on-accent, var(--btn-on-accent));
+  -webkit-text-fill-color: currentColor;
+  background: var(--ui-accent-ink);
+  border-color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary, .organizer-primary-action):hover:not(:where(:disabled, [aria-disabled="true"])) {
+  color: var(--on-accent, var(--btn-on-accent));
+  background: color-mix(in srgb, var(--ui-accent-ink) 85%, var(--text));
+  box-shadow: 0 2px 10px var(--accent-glow, var(--ui-action-border));
 }
 body.nimda-ui :is(button, .btn, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--ui-focus-ring);
@@ -109,33 +129,51 @@ body.nimda-ui :is(input:not([type]), input[type="text"], input[type="search"], i
   box-sizing: border-box;
   min-height: var(--ui-control-height);
   padding: var(--ui-control-padding);
-  border: 1px solid var(--border);
+  border: 1px solid var(--ui-action-border);
   border-radius: var(--ui-radius);
   color: var(--text);
   -webkit-text-fill-color: currentColor;
-  background-color: var(--panel);
+  background-color: var(--surface, var(--panel));
   font-size: var(--ui-control-font-size);
   line-height: 1.4;
 }
 body.nimda-ui :is(input, select, textarea)[data-filter-active="true"] {
   border-color: var(--ui-active-border);
-  color: var(--accent);
+  color: var(--ui-accent-ink);
   -webkit-text-fill-color: currentColor;
   background-color: var(--ui-active-bg);
 }
 body.nimda-ui :is(input, select, textarea):disabled { opacity: .6; cursor: not-allowed; }
-body.nimda-ui :is(input, textarea)::placeholder { color: var(--muted); opacity: .8; }
+body.nimda-ui :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
 body.nimda-ui :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
 body.nimda-ui select option { color: var(--select-option-fg, var(--text)); background: var(--select-option-bg, var(--panel)); }
-body.nimda-ui .library-maintenance[open] > .library-button { background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / 12%); }
+body.nimda-ui .library-maintenance[open] > .library-button { background: var(--select-option-bg); box-shadow: var(--shadow); }
 body.nimda-ui .library-maintenance > summary { box-sizing: border-box; min-height: var(--ui-control-height); padding: var(--ui-control-padding); border: 1px solid var(--ui-action-border); border-radius: var(--ui-radius); }
 body.nimda-ui .library-maintenance > summary:hover { color: var(--accent); border-color: var(--accent); background: var(--ui-hover-bg); }
 
-body.nimda-ui .top { gap: 8px 22px; padding-block: 12px; }
-body.nimda-ui .app-brand-name { color: var(--text); font-size: 22px; font-weight: 500; letter-spacing: 0; }
-body.nimda-ui :is(h1, h2, h3) { font-weight: 500; }
-body.nimda-ui .app-tabs { flex-wrap: wrap; gap: 5px; padding-block: 8px; overflow-x: visible; }
+body.nimda-ui .top {
+  gap: 8px 22px;
+  padding-block: 12px;
+  background: linear-gradient(110deg, var(--top-grad-from), var(--top-grad-to));
+}
+body.nimda-ui .app-brand-name { color: var(--text); font-weight: 650; letter-spacing: -.035em; }
+body.nimda-ui .app-tabs {
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-block: 8px;
+  overflow-x: visible;
+  background: var(--surface-soft, var(--panel));
+}
 body.nimda-ui .app-tab { border: 1px solid var(--ui-action-border); border-radius: var(--ui-radius); }
+body.nimda-ui .app-tab:where(:not(.is-active, .on)) { border-color: transparent; background: transparent; }
+body.nimda-ui .app-tab:is(.is-active, .on) {
+  font-weight: 650;
+  background-image: var(--accent-gradient, linear-gradient(var(--ui-accent-ink), var(--ui-accent-ink)));
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+  background-position: bottom;
+}
+body.nimda-ui .sheet-wrap { border-radius: var(--ui-panel-radius); box-shadow: var(--shadow, none); }
 body.nimda-ui .toolbar-row { gap: 8px 12px; }
 body.nimda-ui :is(dialog, .cfg-panel, .yaml-pick-panel, .enum-editor-panel) { border-radius: var(--ui-panel-radius); }
 body.nimda-ui .collection-year-chip { border-radius: var(--ui-radius); }
@@ -157,4 +195,7 @@ body.nimda-ui .operation-history-item[aria-pressed="true"] { border-color: var(-
 }
 @media (prefers-reduced-motion: reduce) {
   body.nimda-ui :is(button, input, select, textarea) { transition: none; }
+}
+@media (forced-colors: active) {
+  body.nimda-ui :is(.app-tab.is-active, button[aria-selected="true"], button[aria-pressed="true"], [data-filter-active="true"]) { border-color: Highlight; }
 }

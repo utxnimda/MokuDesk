@@ -38,7 +38,8 @@ class StrategyMetadataTests(unittest.TestCase):
             plan = propose_layout(source, files("01.mkv"))
             self.assertEqual(plan["strategy_id"], "generic")
             self.assertEqual(plan["title"], title)
-            self.assertEqual(plan["release_name"], title + "_BDRip(VCBM)")
+            self.assertEqual(plan["release_name"], title + "_BDRip")
+            self.assertEqual(plan["press_group"], "VCBM")
 
     def test_bracketed_title_is_not_codec_or_group(self):
         plan = propose_layout("[VCB-Studio&Airota][Kekkai Sensen & Beyond][BDRip][Ma10p_1080p][x265_flac]", files("01.mkv"))
@@ -84,7 +85,8 @@ class StrategyMetadataTests(unittest.TestCase):
     def test_user_override_can_select_auto_strategy(self):
         plan = propose_layout("作品_BDRip", files("01.mkv"), overrides={"press_group": "Jsum"})
         self.assertEqual(plan["strategy_id"], "generic")
-        self.assertEqual(plan["release_name"], "作品_BDRip(Jsum)")
+        self.assertEqual(plan["release_name"], "作品_BDRip")
+        self.assertEqual(plan["press_group"], "Jsum")
 
     def test_list_strategy_choices(self):
         choices = list_strategies()

@@ -11,16 +11,18 @@ from pathlib import Path
 
 from .protocol import ProtocolError
 from .security import PREFERENCE, SessionGate
+from .tool_tasks import DshToolTasks, GET_TASK
 
 if getattr(sys, "frozen", False):
     # Build tooling generates this Python constant from the package manifest.
     # No runtime parameter or mutable user configuration can change identity.
-    from ._build_identity import IDENTITY
+    from ._build_identity import IDENTITY, METHODS
 else:
     _manifest = json.loads(Path(__file__).resolve().parents[1].joinpath("manifest.json").read_text(encoding="utf-8"))
     IDENTITY = {key: _manifest[key] for key in ("id", "version", "hostApi")}
+    METHODS = _manifest["methods"]
 CAPABILITIES = sorted(["runtime.hello", "runtime.ping", "runtime.shutdown", "module.identity",
-                       "module.webapp", "module.prepareShutdown", "nimda.status", "nimda.presentation", "nimda.configure"])
+                       "module.webapp", "module.prepareShutdown", *METHODS])
 _COPIED_PATH_MARKS = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
 
 
@@ -79,6 +81,7 @@ class Controller:
         self._preferences = self._read_json("preferences.json", {})
         self.app_factory, self.mutex_factory, self.server_factory = app_factory, mutex_factory, server_factory
         self.gate = SessionGate(self)
+        self.tool_tasks = DshToolTasks(self.gate)
         self._loader = None
 
     def _read_json(self, name, fallback):
@@ -229,7 +232,8 @@ class Controller:
                 from work_catalog_yaml.desktop import configure_desktop_workspace
                 configure_desktop_workspace(self.root, path)
                 from media_manager_app.application import build_jp_tv_browse_app
-                app = build_jp_tv_browse_app(operation_log_root=path / "data" / "framework" / "logs" / "operations")
+                app = build_jp_tv_browse_app(operation_log_root=path / "data" / "framework" / "logs" / "operations",
+                                             tool_workspace=path)
             else:
                 app = self.app_factory(self.root, path)
             self.native.configure_services()
@@ -286,11 +290,21 @@ class Controller:
         if self.instance is not None:
             self.instance.release()
             self.instance = None
-        self._shutdown = True
+        with self.gate.lock:
+            self.tool_tasks.tasks.clear()
+            self._shutdown = True
 
     def dispatch(self, method, params):
         if method not in CAPABILITIES:
             raise ProtocolError("METHOD_NOT_FOUND", "Unknown module method.")
+        if method == "tools.describe":
+            version = params.get("maxContractVersion", 1)
+            if set(params) - {"maxContractVersion"} or type(version) is not int or version < 1:
+                raise ProtocolError("INVALID_PARAMS", "Invalid maximum tool contract version.")
+            if version == 1:
+                return {"contractVersion": 1, "tools": []}
+            from media_manager_app.ai_tools import tool_descriptors
+            return {"contractVersion": 2, "tools": [*tool_descriptors(), GET_TASK]}
         if method == "nimda.configure":
             if set(params) != {"workspace"}:
                 raise ProtocolError("INVALID_PARAMS", "nimda.configure accepts only workspace.")
@@ -299,6 +313,10 @@ class Controller:
             if set(params) != {"mode"}:
                 raise ProtocolError("INVALID_PARAMS", "nimda.presentation accepts only mode.")
             return self.presentation(params["mode"])
+        if method == "nimda.get.task":
+            return self.tool_tasks.poll(params)
+        if method.startswith("nimda.") and method != "nimda.status":
+            return self.tool_tasks.submit(method.removeprefix("nimda.").replace(".", "_"), params)
         if params:
             raise ProtocolError("INVALID_PARAMS", "This method accepts an empty params object.")
         if method == "runtime.hello":

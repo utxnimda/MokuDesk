@@ -14,7 +14,11 @@ import re
 import unicodedata
 from typing import Any, Mapping, Sequence
 
-from .category_rules import AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, CommonCategoryClassifier, ResourceContext
+from work_catalog_yaml.media_groups_naming import (
+    WINDOWS_RESERVED as _WINDOWS_RESERVED, release_directory_name, safe_directory_name as _safe_directory_name,
+)
+
+from .category_rules import AUDIO_EXTENSIONS, OP_ED_MARKER, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, CommonCategoryClassifier, ResourceContext
 
 
 # Only these raw, top-level publisher containers are replaced by category
@@ -31,7 +35,6 @@ _FORMAT = re.compile(r"(?i)(?<![a-z0-9])(?P<format>bd[ _-]?rip|dvd[ _-]?rip|web[
 _RELEASE_SUFFIX = re.compile(r"(?i)^(?P<title>.+?)_(?P<format>BDRip|DVDRip|WEB-DL|WEBRip|BDREMUX|REMUX|R2Jraw|\d{3,4}p)(?:\((?P<group>[^()]*)\))?$")
 _DATE_OR_TRACKS = re.compile(r"(?i)^(?:\d{4}(?:[-~–]\d{2,4})?|\d{8}|\d+(?:[-~–]\d+)?(?:fin|end|complete)?(?:\s*\+\s*(?:sp|ova|oad|ncop|nced))*|(?:tv|ova|oad|sp|movie))$")
 _TECHNICAL = re.compile(r"(?i)\b(?:bd(?:rip|remux)?|dvd(?:rip)?|blu[- _]?ray|web[- _]?(?:dl|rip)|remux|r2jraw|\d{3,4}[pi]|\d{3,4}[x×]\d{3,4}|avc|hevc|x26[45]|h[.]?26[45]|av1|flac|aac|dts(?:-hd)?|truehd|ac3|pcm|hi10p|ma(?:8|10|12)p|(?:8|10|12)bit)\b")
-_OP_ED = re.compile(r"(?i)(?:^|[^a-z])(?:nc[ _-]?(?:op|ed)|(?:op|ed)\d{0,2}|opening|ending|creditless)(?:[^a-z]|$)|ノン(?:クレジット|テロップ)|オープニング|エンディング|片[头頭尾]|[开開][场場][动動][画畫]|[结結]束[动動][画畫]")
 _MUSIC_HINT = re.compile(r"(?i)(?:^|[^a-z])(?:ost|album|soundtrack|song|songs|track|music|single|opening|ending|ncop|nced)(?:[^a-z]|$)|原声|原聲|主題歌|主题曲|挿入歌|キャラクターソング|ドラマcd")
 _COMPANION_TAGS = re.compile(r"(?i)(?:^|(?<=[\s_.\[(-]))(?:jpn|jp|japanese|eng|english|chs|cht|sc|tc|chi|audio|commentary|external|dual|multi|flac|aac|ac3|eac3|dts|truehd|pcm|\d[.]\d(?:ch)?)(?=$|[\s_.\])+-])|外置音轨|外置音軌|音轨|音軌|日语|日語|国语|國語")
 _SEASON_EPISODE = re.compile(r"(?i)(?:^|[^a-z0-9])s(?P<s>\d{1,2})[ ._-]*e(?P<e>\d+)(?:v\d+)?(?![a-z0-9])")
@@ -44,9 +47,7 @@ _EPISODE_PATTERNS = (
     re.compile(r"(?i)^(\d+)(?:v\d+)?\s*-\s+"),
     re.compile(r"(?i)(?:^|[ _.-])(\d+)(?:v\d+)?(?:[ ._-]*(?:chs|cht|sc|tc|jpn|eng|简体|繁体|簡體|繁體|简|繁))*\s*$"),
 )
-_WINDOWS_RESERVED = re.compile(r"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[.]|$)")
 _INVALID_COMPONENT = re.compile(r'[<>:"|?*\x00-\x1f]')
-_SAFE_NAME_TRANSLATION = str.maketrans({'/': '／', '\\': '＼', ':': '：', '*': '＊', '?': '？', '"': '＂', '<': '＜', '>': '＞', '|': '｜'})
 
 @dataclass(frozen=True)
 class DirectoryRule:
@@ -139,14 +140,6 @@ def _technical_token(value: str) -> bool:
 
 def _is_group_label(value: str) -> bool:
     return bool(_KNOWN_GROUP.fullmatch(value) or ((_VCB.search(value) or _JSUM.search(value)) and re.search(r"[&+×]", value)))
-
-
-def _safe_directory_name(value: str) -> str:
-    name = value.translate(_SAFE_NAME_TRANSLATION)
-    name = re.sub(r"[\x00-\x1f]", "", name).strip().rstrip(". ")
-    if _WINDOWS_RESERVED.match(name):
-        name = "_" + name
-    return name
 
 
 def _clean_nested_directory(name: str) -> str:
@@ -309,7 +302,7 @@ class BaseOrganizer(CommonCategoryClassifier):
             disc_audio = disc_root and extension in AUDIO_EXTENSIONS - {".cue"}
             audio = extension in AUDIO_EXTENSIONS - {".cue"} and not item.preserve and item.category == "CD"
             album_rule = self.filter_directory(path.split("/")[:-1])
-            if audio and (album_rule is not None or _MUSIC_HINT.search(path) or _OP_ED.search(path.rsplit("/", 1)[-1])):
+            if audio and (album_rule is not None or _MUSIC_HINT.search(path) or OP_ED_MARKER.search(path.rsplit("/", 1)[-1])):
                 audio = False
             if not extracted_subtitle and not loose_subtitle and not audio and not disc_audio:
                 result.append((path, item))
@@ -424,8 +417,8 @@ class BaseOrganizer(CommonCategoryClassifier):
             issues.append(_issue("title-unresolved", "无法可靠识别作品名，请手动填写或关联数据库作品", path=source_name))
         if not metadata["press_format"]:
             issues.append(_issue("format-unresolved", "无法识别压制格式，请手动选择或填写压制格式", path=source_name))
-        release_name = _safe_directory_name(metadata["title"] + ("_" + metadata["press_format"] if metadata["press_format"] else "")
-                                            + ("(" + metadata["press_group"] + ")" if metadata["press_group"] else ""))
+        release_name = release_directory_name(metadata["title"], metadata["press_format"], metadata["press_group"],
+                                              format_count=overrides.get("format_count", 1))
         release_name = str(overrides.get("release_name", release_name or source_name))
         category_title, category_format = metadata["title"], metadata["press_format"]
         # A standard target release name is authoritative even when the DB

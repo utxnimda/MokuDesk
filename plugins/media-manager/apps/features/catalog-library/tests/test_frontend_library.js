@@ -624,6 +624,32 @@ test("collapsing sidebar preserves filters, search drafts, cards, and never read
   assert.equal(preferences.get("nimda.catalog-library.sidebar-collapsed"), "false");
 });
 
+test("narrow windows initially show results and remember the filter rail separately from desktop", async () => {
+  const f = domFixture(), preferences = new Map(), listeners = new Set();
+  const narrow = {
+    matches: true,
+    addEventListener: (_event, listener) => listeners.add(listener),
+    removeEventListener: (_event, listener) => listeners.delete(listener)
+  };
+  f.window.matchMedia = () => narrow;
+  f.window.NimdaCommon.readPreference = key => preferences.get(key);
+  f.window.NimdaCommon.writePreference = (key, value) => preferences.set(key, value);
+  f.feature.init(f.context); f.feature.activate(f.context); await flush();
+  const content = f.document.getElementById("library-sidebar-content");
+  const toggle = f.nodes().find(node => node.tagName === "button" && node.className.includes("library-sidebar-toggle"));
+  assert.equal(content.hidden, true);
+  toggle.emit("click"); await flush();
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  narrow.matches = false; listeners.forEach(listener => listener());
+  assert.equal(content.hidden, false);
+  toggle.emit("click"); await flush();
+  assert.equal(content.hidden, true);
+  narrow.matches = true; listeners.forEach(listener => listener());
+  assert.equal(content.hidden, false);
+  f.feature.dispose();
+  assert.equal(listeners.size, 0);
+});
+
 test("sidebar preference survives remount and async browsing without entering filter payloads", async () => {
   const f = domFixture(), writes = [];
   f.window.NimdaCommon.readPreference = key => key === "nimda.catalog-library.sidebar-collapsed" ? "true" : null;

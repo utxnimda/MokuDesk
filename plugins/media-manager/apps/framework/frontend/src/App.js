@@ -30,7 +30,7 @@ export default {
         await import("./common/directory-browser.js?v=146");
         await import("./common/section-tabs.js?v=147");
         await import("./operation-center.js?v=188");
-        await import("./appearance.js?v=138");
+        await import("./appearance.js?v=196");
         await import("./feature-host.js?v=138");
         const registry = window.NimdaFeatureHost.ensureRegistry(window);
         await import("/features/collection-detail/new-work-dialog.js?v=155");
@@ -55,7 +55,7 @@ export default {
         await import("/features/catalog-library/batch-resource-dialog.js?v=168");
         await import("/features/catalog-library/card-layout.js?v=183");
         await import("/features/catalog-library/card-popover.js?v=183");
-        await import("/features/catalog-library/index.js?v=193");
+        await import("/features/catalog-library/index.js?v=197");
         await import("/features/people-catalog/index.js?v=189");
         await import("/features/collection-detail/table-controller.js?v=180");
         if (this._nimdaDisposed) return;
@@ -102,7 +102,16 @@ export default {
           <span class="app-brand-name">作品管理器</span>
         </div>
         <div class="toolbar toolbar-row appearance-toolbar">
-          <label class="theme-select-wrap">
+          <label id="appearance-mode-control" class="theme-select-wrap" hidden>
+            <span class="theme-select-label">外观</span>
+            <span class="theme-select-ui">
+              <select id="appearance-mode" class="theme-select" aria-label="外观来源">
+                <option value="host">跟随 MokuDesk</option>
+                <option value="independent">独立配色</option>
+              </select>
+            </span>
+          </label>
+          <label id="theme-control" class="theme-select-wrap">
             <span class="theme-select-label">色调</span>
             <span class="theme-select-ui">
               <select id="theme-select" class="theme-select" aria-label="界面色调" title="只改变色调，页面布局保持一致">

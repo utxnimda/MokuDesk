@@ -50,6 +50,7 @@ class ActiveBehavior:
     behavior_id: str
     run_id: str
     trigger_source: str
+    topic_id: str | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
     started_at: int = field(default_factory=_now)
@@ -275,6 +276,12 @@ class PartnerRuntime:
                 raise ProtocolError("INVALID_PARAMS", "未知的伙伴行为项。")
             if not target_url and not item["enabled"]:
                 raise ProtocolError("BEHAVIOR_DISABLED", "请先勾选启用该行为再执行。")
+            if behavior_id == "proactive_checkin" and target_url is None:
+                if self.brain.checkin_delivered(request_id):
+                    return {"startedId": None, "status": "completed", "message": "这次问候已送达。", "behaviors": state}
+                active = self.active_behavior
+                if active and active.behavior_id == behavior_id and active.run_id == request_id:
+                    return {"startedId": request_id, "status": "running", "message": "正在准备这次问候。", "behaviors": state}
             if self._behavior_busy():
                 raise ProtocolError("BEHAVIOR_BUSY", "已有自主行为正在执行，请稍候。")
 
@@ -369,6 +376,7 @@ class PartnerRuntime:
             behavior_id=behavior_id,
             run_id=run_id,
             trigger_source=trigger_source,
+            topic_id=self.brain.identity()["currentTopicId"] if behavior_id == "proactive_checkin" else None,
             stages=stages_map.get(behavior_id, ["执行中"]),
         )
         job.note(0, "正在启动任务…")
@@ -394,7 +402,7 @@ class PartnerRuntime:
             elif job.behavior_id == "memory_consolidate":
                 status, message, episode_id = self._do_memory_consolidate(job, post_to_chat)
             elif job.behavior_id == "proactive_checkin":
-                status, message, episode_id = self._do_proactive_checkin(job)
+                status, message, episode_id = self._do_proactive_checkin(job, post_to_chat)
         except (bilibili.BilibiliError, BilibiliAccountError, AcfunAccountError, ProviderError, StoreError) as exc:
             status, message = "failed", str(exc)
         except Exception as exc:
@@ -1396,7 +1404,9 @@ class PartnerRuntime:
         core_note = f"，更新核心记忆「{'、'.join(updated_blocks)}」" if updated_blocks else ""
         return "completed", f"提炼 {added} 条语义记忆，整理 {len(unconsolidated)} 条情景{core_note}并恢复精力。", ep["id"] if ep else None
 
-    def _do_proactive_checkin(self, job: ActiveBehavior) -> tuple[str, str, str | None]:
+    def _do_proactive_checkin(self, job: ActiveBehavior, post_to_chat: bool) -> tuple[str, str, str | None]:
+        if not post_to_chat:
+            return "skipped", "已关闭发送到对话框，本次略过问候。", None
         target = self._draft_target_safe()
         if target is None:
             return "skipped", "未配置可用模型连接，本次略过主动搭话。", None
@@ -1406,8 +1416,15 @@ class PartnerRuntime:
         message = cognition.compose_checkin(self.connection, target, ident, core, recent_eps, job.stop)
         if not message:
             return "skipped", "这次决定保持安静。", None
-        self.brain.post_proactive_message(message, refs={"behaviorId": job.behavior_id, "kind": "checkin"})
-        self.brain.update_mind_state(mood="开心", energy_delta=-5)
+        with self.lock:
+            if self.closed or job.stop.is_set():
+                return "skipped", "主动搭话已停止。", None
+            posted = self.brain.post_proactive_message(
+                message, topic_id=job.topic_id, checkin_run_id=job.run_id,
+                refs={"behaviorId": job.behavior_id, "kind": "checkin"},
+            )
+            if posted:
+                self.brain.update_mind_state(mood="开心", energy_delta=-5)
         return "completed", "已主动在对话框发去一句问候。", None
 
     def draft_episode_reply(self, episode_id: str, incoming: str) -> dict:

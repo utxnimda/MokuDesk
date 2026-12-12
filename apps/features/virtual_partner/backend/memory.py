@@ -1256,18 +1256,30 @@ class PartnerBrain:
             self._db.execute("UPDATE topics SET updated_at=? WHERE id=?", (now, tid))
             return {"userMessageId": u_id, "replyId": r_id, "fact": fact}
 
-    def post_proactive_message(self, text: str, *, episode_id: str | None = None, refs: dict | None = None, topic_id: str | None = None) -> dict:
+    def checkin_delivered(self, run_id: str) -> bool:
+        with self._lock:
+            return self._db.execute(
+                "SELECT 1 FROM messages WHERE request_id=?", ("checkin/" + _key(run_id),)
+            ).fetchone() is not None
+
+    def post_proactive_message(self, text: str, *, episode_id: str | None = None, refs: dict | None = None,
+                               topic_id: str | None = None, checkin_run_id: str | None = None) -> dict | None:
         clean = _checked(text, 2000, "主动分享内容")
+        # Slash is excluded from user chat request IDs, so a retried greeting cannot claim a user turn.
+        request_id = "checkin/" + _key(checkin_run_id) if checkin_run_id is not None else None
         now = _now()
         with self._lock, self._db:
             ident = self._identity_row()
             tid = topic_id or ident["current_topic_id"]
             msg_id = "msg." + _uid()
-            self._db.execute(
+            inserted = self._db.execute(
                 """INSERT INTO messages (id, topic_id, request_id, role, kind, status, text, episode_id, refs_json, epoch, created_at, updated_at)
-                   VALUES (?, ?, NULL, 'assistant', 'proactive', 'completed', ?, ?, ?, ?, ?, ?)""",
-                (msg_id, tid, clean, episode_id, json.dumps(refs or {}, ensure_ascii=False), ident["epoch"], now, now),
+                   VALUES (?, ?, ?, 'assistant', 'proactive', 'completed', ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(request_id) DO NOTHING""",
+                (msg_id, tid, request_id, clean, episode_id, json.dumps(refs or {}, ensure_ascii=False), ident["epoch"], now, now),
             )
+            if not inserted.rowcount:
+                return None
             self._db.execute("UPDATE topics SET updated_at=? WHERE id=?", (now, tid))
             return {"id": msg_id, "topicId": tid}
 

@@ -251,3 +251,63 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         seqs = [m["seq"] for m in page["messages"]]
         self.assertEqual(seqs, sorted(seqs))
         self.assertEqual(len(seqs), len(set(seqs)))
+
+    def configure_checkin(self, *, post_to_chat=True):
+        self.service.behaviors_configure({
+            "id": "proactive_checkin", "enabled": True, "autoEnabled": False, "postToChat": post_to_chat,
+            "triggerMode": "interval", "intervalMinutes": 120, "randomMinMinutes": 60, "randomMaxMinutes": 120,
+            "dailyTimes": ["15:00"], "dailyLimit": 2,
+        })
+
+    def test_checkin_stays_in_original_topic_and_retries_send_only_once(self):
+        self.configure_checkin()
+        original = self.brain.identity()["currentTopicId"]
+        entered = threading.Event()
+        release = threading.Event()
+        greeting = "今天的速写画得怎么样？"
+
+        def compose(*_):
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("checkin was never released")
+            return greeting
+
+        self.conn.reply_fn = compose
+        run = {"id": "proactive_checkin", "requestId": "checkin-1"}
+        self.service.behaviors_run(run)
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertEqual(self.service.behaviors_run(run)["startedId"], run["requestId"])
+            other = self.service.topic_create({"title": "其他话题"})["id"]
+        finally:
+            release.set()
+        self.wait_behavior_idle()
+        self.assertEqual(self.service.bootstrap({"topicId": other})["messages"], [])
+        self.assertEqual(self.service.behaviors_run(run)["status"], "completed")
+        self.assertEqual(len(self.conn.calls), 1)
+        greeting_row, = self.service.bootstrap({"topicId": original})["messages"]
+        self.assertEqual((greeting_row["kind"], greeting_row["refs"], greeting_row["text"]),
+                         ("proactive", {"behaviorId": "proactive_checkin", "kind": "checkin"}, greeting))
+
+        self.conn.reply_fn = lambda *_: "那就给我讲讲吧。"
+        self.service.chat_send({"topicId": original, "requestId": "checkin-1", "text": "很顺利！"})
+        self.service.runtime.active_reply.thread.join(3)
+        self.assertIn({"role": "assistant", "text": "[伙伴主动分享] " + greeting}, self.conn.calls[-1][2])
+        self.assertEqual([m["kind"] for m in self.service.bootstrap({"topicId": original})["messages"]],
+                         ["proactive", "chat", "reply"])
+
+    def test_checkin_opt_out_and_failed_generation_leave_chat_empty(self):
+        self.configure_checkin(post_to_chat=False)
+        run = {"id": "proactive_checkin", "requestId": "optional-checkin"}
+        self.service.behaviors_run(run)
+        self.wait_behavior_idle()
+        self.assertEqual(self.conn.calls, [])
+        self.assertFalse(self.brain.checkin_delivered(run["requestId"]))
+        self.configure_checkin()
+        self.conn.reply_fn = Mock(side_effect=OSError("fixture unavailable"))
+        self.service.behaviors_run(run)
+        self.wait_behavior_idle()
+        self.assertEqual(self.service.bootstrap({})["messages"], [])
+        self.assertFalse(self.brain.checkin_delivered(run["requestId"]))
+        self.assertEqual(next(item for item in self.brain.behaviors_state()["items"]
+                              if item["id"] == "proactive_checkin")["lastStatus"], "failed")

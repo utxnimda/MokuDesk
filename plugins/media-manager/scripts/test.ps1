@@ -15,6 +15,7 @@ $integrationRoot = Join-Path $repoRoot "integrations\opendesk"
 $testRoots = @(
     (Join-Path $repoRoot "apps\framework\tests"),
     (Join-Path $repoRoot "apps\features"),
+    (Join-Path $repoRoot "integrations\mcp\tests"),
     (Join-Path $integrationRoot "tests")
 ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
 $testFiles = @($testRoots | ForEach-Object {
