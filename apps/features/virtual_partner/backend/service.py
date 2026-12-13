@@ -1,4 +1,4 @@
-"""Clean, orthogonal RPC entrypoints for Virtual Partner v1.0.0."""
+"""RPC entrypoints for Virtual Partner and the optional desktop companion extension."""
 from __future__ import annotations
 
 import atexit
@@ -11,6 +11,7 @@ from opendesk_worker.registry import MethodRegistry, MethodResult
 
 from .acfun_account import AcfunAccount, AcfunAccountError
 from .bilibili_account import BilibiliAccount, BilibiliAccountError
+from .companion import CompanionBridge
 from .memory import PartnerBrain
 from .provider import Connection, ProviderError
 from .records import StoreError
@@ -30,6 +31,7 @@ class PartnerService:
         self.bili_account = bili_account
         self.acfun_account = acfun_account
         self.runtime = PartnerRuntime(brain, connection, bili_account=bili_account, acfun_account=acfun_account)
+        self.companion = CompanionBridge(self.runtime)
 
     def _acfun_public(self, *, refresh: bool = False) -> dict:
         if self.acfun_account is None:
@@ -53,13 +55,15 @@ class PartnerService:
         active = self.runtime.active_reply
         return {
             "identity": self.brain.identity(),
+            "desktopEnabled": self.runtime.desktop_enabled,
             "coreBlocks": self.brain.core_blocks(),
             "topics": self.brain.list_topics(),
             "currentTopicId": page["topicId"],
             "messages": page["messages"],
             "hasOlder": page["hasOlder"],
             "oldestSeq": page["oldestSeq"],
-            "activeReply": active.view() if (active and active.status in ("running", "cancelling")) else None,
+            "activeReply": active.view() if (active and active.topic_id == page["topicId"]
+                                             and active.status in ("running", "cancelling")) else None,
             "liveBehavior": self.runtime.live_behavior(),
             "behaviors": self.brain.behaviors_state(),
             "memoryStats": self.brain.memory_stats(),
@@ -70,6 +74,24 @@ class PartnerService:
         }
 
     # ---------- Topics & Chat ----------
+
+    def companion_control(self, p: dict) -> dict:
+        return self.companion.control(p)
+
+    def companion_snapshot(self, p: dict) -> dict:
+        return self.companion.snapshot(p)
+
+    def companion_send(self, p: dict) -> dict:
+        return self.companion.send(p)
+
+    def companion_source(self, p: dict) -> dict:
+        return self.companion.source(p)
+
+    def companion_media(self, p: dict) -> dict:
+        return self.companion.media(p)
+
+    def desktop_presence(self, p: dict) -> dict:
+        return self.companion.presence(p)
 
     def topic_create(self, p: dict) -> dict:
         self.runtime.require_idle_chat()
@@ -372,6 +394,12 @@ class PartnerService:
 
 
 METHODS = {
+    "companion.control": (PartnerService.companion_control, ("enabled", "paused"), ()),
+    "companion.snapshot": (PartnerService.companion_snapshot, ("tick",), ("topicId",)),
+    "companion.send": (PartnerService.companion_send, ("topicId", "text", "requestId"), ("focusEpisodeId",)),
+    "companion.source": (PartnerService.companion_source, ("url",), ()),
+    "companion.media": (PartnerService.companion_media, ("episodeId", "action"), ()),
+    "partner.desktop.presence": (PartnerService.desktop_presence, ("topicId", "reading"), ()),
     "partner.bootstrap": (PartnerService.bootstrap, (), ("topicId",)),
     "partner.topic.create": (PartnerService.topic_create, ("title",), ()),
     "partner.topic.switch": (PartnerService.topic_switch, ("topicId",), ()),

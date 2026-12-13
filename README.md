@@ -70,11 +70,14 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
   - WebGL2 实时光场、深度磨砂玻璃、5 款配色与 5 款 3D/4D 动态图形（含一键纯净背景）。
 - **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠说明](docs/companion-assets.md)）
   - 内置 3D 阿沐（用电脑 / 吃饭）、透明穿透与 `25%–100%` 滑块；工坊支持单图或视频自动抠图注册。
+  - 宿主 1.3.1 优化阿沐的线条和常驻循环。工坊 0.5.1 支持 4096×4096 透明动图母版，可同时生成尺寸适配桌面的播放版，保留 256 / 384 / 512 / 768 像素画布。
 - **DeepSeek Harness**（`deepseek-harness` · [使用与源码编译](docs/deepseek-harness.md)）
   - 支持预编译包或本地源码仓编译、风格切换、独立窗口运行与跨页签 MCP 分级审批。
   - 上游（MIT）：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) · 衍生仓：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
 - **虚拟伙伴**（`virtual-partner` · [使用说明](docs/virtual-partner.md)）
   - 本地三层记忆体 + 自主逛 B 站 / AcFun + 动态分栏（网格视图）查看互动反馈。
+  - 宿主 1.4.0 与虚拟伙伴 1.11.0 可在「设置 → 宠物陪伴」开启智能陪伴。点桌宠头像可就地输入和回复，悬停可互动、查看外出进度或追问见闻。独立小窗保留完整对话与见闻，关闭伙伴页签后仍按原有行为配置运行。
+  - 宿主 1.5.0 与虚拟伙伴 1.12.1 在对话和见闻中显示媒体卡片。可点击封面在小窗播放 B 站视频，或打开 AcFun 视频和文章的原页。
 
 ---
 

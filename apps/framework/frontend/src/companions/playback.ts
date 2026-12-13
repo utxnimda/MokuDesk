@@ -1,4 +1,4 @@
-import type { CompanionAction, CompanionTransientAction } from './contracts';
+import { companionActionDuration, companionActionMedia, companionFrame, type CompanionAction, type CompanionModel, type CompanionTransientAction } from './contracts';
 
 export interface CompanionPlaybackFrame {
   generation: number;
@@ -20,7 +20,7 @@ interface ActionRequest {
   durationMs: number;
 }
 
-/** Images use a post-load timer; a video completes only on its current ended event. */
+/** Timed images start after load; a video completes only on its current ended event. */
 export function createCompanionPlayback(changed: (frame: CompanionPlaybackFrame) => void, completed?: (action: CompanionTransientAction) => void) {
   let generation = 0;
   let frame: CompanionPlaybackFrame | undefined;
@@ -42,6 +42,22 @@ export function createCompanionPlayback(changed: (frame: CompanionPlaybackFrame)
     const validDuration = Number.isFinite(request.durationMs) && request.durationMs > 0 && request.durationMs <= 2_147_483_647;
     notify({ generation, modelId: request.modelId, action: request.action, source: request.source, media: request.media,
       phase: validDuration ? 'loading' : 'failed', ...(validDuration ? {} : { error: '动作时长无效，请更新宠物资源。' }) });
+  }
+  function select(model: CompanionModel, mode: CompanionAction, animate: boolean) {
+    const { action, source } = companionFrame(model, mode, animate);
+    const modelId = model.id;
+    if (action === 'still' || action === 'idle' || action === 'sleep') {
+      show({ modelId, action, source });
+      return;
+    }
+    const media = companionActionMedia(model, action);
+    // A timed restart would replace the <img> and interrupt the decoder's own loop.
+    if (media === 'image' && model.loopingImages?.includes(action)) {
+      show({ modelId, action, source });
+      return;
+    }
+    const durationMs = companionActionDuration(model, action);
+    if (durationMs !== undefined) play({ modelId, action, source, media, idle: model.assets.idle, durationMs });
   }
   function finish(token: number, source: string) {
     if (!current(token, source) || frame!.phase !== 'playing' || !action) return false;
@@ -77,7 +93,7 @@ export function createCompanionPlayback(changed: (frame: CompanionPlaybackFrame)
     return true;
   }
   return {
-    show, play, loaded, started, ended, failed,
+    show, play, select, loaded, started, ended, failed,
     get current() { return frame; },
     cancel: clear,
     dispose() { clear(); disposed = true; },

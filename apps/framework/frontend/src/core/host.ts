@@ -60,6 +60,7 @@ export interface CompanionMenuContext { generation: number; modelId: string; can
 export interface PackageSurfaceContext { generation: string; instance: PackageInstance; view: string; context: Record<string, unknown>; alwaysOnTop: boolean }
 
 export interface HostAdapter {
+  readonly smart?: import('../companions/smart').SmartBridge;
   readonly available: boolean;
   listPackageTools?(token: string): Promise<HostTool[]>;
   listPackageToolModules?(token: string): Promise<HostModuleSummary[]>;
@@ -142,6 +143,12 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
 
   return {
     available: Boolean(bridge),
+    smart: bridge && events ? {
+      request: (payload) => request('smart_request', { request: payload }),
+      surface: (payload) => request('smart_surface', { request: payload }),
+      window: (action, automatic, pinned) => request('companion_panel_window', { action, automatic, pinned }),
+      listen: <T>(event: 'smart-update'|'smart-action'|'smart-snapshot', handler:(value:T)=>void) => events(event, value=>handler(value as T)),
+    } : undefined,
     getInfo: () => request('host_info'),
     getSettings: () => request('settings_get'),
     saveSettings: (settings) => request('settings_save', { settings }),

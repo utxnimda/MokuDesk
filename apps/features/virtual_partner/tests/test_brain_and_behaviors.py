@@ -252,6 +252,212 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertEqual(seqs, sorted(seqs))
         self.assertEqual(len(seqs), len(set(seqs)))
 
+    def test_desktop_uses_one_clock_respects_pause_and_returns_to_tab(self):
+        self.service.behaviors_configure({
+            "id": "proactive_checkin", "enabled": True, "autoEnabled": True, "postToChat": True,
+            "triggerMode": "daily", "intervalMinutes": 60, "randomMinMinutes": 30, "randomMaxMinutes": 90,
+            "dailyTimes": ["15:00"], "dailyLimit": 1,
+        })
+        self.conn.reply_fn = lambda *_: "来聊聊今晚的星星吧。"
+        self.now_ms = ts(2026, 12, 7, 15, 0)
+        control = {"enabled": True, "paused": False}
+        preview = self.service.companion_snapshot({"tick": True})
+        self.assertIn("每天最多 1 次", preview["summary"])
+        self.assertEqual(preview["messages"], [])
+        self.service.companion_control({**control, "paused": True})
+        self.assertIsNone(self.service.behaviors_tick({})["startedId"])
+        self.service.companion_snapshot({"tick": True})
+        self.assertEqual(self.conn.calls, [])
+        with patch.object(self.brain, "reserve_due_behavior", wraps=self.brain.reserve_due_behavior) as reserve:
+            self.service.companion_control(control)
+            self.service.companion_snapshot({"tick": False})
+            reserve.assert_not_called()
+            self.service.companion_snapshot({"tick": True})
+            self.wait_behavior_idle()
+            self.service.companion_control(control)
+            state = self.service.companion_snapshot({"tick": True})
+            reserve.assert_called_once()
+        self.assertEqual(len(self.conn.calls), 1)
+        greeting, = state["events"]
+        self.assertEqual(greeting["kind"], "proactive")
+        self.assertEqual(greeting["id"], state["messages"][0]["id"])
+        self.assertEqual(greeting["topicId"], state["topicId"])
+        self.service.companion_control({"enabled": False, "paused": False})
+        self.assertEqual(self.service.companion_snapshot({"tick": False})["events"], [])
+        self.now_ms = ts(2026, 12, 8, 15, 0)
+        self.assertEqual(self.service.behaviors_tick({})["startedBehaviorId"], "proactive_checkin")
+        self.wait_behavior_idle()
+        self.assertEqual(len(self.conn.calls), 2)
+
+    def test_desktop_send_preserves_tab_topic_and_expires_reading_presence(self):
+        first = self.brain.identity()["currentTopicId"]
+        second = self.brain.create_topic("第二个话题")["id"]
+        payload = {"topicId": first, "text": "在做什么呢？", "requestId": "desktop-chat"}
+        with self.assertRaisesRegex(ProtocolError, "开启智能陪伴"):
+            self.service.companion_send(payload)
+        self.service.companion_control({"enabled": True, "paused": True})
+        hold = threading.Event()
+        ready = threading.Event()
+
+        def fake_stream(_connection, _ctx, on_delta, _cancel):
+            on_delta("我在")
+            ready.set()
+            hold.wait(3)
+            return "我在看星星。"
+
+        with patch("apps.features.virtual_partner.backend.runtime.cognition.stream_chat_reply", side_effect=fake_stream):
+            sent = self.service.companion_send(payload)
+            try:
+                self.assertTrue(ready.wait(2))
+                self.assertEqual(self.service.companion_snapshot({"topicId": first, "tick": False})["reply"]["text"], "我在")
+                self.assertIsNone(self.service.bootstrap({})["activeReply"])
+                self.assertEqual(self.service.bootstrap({})["currentTopicId"], second)
+                self.assertIsNone(self.service.companion_snapshot({"tick": False})["reply"])
+            finally:
+                hold.set()
+            self.service.runtime.active_reply.thread.join(3)
+        self.assertEqual(self.service.companion_send(payload)["id"], sent["id"])
+        with patch("apps.features.virtual_partner.backend.companion.monotonic", return_value=20):
+            focus = self.service.desktop_presence({"topicId": first, "reading": True})
+            self.assertEqual(focus["messageId"], sent["id"])
+            snap = self.service.companion_snapshot({"topicId": first, "tick": False})
+            self.assertEqual(snap["readingTopicId"], first)
+            self.assertEqual([msg["role"] for msg in snap["messages"]], ["user", "assistant"])
+            self.assertEqual(snap["events"][0]["kind"], "reply")
+        with patch("apps.features.virtual_partner.backend.companion.monotonic", return_value=26):
+            self.assertIsNone(self.service.companion_snapshot({"tick": False})["readingTopicId"])
+
+    def test_desktop_live_and_completed_outing_share_id_and_allow_only_known_source(self):
+        self.service.companion_control({"enabled": True, "paused": False})
+        hold = threading.Event()
+        ready = threading.Event()
+        url = "https://www.bilibili.com/video/BV1xx411c7mD/"
+
+        def explore(job, *_):
+            job.note(1, "真实浏览", item_title=VIDEO_A["title"])
+            ready.set()
+            hold.wait(3)
+            ep = self.brain.add_episode(kind="bilibili", title=VIDEO_A["title"], summary="一起画画吧",
+                                        source_url=url, meta={"bvid": VIDEO_A["bvid"]})
+            self.brain.post_proactive_message("一起画画吧", episode_id=ep["id"], refs={"kind": "bilibili"})
+            return "completed", "完成", ep["id"]
+
+        with patch.object(self.service.runtime, "_do_bilibili_explore", side_effect=explore):
+            self.service.behaviors_run({"id": "bilibili_explore", "requestId": "fixture", "target": VIDEO_A["bvid"]})
+            try:
+                self.assertTrue(ready.wait(2))
+                live = self.service.companion_snapshot({"tick": False})["live"]
+                self.assertEqual(live["kind"], "outing")
+                self.assertEqual(live["stage"], "逛 B 站 · 观看中")
+            finally:
+                hold.set()
+            self.wait_behavior_idle()
+        done, = self.service.companion_snapshot({"tick": False})["events"]
+        self.assertEqual(done["id"], live["id"])
+        self.assertEqual(done["kind"], "assigned")
+        self.assertTrue(done["shared"])
+        self.assertEqual(done["url"], url)
+        self.assertTrue(done["media"]["inline"])
+        self.assertEqual(done["media"], self.service.companion_snapshot({"tick": False})["messages"][-1]["media"])
+        self.service.runtime.bili_account = Mock()
+        with patch("apps.features.virtual_partner.backend.runtime.open_canonical_bili_url") as opener:
+            with self.assertRaises(ProtocolError):
+                self.service.companion_source({"url": url + "?bad"})
+            self.service.companion_source({"url": url})
+            opener.assert_called_once_with(url)
+            self.brain.archive_episode(done["episodeId"])
+            with self.assertRaises(ProtocolError):
+                self.service.companion_source({"url": url})
+
+    def test_desktop_chat_media_is_scoped_on_demand_even_outside_recent_logs(self):
+        self.service.companion_control({"enabled": True, "paused": True})
+        cover = "data:image/png;base64,aGVsbG8="
+        ep = self.brain.add_episode(kind="followup", title="星轨", summary="测试",
+                                    source_url="https://www.bilibili.com/video/BV1xx411c7mD/",
+                                    meta={"bvid": VIDEO_A["bvid"], "durationText": "05:08",
+                                          "views": 123, "coverDataUrl": cover, "goalContent": "私有念头"})
+        req = {"episodeId": ep["id"], "action": "cover"}
+        with self.assertRaises(ProtocolError):
+            self.service.companion_media(req)
+        self.brain.post_proactive_message("一起看", episode_id=ep["id"], refs={"kind": "followup"})
+        data = self.service.companion_snapshot({"tick": False})
+        self.assertNotIn(cover, str(data))
+        self.assertNotIn("私有念头", str(data))
+        self.assertEqual(data["messages"][-1]["media"]["views"], 123)
+        self.assertEqual(self.service.companion_media(req)["coverDataUrl"], cover)
+        with patch.object(self.service.runtime, "bili_stream", return_value={
+            "streamUrl": "http://127.0.0.1:8080/stream/" + "a"*32 + ".mp4", "quality": "高清", "secret": "hidden",
+        }) as stream:
+            result = self.service.companion_media({**req, "action": "stream"})
+            self.assertEqual(set(result), {"quality", "streamUrl"})
+            stream.assert_called_once_with(ep["id"])
+        self.brain.archive_episode(ep["id"])
+        with self.assertRaises(ProtocolError):
+            self.service.companion_media(req)
+        self.assertFalse(any("media" in row for row in self.service.companion_snapshot({"tick": False})["messages"]))
+
+    def test_desktop_article_cannot_play_or_leak_an_untrusted_cover(self):
+        self.service.companion_control({"enabled": True, "paused": True})
+        ep = self.brain.add_episode(kind="acfun", title="文章", summary="测试",
+                                    source_url="https://www.acfun.cn/a/ac123",
+                                    meta={"contentType": "article", "acId": 123, "coverDataUrl": "https://example.invalid/"})
+        self.brain.record_behavior_result("acfun_explore", "auto", "completed", "记录", episode_id=ep["id"])
+        card = self.service.companion_snapshot({"tick": False})["events"][-1]["media"]
+        self.assertEqual(card["type"], "article")
+        self.assertFalse(card["inline"])
+        for action in ("stream", "cover", "invalid"):
+            with self.assertRaises(ProtocolError):
+                self.service.companion_media({"episodeId": ep["id"], "action": action})
+        with patch.object(self.service.runtime, "acfun_open", return_value={"opened": True, "url": "private"}):
+            self.assertEqual(self.service.companion_media({"episodeId": ep["id"], "action": "open"}), {"opened": True})
+        self.service.companion_control({"enabled": False, "paused": False})
+        with self.assertRaises(ProtocolError):
+            self.service.companion_media({"episodeId": ep["id"], "action": "open"})
+
+    def test_desktop_filters_silent_runs_and_never_exposes_drafts_traces_or_memory(self):
+        self.service.companion_control({"enabled": True, "paused": False})
+        self.brain.record_behavior_result("bilibili_inbox", "auto", "skipped", "没有消息")
+        self.brain.record_behavior_result("proactive_checkin", "auto", "skipped", "决定保持安静")
+        self.assertEqual(self.service.companion_snapshot({"tick": False})["events"], [])
+        self.brain.record_behavior_result("memory_consolidate", "auto", "completed", "私有记忆")
+        self.brain.record_behavior_result("acfun_explore", "auto", "failed", "私有请求地址")
+        for behavior, meta in (
+            ("bilibili_inbox", {"replies": [{"status": "draft", "draft": "私有草稿"}]}),
+            ("bilibili_inbox", {"remoteActions": {"comments": [{"verification": {"status": "self_only"}}]}}),
+            ("bilibili_followup", {"goalContent": "私有念头"}),
+            ("acfun_explore", {"remoteActions": {"comments": [{"verification": {"status": "submitted"}}]}}),
+        ):
+            ep = self.brain.add_episode(kind="bilibili", title="星空", summary="私有资料" if behavior != "acfun_explore" else "感想",
+                                        meta=meta, detail="私有轨迹")
+            self.brain.record_behavior_result(behavior, "auto", "completed", "私有记录", episode_id=ep["id"])
+        self.brain.post_proactive_message("私有草稿", refs={"kind": "reply_draft"})
+        self.brain.post_proactive_message("私有记忆", refs={"kind": "reflection"})
+        data = self.service.companion_snapshot({"tick": False})
+        self.assertNotIn("私有", str(data))
+        self.assertEqual({e["kind"] for e in data["events"]}, {"memory", "error", "draft", "thought", "receipt", "share"})
+        self.assertIn("仅自己可见", str(data["events"]))
+        share, = [e for e in data["events"] if e["kind"] == "share"]
+        self.assertIn("公开状态未确认", share["text"])
+        self.assertFalse(share["shared"])
+        self.assertNotIn("messageId", share)
+
+    def test_desktop_validates_parameters_and_bounds_history(self):
+        for p in ({"enabled": "true", "paused": False}, {"enabled": True, "paused": 1}):
+            with self.assertRaises(ProtocolError):
+                self.service.companion_control(p)
+        self.service.companion_control({"enabled": True, "paused": False})
+        with self.assertRaises(ProtocolError):
+            self.service.companion_snapshot({"tick": "yes"})
+        for n in range(60):
+            self.brain.post_proactive_message("星" * 1800, refs={"kind": "checkin"})
+            self.now_ms += 1
+        result = self.service.companion_snapshot({"tick": False})
+        self.assertEqual(len(result["events"]), 20)
+        self.assertLessEqual(sum(len(m["text"]) for m in result["messages"]), 32_000)
+        times = [e["at"] for e in result["events"]]
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(times[-1], self.now_ms - 1)
+
     def configure_checkin(self, *, post_to_chat=True):
         self.service.behaviors_configure({
             "id": "proactive_checkin", "enabled": True, "autoEnabled": False, "postToChat": post_to_chat,

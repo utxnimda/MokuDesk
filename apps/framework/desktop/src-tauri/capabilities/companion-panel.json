@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion-panel-window",
+  "description": "Owned companion panel. Only bounded companion actions, self-drag, hide and event subscriptions.",
+  "windows": ["companion-panel"],
+  "permissions": [
+    "allow-smart-surface", "allow-companion-panel-window",
+    "core:event:allow-listen", "core:event:allow-unlisten"
+  ]
+}

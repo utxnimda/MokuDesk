@@ -1,6 +1,6 @@
 export type ActionId = 'idle' | 'walk' | 'wave' | 'sleep' | 'thinking';
 export type MatteMode = 'auto' | 'green' | 'teal' | 'purple' | 'white' | 'none';
-export type EngineKind = 'shared_sprite' | 'free_image' | 'free_video' | 'local_video' | 'local_sprite';
+export type EngineKind = 'shared_sprite' | 'free_image' | 'free_video' | 'local_video' | 'local_sprite' | 'rematte';
 
 export interface ActionPreset {
   label: string;
@@ -55,6 +55,13 @@ export interface ActionMeta {
     removeEnclosed: boolean;
   };
   canvasSize: number;
+  desktopSize?: number;
+  masterBytes?: number;
+  masterPath?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  subjectWidth?: number;
+  subjectHeight?: number;
   sourceFrames: number;
   frameCount: number;
   fps: number;
@@ -71,6 +78,7 @@ export interface StudioProject {
   description: string;
   primaryAction: ActionId | null;
   characterPreviewUrl: string;
+  characterPreviewError?: string;
   hasCharacter: boolean;
   actions: Partial<Record<ActionId, ActionMeta>>;
   createdAt: number;
@@ -86,12 +94,22 @@ export interface StudioBootstrap {
   projects: StudioProject[];
 }
 
-export interface ActionPreviewPayload {
-  projectId: string;
+export interface ActionPreview {
   actionId: ActionId;
   previewUrl: string;
+  previewBytes?: number;
+  previewRevision?: string;
   stillUrl: string;
   frameThumbs: string[];
+}
+
+export interface ActionPreviewPayload extends ActionPreview {
+  projectId: string;
+}
+
+export interface JobResult extends ActionPreview {
+  project: StudioProject;
+  meta: ActionMeta;
 }
 
 export interface JobView {
@@ -104,12 +122,5 @@ export interface JobView {
   progress: number;
   error: string;
   elapsedMs: number;
-  result?: {
-    project: StudioProject;
-    actionId: ActionId;
-    previewUrl: string;
-    stillUrl: string;
-    frameThumbs: string[];
-    meta: ActionMeta;
-  } | null;
+  result?: JobResult | null;
 }

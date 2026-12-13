@@ -1,4 +1,6 @@
 mod companion;
+mod companion_panel;
+mod smart;
 mod companion_menu;
 mod companion_smoke;
 mod companion_store;
@@ -29,6 +31,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use worker::WorkerManager;
 
 struct AppState {
+    smart: smart::Runtime,
     data_root: PathBuf,
     settings: SettingsStore,
     companion_store: companion_store::CompanionStore,
@@ -1396,6 +1399,7 @@ mod command_boundary_tests {
         assert_eq!(menu["windows"], json!(["companion-menu"]));
         let menu_permissions = menu["permissions"].as_array().unwrap();
         let expected = [
+            "allow-smart-surface",
             "allow-settings-get",
             "allow-companion-list-custom",
             "allow-companion-update",
@@ -1408,6 +1412,18 @@ mod command_boundary_tests {
             "core:event:allow-unlisten",
         ];
         assert_eq!(menu_permissions.len(), expected.len());
+        let panel: Value = serde_json::from_str(include_str!("../capabilities/companion-panel.json")).unwrap();
+        assert_eq!(panel["windows"], json!(["companion-panel"]));
+        let panel_permissions = panel["permissions"].as_array().unwrap();
+        assert_eq!(panel_permissions.len(), 4);
+        assert!(panel_permissions.contains(&json!("allow-companion-panel-window")));
+        for grants in [panel_permissions, pet_permissions, menu_permissions] {
+            assert!(grants.contains(&json!("allow-smart-surface")));
+            for forbidden in ["allow-smart-request", "allow-modules-call", "allow-worker-call"] {
+                assert!(!grants.contains(&json!(forbidden)));
+            }
+        }
+        assert!(main_permissions.contains(&json!("allow-smart-request")));
         for permission in expected {
             assert!(menu_permissions.contains(&json!(permission)));
         }
@@ -1649,6 +1665,9 @@ pub fn run() {
             companion_update,
             companion_open_main,
             companion_show,
+            companion_panel::companion_panel_window,
+            smart::smart_request,
+            smart::smart_surface,
             companion_hide,
             companion_start_drag,
             companion_set_hit_mask,
@@ -1717,6 +1736,7 @@ pub fn run() {
                 diagnostics.record("error", "modules.initialize", error);
             }
             app.manage(AppState {
+                smart: smart::Runtime::default(),
                 settings: SettingsStore::new(&data_root),
                 companion_store: companion_store::CompanionStore::new(&data_root),
                 worker: WorkerManager::new(diagnostics.clone(), worker::ai_config_dir(&data_root)),
@@ -1739,6 +1759,7 @@ pub fn run() {
                 module_ui_calls: tokio::sync::Mutex::new(std::collections::BTreeMap::new()),
                 module_ui_closed: tokio::sync::Mutex::new(std::collections::HashSet::new()),
             });
+            smart::start(app.handle().clone());
             use tauri::{
                 menu::{Menu, MenuItem},
                 tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -1922,6 +1943,12 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
+                if window.label() == companion_panel::LABEL {
+                    if let Err(error) = companion_panel::hide(window.app_handle()) {
+                        state.diagnostics.record("error", "companion.panel.hide", &error);
+                    }
+                    return;
+                }
                 if window.label() == companion::LABEL {
                     if let Err(error) = companion::hide(window.app_handle()) {
                         state.diagnostics.record("error", "companion.hide", &error);

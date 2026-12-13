@@ -490,10 +490,13 @@ def generate_sprite_image(
     prompt: str,
     api_mode: str,
     cancelled: threading.Event,
+    image_size: str = '1024x1024',
     proxy_url: str = '',
     on_progress=None,
 ) -> Image.Image:
     """Generate a sprite sheet via OpenAI-compatible /images/edits, /chat/completions, or /images/generations."""
+    if image_size not in ('1024x1024', '1536x1024', '1024x1536') or (api_mode == 'chat_image' and image_size != '1024x1024'):
+        raise StudioProviderError('INVALID_IMAGE_SIZE', '当前接口不支持指定的精灵表尺寸。')
     deadline = time.monotonic() + GEN_TIMEOUT
     auth_headers = {'Accept': 'application/json'}
     if api_key:
@@ -511,7 +514,7 @@ def generate_sprite_image(
             rgba.save(buf, format='PNG')
             png_bytes = buf.getvalue()
         ctype, body = _build_multipart(
-            [('model', model), ('prompt', prompt), ('n', '1'), ('size', '1024x1024')],
+            [('model', model), ('prompt', prompt), ('n', '1'), ('size', image_size)],
             ('image', 'character.png', 'image/png', png_bytes),
         )
         headers = {**auth_headers, 'Content-Type': ctype}
@@ -535,7 +538,7 @@ def generate_sprite_image(
             'model': model,
             'prompt': prompt,
             'n': 1,
-            'size': '1024x1024',
+            'size': image_size,
         }).encode('utf-8')
         headers = {**auth_headers, 'Content-Type': 'application/json'}
         status, resp_ct, raw = _http_request(base_url, 'POST', '/images/generations', headers, payload, cancelled, deadline, proxy_url=proxy_url)

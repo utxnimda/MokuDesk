@@ -305,32 +305,36 @@ impl SettingsStore {
     }
 
     fn persist(&self, settings: &Settings) -> Result<(), String> {
-        let parent = self.path.parent().ok_or("Invalid settings path")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let staged = parent.join(format!("settings-{}.tmp", uuid::Uuid::new_v4()));
-        let result = (|| {
-            use std::io::Write;
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&staged)
-                .map_err(|e| e.to_string())?;
-            file.write_all(
-                serde_json::to_string_pretty(settings)
-                    .map_err(|e| e.to_string())?
-                    .as_bytes(),
-            )
-            .map_err(|e| e.to_string())?;
-            file.sync_all().map_err(|e| e.to_string())?;
-            drop(file);
-            replace_file(&staged, &self.path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&staged);
-        }
-        result?;
-        Ok(())
+        write_config(&self.path, settings)
     }
+}
+
+pub(crate) fn write_config(path: &Path, settings: &impl Serialize) -> Result<(), String> {
+    let parent = path.parent().ok_or("Invalid settings path")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let staged = parent.join(format!("settings-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&staged)
+            .map_err(|e| e.to_string())?;
+        file.write_all(
+            serde_json::to_string_pretty(settings)
+                .map_err(|e| e.to_string())?
+                .as_bytes(),
+        )
+        .map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        replace_file(&staged, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    result?;
+    Ok(())
 }
 
 fn replace_file(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {

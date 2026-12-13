@@ -355,7 +355,13 @@ watch(
   },
 );
 
-defineExpose({ focusInput });
+function readingLatest() {
+  const last = props.messages.at(-1);
+  if (!last || visibleChatMessages.value.at(-1)?.id === last.id) return nearBottom;
+  return splitFeed.value && feedNearBottom && filteredProactiveMessages.value.at(-1)?.id === last.id;
+}
+
+defineExpose({ focusInput, readingLatest });
 </script>
 
 <template>

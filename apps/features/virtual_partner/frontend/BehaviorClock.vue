@@ -3,8 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { LimitedHost } from '../../../framework/module-sdk/src/index';
 import type { BehaviorsState } from './types';
 
-const props = defineProps<{ host: LimitedHost; behaviors: BehaviorsState }>();
-const emit = defineEmits<{ update: [BehaviorsState]; started: [string]; failure: [string] }>();
+const props = defineProps<{ host: LimitedHost; behaviors: BehaviorsState; desktop?: boolean }>();
+const emit = defineEmits<{ update: [BehaviorsState]; started: [string]; failure: [string]; visibility: [boolean] }>();
 
 const marker = ref<HTMLElement>();
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -14,7 +14,7 @@ let alive = false;
 let pending = false;
 let retryAt = 0;
 
-const active = computed(() => props.behaviors.activeAutoCount > 0);
+const active = computed(() => !props.desktop && props.behaviors.activeAutoCount > 0);
 const nextAt = computed(() => props.behaviors.nextAt);
 
 function plan() {
@@ -45,27 +45,32 @@ async function tick() {
   }
 }
 
+function updateVisibility() {
+  emit('visibility', visible && !document.hidden);
+  plan();
+}
+
 onMounted(() => {
   alive = true;
   const parent = marker.value?.parentElement;
   if (parent && typeof IntersectionObserver !== 'undefined') {
     observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      plan();
+      updateVisibility();
     });
     observer.observe(parent);
   } else {
     visible = true;
-    plan();
+    updateVisibility();
   }
-  document.addEventListener('visibilitychange', plan);
+  document.addEventListener('visibilitychange', updateVisibility);
 });
 watch([nextAt, active], plan);
 onBeforeUnmount(() => {
   alive = false;
   clearTimeout(timer);
   observer?.disconnect();
-  document.removeEventListener('visibilitychange', plan);
+  document.removeEventListener('visibilitychange', updateVisibility);
 });
 </script>
 

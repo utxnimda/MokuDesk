@@ -4,6 +4,7 @@
   "description": "Local framework UI; no generic shell, filesystem or network plugin access.",
   "windows": ["main"],
   "permissions": [
+    "allow-smart-request", "allow-smart-surface", "allow-companion-panel-window",
     "allow-host-info", "allow-settings-get", "allow-settings-save",
     "allow-settings-save-appearance", "allow-settings-save-package-updates", "allow-companion-select", "allow-companion-configure", "allow-companion-list-custom", "allow-companion-delete-custom", "allow-companion-install-from-module", "allow-companion-update", "allow-companion-open-main",
     "allow-companion-show", "allow-companion-hide", "allow-companion-get-state",

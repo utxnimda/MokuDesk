@@ -4,6 +4,8 @@ import { errorMessage, host as desktopHost, type HostAdapter, type Settings } fr
 import CompanionSurface from './CompanionSurface.vue';
 import { findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './contracts';
 import { buildCompanionHitMask } from './hit-mask';
+import { useSmartSurface } from './smart-controller';
+import type { SmartPet } from './smart';
 
 const props = defineProps<{ catalog: CompanionCatalog; adapter?: HostAdapter }>();
 const host = props.adapter ?? desktopHost;
@@ -12,6 +14,8 @@ const customModels = ref<CompanionModel[]>([]);
 const mergedCatalog = computed(() => mergeCompanionCatalog(props.catalog, customModels.value));
 const settings = ref<Settings | null>(null);
 const failure = ref('');
+const feedbackFailure = ref('');
+const smart = useSmartSurface<SmartPet>(host, e => { feedbackFailure.value=errorMessage(e); });
 const loading = ref(true);
 const visible = ref(false);
 const dragging = ref(false);
@@ -132,8 +136,8 @@ onMounted(() => {
   systemTheme.addEventListener('change', applyTheme);
   window.addEventListener('resize', onWindowResize);
   if (rootRef.value && typeof MutationObserver !== 'undefined') {
-    domObserver = new MutationObserver(() => { scheduleHitMaskSync(50); });
-    domObserver.observe(rootRef.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data-action', 'data-playback-phase'] });
+    domObserver = new MutationObserver(() => { scheduleHitMaskSync(18); });
+    domObserver.observe(rootRef.value, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['src', 'data-action', 'data-playback-phase', 'data-mode', 'data-shape', 'data-side'] });
   }
   void connect();
 });
@@ -151,6 +155,7 @@ onUnmounted(() => {
   <main v-if="mergedCatalog.models.length" ref="rootRef" class="desktop-companion" aria-label="MokuDesk 桌面宠物">
     <div v-if="failure" class="desktop-companion-message" role="alert"><strong>宠物暂时不可用</strong><p>{{ failure }}</p><div><button :disabled="loading" @click="connect">重试连接</button><button v-if="host.available" @click="dismiss">暂时收起</button></div></div>
     <div v-else-if="loading" class="desktop-companion-message" role="status">正在打开宠物…</div>
-    <CompanionSurface v-else-if="model && pet && pet.enabled && pet.mode === 'desktop'" :host="host" :model="model" :settings="pet" :active="visible" :dragging="dragging" @saved="acceptSettings" @drag-start="startDrag" @drag-move="moveDrag" @drag-end="endDrag" @dismiss="dismiss" @asset-ready="reportAssetReady" />
+    <CompanionSurface v-else-if="model && pet && pet.enabled && pet.mode === 'desktop'" :host="host" :model="model" :settings="pet" :active="visible" :dragging="dragging" :smart="smart" @saved="acceptSettings" @drag-start="startDrag" @drag-move="moveDrag" @drag-end="endDrag" @dismiss="dismiss" @asset-ready="reportAssetReady" />
+    <div v-if="feedbackFailure" class="desktop-companion-message" role="alert">{{feedbackFailure}}</div>
   </main>
 </template>

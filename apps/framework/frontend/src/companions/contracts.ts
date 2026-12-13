@@ -6,6 +6,8 @@ export interface CompanionModel {
   readonly label: string;
   readonly description: string;
   readonly custom?: boolean;
+  /** Compensate for soft line work when displaying a downsampled image. */
+  readonly enhanceLines?: boolean;
   readonly assets: Readonly<{
     idle: string;
     still: string;
@@ -17,6 +19,8 @@ export interface CompanionModel {
   }>;
   readonly actionDurationsMs?: Readonly<Partial<Record<CompanionTransientAction, number>>>;
   readonly actionMediaTypes?: Readonly<Partial<Record<CompanionTransientAction, 'image' | 'video'>>>;
+  /** Images encoded for infinite looping. One-shot interactions still use actionDurationsMs. */
+  readonly loopingImages?: readonly CompanionTransientAction[];
   readonly actionLabels?: Readonly<Partial<Record<CompanionAction, string>>>;
   /** Recorded timing for constant-rate video assets that support indexed portrait reads. */
   readonly videoFrames?: Readonly<Partial<Record<CompanionTransientAction, { count: number; fps: number }>>>;

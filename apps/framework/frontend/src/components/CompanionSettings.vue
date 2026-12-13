@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, onUnmounted, ref, watch } from 'vue';
+import { smartKey } from '../companions/smart-controller';
+import SmartSettings from '../companions/SmartSettings.vue';
 import { Check, Eye, LoaderCircle, Monitor, PawPrint, RotateCcw, Sparkles, Trash2 } from '@lucide/vue';
 import { errorMessage, type CompanionStageConfig, type HostAdapter, type Settings } from '../core/host';
 import type { PetActionMode, PetSettings } from '../core/personalization';
@@ -9,6 +11,7 @@ import { actionNames } from '../companions/menu';
 const props = defineProps<{ host: HostAdapter; catalog?: CompanionCatalog; modelValue: PetSettings; disabled: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: PetSettings]; saved: [settings: Settings] }>();
 const failure = ref('');
+const smart = inject(smartKey, undefined);
 const notice = ref('');
 const busy = ref(false);
 const pendingId = ref<string | null>(null);
@@ -292,6 +295,14 @@ async function removeCustom(modelId: string, label: string) {
         </div>
       </div>
     </section>
+    <SmartSettings v-if="smart?.provider" :settings="smart.settings" :summary="smart.summary"
+      :busy="smart.busy" :failure="smart.failure" @save="smart.save" @preview="smart.preview">
+      <div class="button-row">
+        <button v-if="smart.settings.enabled" class="button button-secondary button-small" @click="smart.show('chat')">独立对话窗</button>
+        <button v-if="smart.settings.enabled" class="button button-secondary button-small" @click="smart.show('feed')">独立见闻窗</button>
+        <button class="button button-quiet button-small" @click="smart.openProvider">打开虚拟伙伴</button>
+      </div>
+    </SmartSettings>
 
     <section class="panel companion-settings">
       <div class="panel-heading">

@@ -11,6 +11,11 @@ use std::{
 use tauri::{Emitter, Manager};
 
 pub const LABEL: &str = "companion";
+// A 320-DIP bubble can extend 86% of its width to either side of the head.
+// Reserve both sides up front so a new message never moves the avatar.
+pub const SPEECH_WIDTH: f64 = 576.0;
+// 182 DIP for the composer and its tail, 35 for the toolbar, 15 for padding/shadow.
+pub const WINDOW_CHROME: u16 = 232;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -251,6 +256,17 @@ pub fn set_hit_mask(
     Ok(())
 }
 
+fn window_size(size: u16, display: Option<(u32, f64)>) -> tauri::LogicalSize<f64> {
+    let preferred = (f64::from(size) + 80.0).max(SPEECH_WIDTH);
+    let width = match display {
+        Some((pixels, scale)) if pixels > 0 && scale.is_finite() && scale > 0.0 => {
+            preferred.min((f64::from(pixels) / scale).floor().max(1.0))
+        }
+        _ => preferred,
+    };
+    tauri::LogicalSize::new(width, f64::from(size) + f64::from(WINDOW_CHROME))
+}
+
 /// Positions and work areas are physical pixels; requested content size is logical.
 /// Keep an already-valid position exactly, including on monitors with negative origins.
 fn clamp_position(
@@ -314,23 +330,27 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
     if !settings.enabled || settings.mode != PetMode::Desktop {
         return Err("Save enabled desktop companion mode before opening its window.".into());
     }
-    let width = f64::from(settings.size + 80).max(240.0);
-    let height = f64::from(settings.size + 100);
-    if let Some(window) = app.get_webview_window(LABEL) {
-        // Choose the monitor before resizing: growing a window near an edge must
-        // not accidentally select the adjacent monitor as its new destination.
-        let monitor = window
-            .current_monitor()
-            .map_err(|e| e.to_string())?
-            .or(app.primary_monitor().map_err(|e| e.to_string())?);
+    // Choose the monitor before resizing so widening the speech area cannot
+    // switch displays. A new pet initially follows the main window.
+    let existing = app.get_webview_window(LABEL);
+    let anchor = existing.clone().or_else(|| app.get_webview_window("main"));
+    let monitor = if let Some(window) = anchor {
+        window.current_monitor().map_err(|e| e.to_string())?
+    } else {
+        None
+    }
+    .or(app.primary_monitor().map_err(|e| e.to_string())?);
+    let size = window_size(
+        settings.size,
+        monitor.as_ref().map(|m| (m.work_area().size.width, m.scale_factor())),
+    );
+    if let Some(window) = existing {
         let previous_position = window.outer_position().map_err(|e| e.to_string())?;
-        window
-            .set_size(tauri::LogicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
+        window.set_size(size).map_err(|e| e.to_string())?;
         if let Some(monitor) = monitor {
             let position = clamp_position(
                 previous_position,
-                tauri::LogicalSize::new(width, height),
+                size,
                 monitor.scale_factor(),
                 monitor.work_area(),
             )?;
@@ -354,7 +374,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
         tauri::WebviewUrl::App("index.html?surface=companion".into()),
     )
     .title("MokuDesk Companion")
-    .inner_size(width, height)
+    .inner_size(size.width, size.height)
     .decorations(false)
     .transparent(true)
     .background_color(tauri::window::Color(0, 0, 0, 0))
@@ -367,17 +387,11 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
     .build()
     .map_err(|e| format!("Cannot create desktop companion: {e}"))?;
     let position_result = (|| -> Result<(), String> {
-        let monitor = if let Some(main) = app.get_webview_window("main") {
-            main.current_monitor().map_err(|e| e.to_string())?
-        } else {
-            None
-        }
-        .or(app.primary_monitor().map_err(|e| e.to_string())?);
         if let Some(monitor) = monitor {
             let area = monitor.work_area();
             let corner = clamp_position(
                 tauri::PhysicalPosition::new(i32::MAX, i32::MAX),
-                tauri::LogicalSize::new(width, height),
+                size,
                 monitor.scale_factor(),
                 area,
             )?;
@@ -398,6 +412,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
 }
 
 pub fn hide(app: &tauri::AppHandle) -> Result<(), String> {
+    crate::companion_panel::hide(app)?;
     crate::companion_menu::close(app, None)?;
     if let Ok(mut guard) = hit_test_state().mask.lock() {
         *guard = None;
@@ -433,6 +448,21 @@ mod tests {
             position: PhysicalPosition::new(x, y),
             size: PhysicalSize::new(width, height),
         }
+    }
+
+    #[test]
+    fn side_bubbles_share_a_stable_center_and_fit_narrow_scaled_displays() {
+        assert_eq!(window_size(160, None), LogicalSize::new(576.0, 392.0));
+        let normal = window_size(256, Some((1920, 1.5)));
+        assert_eq!(normal, LogicalSize::new(576.0, 488.0));
+        assert!(normal.width / 2.0 >= 320.0 * 0.86 + 6.0);
+        assert_eq!(window_size(512, Some((1920, 1.5))).width, 592.0);
+
+        let work = area(-775, 24, 775, 1080);
+        let narrow = window_size(256, Some((work.size.width, 1.5)));
+        assert_eq!(narrow, LogicalSize::new(516.0, normal.height));
+        let corner = clamp_position(PhysicalPosition::new(0, 1200), narrow, 1.5, &work).unwrap();
+        assert_eq!(corner, PhysicalPosition::new(-774, 372));
     }
 
     #[test]

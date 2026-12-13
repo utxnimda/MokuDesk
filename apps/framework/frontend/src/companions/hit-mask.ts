@@ -70,10 +70,16 @@ export function buildCompanionHitMask(root: HTMLElement): CompanionHitMask | nul
   const natH = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
   if (!natW || !natH) return null;
 
-  const cols = GRID_SIZE;
+  // Keep the same horizontal precision when the pet window reserves both sides for speech.
+  const cols = windowWidth > 400 ? GRID_SIZE * 2 : GRID_SIZE;
   const rows = GRID_SIZE;
   const byteLen = Math.ceil((cols * rows) / 8);
   const rawBits = new Uint8Array(byteLen);
+  const bubble = root.querySelector<HTMLElement>('.companion-bubble');
+  const shape = bubble?.querySelector<SVGSVGElement>('svg.silhouette');
+  const path = shape?.querySelector('path');
+  const outline = path?.getAttribute('d');
+  let paintedShape = false;
 
   // Compute object-fit: contain; object-position: center bottom inside the avatar box
   const avatarRect = avatar.getBoundingClientRect();
@@ -96,6 +102,17 @@ export function buildCompanionHitMask(root: HTMLElement): CompanionHitMask | nul
     const sx = cols / windowWidth;
     const sy = rows / windowHeight;
     ctx.drawImage(media, drawX * sx, drawY * sy, drawW * sx, drawH * sy);
+    // Rasterize the actual speech contour on the same grid as the pet.
+    // Transparent corners and the tiny thought dots stay click-through.
+    if (path && outline && typeof Path2D !== 'undefined') {
+      const matrix = path.getScreenCTM();
+      if (matrix) {
+        const { a, b, c, d, e, f } = matrix;
+        ctx.setTransform(a * sx, b * sy, c * sx, d * sy, e * sx, f * sy);
+        ctx.fill(new Path2D(outline));
+        paintedShape = true;
+      }
+    }
     const data = ctx.getImageData(0, 0, cols, rows).data;
 
     let opaqueCount = 0;
@@ -134,9 +151,8 @@ export function buildCompanionHitMask(root: HTMLElement): CompanionHitMask | nul
     }
   }
 
-  // Include active speech bubble if visible
-  const bubble = root.querySelector<HTMLElement>('.companion-bubble');
-  if (bubble) {
+  // Plain greetings and WebViews without SVG path support use the box.
+  if (bubble && !paintedShape) {
     const rect = bubble.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       fillRectBits(bits, cols, rows, windowWidth, windowHeight, rect);

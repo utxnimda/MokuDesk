@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CompanionModel } from '../../apps/framework/frontend/src/companions/contracts';
 import { createCompanionPlayback, type CompanionPlaybackFrame } from '../../apps/framework/frontend/src/companions/playback';
 
 const request = { modelId: 'amu', action: 'thinking' as const, source: '/thinking.mp4', media: 'video' as const, idle: '/cycling.png', durationMs: 6042 };
+const model: CompanionModel = {
+  id: 'amu', label: 'Fixture', description: '',
+  assets: { idle: request.idle, still: '/still.png', wave: '/wave.png', thinking: '/thinking.png' },
+  actionDurationsMs: { wave: 1000, thinking: 2000 }, loopingImages: ['thinking', 'wave'],
+};
 function player() {
   const changed = vi.fn<(frame: CompanionPlaybackFrame) => void>();
   return { playback: createCompanionPlayback(changed), changed };
@@ -10,6 +16,40 @@ function player() {
 describe('companion media playback lifecycle', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('preserves a selected infinite image across cycles, including after a timed greeting', () => {
+    const playback = createCompanionPlayback(vi.fn(), () => playback.select(model, 'thinking', true));
+    playback.select(model, 'thinking', true);
+    const token = playback.current!.generation;
+    expect(playback.loaded(token, '/thinking.png')).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60_000);
+    expect(playback.current).toMatchObject({ generation: token, action: 'thinking', phase: 'playing' });
+
+    playback.play({ ...request, source: '/wave.png', media: 'image', action: 'wave', durationMs: 1000 });
+    playback.loaded(playback.current!.generation, '/wave.png');
+    vi.advanceTimersByTime(1000);
+    expect(playback.current).toMatchObject({ action: 'thinking', phase: 'loading' });
+    const restored = playback.current!.generation;
+    expect(playback.loaded(restored, '/thinking.png')).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    playback.select(model, 'thinking', false);
+    expect(playback.current).toMatchObject({ action: 'still', source: '/still.png' });
+    expect(playback.failed(restored, '/thinking.png')).toBe(false);
+  });
+
+  it('restarts a selected custom image unless infinite looping was explicitly declared', () => {
+    const custom = { ...model, custom: true, loopingImages: undefined };
+    const playback = createCompanionPlayback(vi.fn(), () => playback.select(custom, 'thinking', true));
+    playback.select(custom, 'thinking', true);
+    const first = playback.current!.generation;
+    playback.loaded(first, '/thinking.png');
+    vi.advanceTimersByTime(1999);
+    expect(playback.current?.generation).toBe(first);
+    vi.advanceTimersByTime(1);
+    expect(playback.current?.generation).not.toBe(first);
+    expect(playback.current).toMatchObject({ action: 'thinking', phase: 'loading' });
+  });
 
   it('waits for image load, then gives the declared action its entire duration', () => {
     const { playback } = player();
@@ -128,12 +168,13 @@ describe('companion media playback lifecycle', () => {
   });
 
   it('lets the owner loop a selected video and later return a one-shot to a different selected mode', () => {
+    const videoModel: CompanionModel = {
+      ...model, assets: { ...model.assets, thinking: request.source, sleep: '/sleep.png' },
+      actionMediaTypes: { thinking: 'video' },
+    };
     let selected: 'thinking' | 'sleep' = 'thinking';
-    const playback = createCompanionPlayback(vi.fn(), () => {
-      if (selected === 'thinking') playback.play(request);
-      else playback.show({ modelId: 'amu', action: 'sleep', source: '/sleep.png' });
-    });
-    playback.play(request);
+    const playback = createCompanionPlayback(vi.fn(), () => playback.select(videoModel, selected, true));
+    playback.select(videoModel, selected, true);
     const first = playback.current!.generation;
     playback.loaded(first, request.source); playback.started(first, request.source);
     playback.ended(first, request.source);

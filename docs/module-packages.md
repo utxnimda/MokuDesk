@@ -75,3 +75,22 @@ worker/_internal/...
   - 停用模块或切换版本不会删除用户业务数据。
 - **信任模型说明**
   - SHA-256 摘要用于内容身份校验而非代码签名；`.ndpkg` 隔离不是安全沙箱，请只导入来自可信来源的包体。
+
+## 5. 智能陪伴扩展 v1
+
+带有受管 Worker 的非 Web App 包可在 `manifest.methods` 同时声明下列四项具名能力。缺少任一方法、未启用或未选中的版本都不提供该入口。宿主只为已确认开启的提供方运行后台时钟，选择另一提供方时不会继承原授权。保留方法不经普通页签或辅助页面的 `modules_call` 转发。
+
+| 方法 | 参数 | 语义 |
+| --- | --- | --- |
+| `companion.control` | `enabled, paused` | 幂等声明调度所有权和暂停状态，重新连接时可重发 |
+| `companion.snapshot` | `tick, topicId?` | 返回带 `v: 1` 的有界快照。关闭状态下的预览只需摘要。仅由已启用且未暂停的提供方在收到心跳后判断是否到期 |
+| `companion.send` | `topicId, text, requestId, focusEpisodeId?` | 在指定话题发起聊天，未确认成功时保留草稿，不自动重试 |
+| `companion.source` | `url` | 仅在用户点击后打开本次快照列出的来源，提供方须按自身记录和平台规则复核 |
+
+宿主 1.5.0 另支持可选的保留方法 `companion.media`，旧提供方仍可使用已有四项能力。在 `messages[]` 和 `events[]` 中可附带 `media`，包含 `episodeId`、`type`（video 或 article）、`title`、`inline`，可选 `author`、`source`、`duration` 和 `views`。仅可见且未锁屏的独立小窗可针对当前快照的条目提交 `{episodeId, action}`。提供方再检查记录是否仍然可用。封面按需请求 `cover`，返回受限的栅格图 `coverDataUrl`。点击播放才请求 `stream`，返回临时本机环回地址 `streamUrl` 和可选的 `quality`。点击原页请求 `open`，由提供方重建规范链接并返回 `opened`。轮询快照不包含封面、上游视频地址或临时播放令牌。
+
+快照类型见 `apps/framework/frontend/src/companions/smart.ts`。正在进行的行程与完成事件共用 ID，聊天记录通过 `messageId` 关联，`readingTopicId` 表示当前前台阅读的话题。宿主通过原生时钟通常每 3 秒获取一次快照，流式回答时缩短到 400 毫秒。提供方独立控制实际业务执行频率。调度、聊天及存储均借用同一受管进程，关闭页签时撤销该页面令牌。
+
+只有主窗可调用 `smart_request`。其他窗口仅通过 `smart_surface` 读取各自的展示数据和发送白名单内的意图。菜单操作额外核验当前代次。小窗无包令牌、Worker 通用调用或文件访问权限。
+
+宿主 1.4.0 的头像气泡使用 `quickSend` 转交输入。桌宠仅提交当前话题、请求标识、文本和可选的提醒标识。宿主校验可见性、锁屏状态、字段和文本长度，主窗根据快照解析原话题或见闻后调用现有 `companion.send`。桌宠收到的摘要至多含一条回答和六条动态，隐藏预览时不下发消息或动态正文。

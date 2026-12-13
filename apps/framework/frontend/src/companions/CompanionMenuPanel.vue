@@ -124,6 +124,7 @@ onUnmounted(() => {
         <button type="button" class="pet-menu-close" aria-label="关闭宠物菜单" @click="emit('close')"><X :size="16" aria-hidden="true" /></button>
       </header>
       <div class="pet-menu-content">
+        <slot />
         <button v-if="animation" type="button" class="pet-menu-play" :data-choice="animation.id" :disabled="disabled(animation)" @click="select(animation)">
           <Pause v-if="settings.animated" :size="16" aria-hidden="true" /><Play v-else :size="16" aria-hidden="true" />{{ animation.label }}
         </button>

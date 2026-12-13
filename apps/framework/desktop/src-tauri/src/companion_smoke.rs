@@ -7,7 +7,61 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+#[cfg(windows)]
+fn verify_borderless_panel(app: &tauri::AppHandle) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
+    let panel = app.get_webview_window(crate::companion_panel::LABEL)
+        .ok_or("Companion panel is missing")?;
+    let hwnd = panel.hwnd().map_err(|e| e.to_string())?;
+    let mut info = WINDOWINFO {
+        cbSize: std::mem::size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the host owns this live panel and GetWindowInfo writes one WINDOWINFO.
+    if unsafe { GetWindowInfo(hwnd.0, &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let (w, c) = (info.rcWindow, info.rcClient);
+    let insets = [c.left - w.left, c.top - w.top, w.right - c.right, w.bottom - c.bottom];
+    if insets != [0; 4] {
+        return Err(format!("Unexpected native frame around the companion panel: {insets:?}"));
+    }
+    Ok(())
+}
+
+// Only the explicit, isolated smoke process can exercise this path. The regular
+// minimal host has no provider and must continue to pass without opening one.
+async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    if !state.data_root.join("config/framework/companion-feedback.json").exists() {
+        return Ok(false);
+    }
+    let mut windows = None;
+    for view in ["chat", "feed"] {
+        app.emit_to("main", "smart-action", json!({"type":view})).map_err(|e| e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(12), async {
+            loop {
+                if state.smart.panel_ready(view)?
+                    && crate::companion_panel::desktop_context(app)?["panelVisible"] == true {
+                    break Ok::<(), String>(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+        }).await.map_err(|_| format!("Companion panel {view} not ready"))??;
+        #[cfg(windows)]
+        verify_borderless_panel(app)?;
+        if windows.replace(app.webview_windows().len()).is_some_and(|n| n != app.webview_windows().len()) {
+            return Err("Companion panel was duplicated".into());
+        }
+        crate::companion_panel::hide(app)?;
+        if crate::companion_panel::desktop_context(app)?["panelVisible"] != false {
+            return Err("Companion panel did not hide".into());
+        }
+    }
+    Ok(true)
+}
 
 async fn open_ready_menu(
     app: &tauri::AppHandle,
@@ -149,12 +203,15 @@ pub async fn run(app: tauri::AppHandle) {
             complete_settings_change(&app, &state, saved, applied)?
         };
         let window = app.get_webview_window(companion::LABEL).ok_or("Companion window missing after resize")?;
+        let monitor = window.current_monitor().map_err(|error| error.to_string())?
+            .ok_or("Companion monitor missing after resize")?;
+        let work_width = f64::from(monitor.work_area().size.width);
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let size = window.inner_size().map_err(|error| error.to_string())?;
                 let scale = window.scale_factor().map_err(|error| error.to_string())?;
-                let expected_width = (336.0 * scale).round();
-                let expected_height = (356.0 * scale).round();
+                let expected_width = (companion::SPEECH_WIDTH.min((work_width / scale).floor()) * scale).round();
+                let expected_height = ((256.0 + f64::from(companion::WINDOW_CHROME)) * scale).round();
                 if (f64::from(size.width) - expected_width).abs() <= 1.0 && (f64::from(size.height) - expected_height).abs() <= 1.0 {
                     break Ok::<(), String>(());
                 }
@@ -208,7 +265,9 @@ pub async fn run(app: tauri::AppHandle) {
         if !companion::state(&app)?.visible {
             return Err("Companion did not reopen.".into());
         }
+        let smart_panel = verify_panel(&app).await?;
         Ok::<Value, String>(json!({
+            "smartPanelReadyAndReused":smart_panel,
             "status":"passed", "appVersion":env!("CARGO_PKG_VERSION"), "frontendMounted":true,
             "settingsRoundTrip":true, "companionImageReady":true, "companionModel":model,
             "companionShowHide":true, "companionReopened":true, "windowOwnership":"same-process",

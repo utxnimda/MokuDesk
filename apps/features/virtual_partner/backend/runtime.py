@@ -51,6 +51,8 @@ class ActiveBehavior:
     run_id: str
     trigger_source: str
     topic_id: str | None = None
+    # Independent from caller-supplied request IDs. The same ID follows a run to its final log.
+    log_id: str = field(default_factory=lambda: uuid4().hex)
     stop: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
     started_at: int = field(default_factory=_now)
@@ -83,6 +85,7 @@ class ActiveBehavior:
     def view(self) -> dict:
         return {
             "runId": self.run_id,
+            "logId": self.log_id,
             "behaviorId": self.behavior_id,
             "startedAt": self.started_at,
             "elapsedMs": max(0, _now() - self.started_at),
@@ -155,6 +158,8 @@ class PartnerRuntime:
         self._catalog_thread: threading.Thread | None = None
         self._queued_lookup: tuple[ModelLookup, dict] | None = None
         self._last_auto_consolidate_ms: int = 0
+        self.desktop_enabled = False
+        self.desktop_paused = False
         self.closed = False
 
     def _chat_busy(self) -> bool:
@@ -176,7 +181,8 @@ class PartnerRuntime:
 
     # ---------- Chat Execution ----------
 
-    def start_chat(self, topic_id: str, text: str, request_id: str, *, focus_episode_id: str | None = None) -> dict:
+    def start_chat(self, topic_id: str, text: str, request_id: str, *, focus_episode_id: str | None = None,
+                   select_topic: bool = True) -> dict:
         with self.lock:
             if self.closed:
                 raise ProtocolError("PARTNER_CLOSED", "页签正在关闭。")
@@ -188,6 +194,7 @@ class PartnerRuntime:
                 topic_id, text, request_id,
                 focus_episode_id=focus_episode_id,
                 check_connection=self.require_chat_connection,
+                select_topic=select_topic,
             )
             if not turn["created"]:
                 return {"id": turn["replyId"], "status": "existing"}
@@ -336,11 +343,12 @@ class PartnerRuntime:
                 return None
             return job.view()
 
-    def tick_behaviors(self) -> dict:
+    def tick_behaviors(self, *, desktop: bool = False) -> dict:
         with self.lock:
             started_id = None
             started_behavior = None
-            if not self.closed and not self._chat_busy() and not self._behavior_busy():
+            owns_clock = desktop == self.desktop_enabled and not (desktop and self.desktop_paused)
+            if owns_clock and not self.closed and not self._chat_busy() and not self._behavior_busy():
                 reserved = self.brain.reserve_due_behavior(self._behavior_eligible)
                 if reserved is not None:
                     started_behavior, run_id = reserved
@@ -412,7 +420,7 @@ class PartnerRuntime:
             with self.lock:
                 if not self.closed:
                     self.brain.record_behavior_result(
-                        job.behavior_id, job.trigger_source, status, message, episode_id=episode_id
+                        job.behavior_id, job.trigger_source, status, message, episode_id=episode_id, log_id=job.log_id
                     )
                 if self.active_behavior is job:
                     self.active_behavior = None
@@ -425,7 +433,8 @@ class PartnerRuntime:
     def _maybe_trigger_auto_consolidation(self, *, min_unconsolidated: int = 5, cooldown_ms: int = 10 * 60 * 1000) -> bool:
         """Automatically run silent memory consolidation once enough new episodes accumulate so Core Memory evolves."""
         with self.lock:
-            if self.closed or self._behavior_busy() or self._chat_busy():
+            # Desktop mode must respect the configured schedule/quiet hours even for consolidation.
+            if self.desktop_enabled or self.closed or self._behavior_busy() or self._chat_busy():
                 return False
             now = _now()
             if self._last_auto_consolidate_ms and (now - self._last_auto_consolidate_ms) < cooldown_ms:
@@ -735,6 +744,7 @@ class PartnerRuntime:
         if self.bili_account is not None:
             try:
                 rich = self.bili_account.read_video_info(base["bvid"])
+                item["views"] = rich.get("views")
                 if rich.get("aid"):
                     item["aid"] = rich["aid"]
                 if rich.get("duration"):
@@ -815,6 +825,7 @@ class PartnerRuntime:
             "cvid": item.get("cvid") if is_article else None,
             "aid": aid,
             "durationText": item.get("durationText", ""),
+            "views": item.get("views"),
             "coverDataUrl": item.get("coverDataUrl", ""),
             "author": item["author"],
             "reason": reason,
@@ -1220,6 +1231,7 @@ class PartnerRuntime:
             "contentType": picked_item["contentType"],
             "acId": ac_id,
             "durationText": picked_item.get("durationText", ""),
+            "views": picked_item.get("views"),
             "coverDataUrl": cover_data_url,
             "author": picked_item["author"],
             "reason": reason,
@@ -1613,6 +1625,7 @@ class PartnerRuntime:
             raise ProtocolError("BILIBILI_STREAM", "B 站返回的视频流地址未通过安全校验，请复制链接在浏览器观看。") from None
         return {
             "streamUrl": local_url,
+            "views": info.get("views"),
             "bvid": info["bvid"],
             "title": info["title"],
             "durationText": info["durationText"],
@@ -1649,6 +1662,8 @@ class PartnerRuntime:
                     meta["coverDataUrl"] = cover
                 if dur and not meta.get("durationText"):
                     meta["durationText"] = dur
+                if type(info.get("views")) is int:
+                    meta["views"] = info["views"]
                 if info.get("aid") and not meta.get("aid"):
                     meta["aid"] = info["aid"]
                 return meta

@@ -1,0 +1,430 @@
+//! One host-owned chat / activity view. The module never receives a native window handle.
+use crate::{companion, validate_command_request, AppState};
+use serde_json::{json, Value};
+use tauri::{Manager, PhysicalPosition, PhysicalRect, PhysicalSize, State, WebviewWindow};
+
+pub const LABEL: &str = "companion-panel";
+pub(crate) const SUPPRESSED: &str = "COMPANION_PANEL_SUPPRESSED";
+
+#[derive(Default)]
+struct Protection {
+    fullscreen: bool,
+    locked: bool,
+}
+
+impl Protection {
+    fn check(
+        &self,
+        automatic: bool,
+        protect_fullscreen: bool,
+        visible: bool,
+    ) -> Result<(), String> {
+        if self.locked || (automatic && (!visible || (protect_fullscreen && self.fullscreen))) {
+            return Err(SUPPRESSED.into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn foreground_fullscreen(app: &tauri::AppHandle) -> Result<Option<bool>, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowInfo, WINDOWINFO,
+    };
+    let mut info = WINDOWINFO {
+        cbSize: std::mem::size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: read geometry only. If the foreground changes mid-query, fall back to the shell.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return Ok(None);
+        }
+        if window == GetDesktopWindow() || window == GetShellWindow() {
+            return Ok(Some(false));
+        }
+        if GetWindowInfo(window, &mut info) == 0 {
+            return Ok(None);
+        }
+    }
+    // Use the client area. A maximized normal window has invisible borders larger than
+    // its monitor. The actual content still stops at the title bar and taskbar.
+    let r = info.rcClient;
+    let center = |a, b| (f64::from(a) + f64::from(b)) / 2.0;
+    let monitor = app
+        .monitor_from_point(center(r.left, r.right), center(r.top, r.bottom))
+        .map_err(|e| e.to_string())?;
+    Ok(monitor.map(|m| {
+        let (x, y) = (m.position().x, m.position().y);
+        r.left <= x
+            && r.top <= y
+            && i64::from(r.right) >= i64::from(x) + i64::from(m.size().width)
+            && i64::from(r.bottom) >= i64::from(y) + i64::from(m.size().height)
+    }))
+}
+
+#[cfg(windows)]
+fn protection(app: &tauri::AppHandle) -> Result<Protection, String> {
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    // NOT_PRESENT includes locked sessions and screen savers. BUSY can also be reported for
+    // background apps on the primary monitor. Prefer the actual active display when available.
+    let mut state = 0;
+    // SAFETY: the shell writes one QUERY_USER_NOTIFICATION_STATE to this local variable.
+    let result = unsafe { SHQueryUserNotificationState(&mut state) };
+    if result < 0 {
+        return Err(format!(
+            "Failed to check desktop notification state: 0x{result:08x}"
+        ));
+    }
+    let locked = state == QUNS_NOT_PRESENT;
+    let fullscreen = matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        || (!locked && foreground_fullscreen(app)?.unwrap_or(state == QUNS_BUSY));
+    Ok(Protection { fullscreen, locked })
+}
+
+#[cfg(not(windows))]
+fn protection(_app: &tauri::AppHandle) -> Result<Protection, String> {
+    Ok(Protection::default())
+}
+
+pub fn desktop_context(app: &tauri::AppHandle) -> Result<Value, String> {
+    let guard = protection(app)?;
+    let panel_visible = app
+        .get_webview_window(LABEL)
+        .map(|panel| panel.is_visible())
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(false);
+    Ok(json!({
+        "visible": companion::state(app)?.visible,
+        "fullscreen": guard.fullscreen,
+        "locked": guard.locked,
+        "panelVisible": panel_visible
+    }))
+}
+
+type Bounds = PhysicalRect<i32, u32>;
+
+// Work area, anchor and retained position are all physical. Only the requested panel is in DIPs.
+fn layout(
+    work: &Bounds,
+    scale: f64,
+    anchor: &Bounds,
+    fixed: Option<PhysicalPosition<i32>>,
+) -> Result<Bounds, String> {
+    if !scale.is_finite()
+        || scale <= 0.0
+        || 540.0 * scale > f64::from(i32::MAX)
+        || work.size.width == 0
+        || work.size.height == 0
+    {
+        return Err("Invalid companion panel monitor geometry.".into());
+    }
+    let size = PhysicalSize::new(
+        ((390.0 * scale).ceil() as u32).min(work.size.width),
+        ((540.0 * scale).ceil() as u32).min(work.size.height),
+    );
+    let left = i64::from(work.position.x);
+    let top = i64::from(work.position.y);
+    let right = left + i64::from(work.size.width);
+    let bottom = top + i64::from(work.size.height);
+    let width = i64::from(size.width);
+    let height = i64::from(size.height);
+    let (x, y) = match fixed {
+        Some(p) => (i64::from(p.x), i64::from(p.y)),
+        None => {
+            let a = i64::from(anchor.position.x);
+            let b = a + i64::from(anchor.size.width);
+            let gap = (8.0 * scale).ceil() as i64;
+            // Keep the pet exposed on the outside edge, flipping to the roomier side.
+            let x = if a - left >= right - b {
+                a - gap - width
+            } else {
+                b + gap
+            };
+            (
+                x,
+                i64::from(anchor.position.y) + i64::from(anchor.size.height) - height,
+            )
+        }
+    };
+    Ok(Bounds {
+        position: PhysicalPosition::new(
+            x.clamp(left, (right - width).min(i64::from(i32::MAX))) as i32,
+            y.clamp(top, (bottom - height).min(i64::from(i32::MAX))) as i32,
+        ),
+        size,
+    })
+}
+
+// Tao's focused(false) only covers creation. Subsequent show() calls can steal keyboard
+// focus, so use the same native path for both opening and hiding this owned window.
+#[cfg(windows)]
+fn place(
+    panel: &WebviewWindow,
+    bounds: Option<Bounds>,
+    automatic: bool,
+    top: bool,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    };
+    let hwnd = panel.hwnd().map_err(|e| e.to_string())?;
+    let order = if top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let (x, y, width, height, mut flags) = match bounds {
+        Some(rect) => (
+            rect.position.x,
+            rect.position.y,
+            rect.size.width as i32,
+            rect.size.height as i32,
+            // Tao makes an undecorated top-level HWND borderless in WM_NCCALCSIZE.
+            // Our native show path bypasses Tao's frame refresh. Force it here even
+            // if this is the first show at the exact size used during creation.
+            SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        ),
+        None => (
+            0,
+            0,
+            0,
+            0,
+            SWP_HIDEWINDOW | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        ),
+    };
+    if automatic {
+        flags |= SWP_NOACTIVATE;
+    }
+    // SAFETY: the only HWND comes from this live host-owned panel. The call retains no pointers.
+    if unsafe { SetWindowPos(hwnd.0, order, x, y, width, height, flags) } == 0 {
+        return Err(format!(
+            "Cannot update companion panel: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn place(
+    panel: &WebviewWindow,
+    bounds: Option<Bounds>,
+    automatic: bool,
+    top: bool,
+) -> Result<(), String> {
+    let Some(bounds) = bounds else {
+        return panel.hide().map_err(|e| e.to_string());
+    };
+    panel
+        .set_position(bounds.position)
+        .map_err(|e| e.to_string())?;
+    panel.set_size(bounds.size).map_err(|e| e.to_string())?;
+    panel.set_always_on_top(top).map_err(|e| e.to_string())?;
+    panel.show().map_err(|e| e.to_string())?;
+    if !automatic {
+        panel.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn hide(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(panel) = app.get_webview_window(LABEL) {
+        place(&panel, None, false, false)?;
+    }
+    Ok(())
+}
+
+fn show(
+    app: &tauri::AppHandle,
+    automatic: bool,
+    pinned: bool,
+    protect_fullscreen: bool,
+) -> Result<(), String> {
+    let visible = companion::state(app)?.visible;
+    protection(app)?.check(automatic, protect_fullscreen, visible)?;
+    let existing = app.get_webview_window(LABEL);
+    let pet = if visible {
+        app.get_webview_window(companion::LABEL)
+    } else {
+        None
+    };
+    // An explicit opening is also available from the host when the desktop pet is off.
+    let anchor = pet
+        .or_else(|| app.get_webview_window("main"))
+        .ok_or("Missing companion panel anchor.")?;
+    let fixed = existing.as_ref().filter(|_| pinned);
+    let monitor = fixed
+        .unwrap_or(&anchor)
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .or(app.primary_monitor().map_err(|e| e.to_string())?)
+        .ok_or("No monitor available for the companion panel.")?;
+    let bounds = layout(
+        monitor.work_area(),
+        monitor.scale_factor(),
+        &Bounds {
+            position: anchor.outer_position().map_err(|e| e.to_string())?,
+            size: anchor.outer_size().map_err(|e| e.to_string())?,
+        },
+        fixed
+            .map(|w| w.outer_position())
+            .transpose()
+            .map_err(|e| e.to_string())?,
+    )?;
+    let top = pinned
+        || app
+            .state::<AppState>()
+            .settings
+            .load()?
+            .personalization
+            .pet
+            .always_on_top;
+    let panel = match existing {
+        Some(window) => window,
+        None => tauri::WebviewWindowBuilder::new(
+            app,
+            LABEL,
+            tauri::WebviewUrl::App("index.html?window=companion-panel".into()),
+        )
+        .title("MokuDesk · 智能陪伴")
+        .inner_size(390.0, 540.0)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .focused(false)
+        .visible(false)
+        .skip_taskbar(true)
+        .build()
+        .map_err(|e| format!("Cannot create companion panel: {e}"))?,
+    };
+    // First creation can take long enough for a game or lock screen to take over.
+    protection(app)?.check(
+        automatic,
+        protect_fullscreen,
+        companion::state(app)?.visible,
+    )?;
+    place(&panel, Some(bounds), automatic, top)
+}
+
+fn validate_action(label: &str, body: &tauri::ipc::InvokeBody, action: &str) -> Result<(), String> {
+    let allowed: &[&str] = match action {
+        "show" => &["main"],
+        "hide" => &["main", LABEL],
+        "drag" => &[LABEL],
+        _ => return Err("Unknown companion panel action.".into()),
+    };
+    validate_command_request(label, allowed, body, &["action", "automatic", "pinned"])
+}
+
+#[tauri::command]
+pub async fn companion_panel_window(
+    action: String,
+    automatic: bool,
+    pinned: bool,
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    validate_action(window.label(), request.body(), &action)?;
+    if action == "drag" {
+        if !window.is_visible().map_err(|e| e.to_string())? {
+            return Err("The companion panel is hidden.".into());
+        }
+        return window.start_dragging().map_err(|e| e.to_string());
+    }
+    if action == "hide" {
+        let _guard = state.companion_show_lock.lock().await;
+        return hide(&app);
+    }
+    let _guard = state.companion_show_lock.lock().await;
+    state
+        .smart
+        .with_panel(|protect| show(&app, automatic, pinned, protect))
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds(x: i32, y: i32, width: u32, height: u32) -> Bounds {
+        Bounds {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        }
+    }
+
+    #[test]
+    fn inactive_provider_cannot_reopen_panel() {
+        let runtime = crate::smart::Runtime::default();
+        let result = tauri::async_runtime::block_on(runtime.with_panel(|_| Ok(())));
+        assert_eq!(result.unwrap_err(), SUPPRESSED);
+    }
+
+    #[test]
+    fn automatic_never_bypasses_a_hidden_pet_or_lock_screen() {
+        let mut guard = Protection::default();
+        assert!(guard.check(true, true, true).is_ok());
+        assert!(guard.check(true, false, false).is_err());
+        guard.fullscreen = true;
+        assert!(guard.check(true, true, true).is_err());
+        assert!(guard.check(true, false, true).is_ok());
+        assert!(guard.check(false, true, true).is_ok());
+        guard.locked = true;
+        assert!(guard.check(true, false, true).is_err());
+        assert!(guard.check(false, false, true).is_err());
+    }
+
+    #[test]
+    fn panel_follows_pet_and_flips_with_negative_origins_and_dpi() {
+        let work = bounds(-1920, -180, 1920, 1040);
+        let left = layout(&work, 1.5, &bounds(-1900, -100, 300, 380), None).unwrap();
+        assert_eq!(left.size, PhysicalSize::new(585, 810));
+        assert_eq!(left.position, PhysicalPosition::new(-1588, -180));
+        let right = layout(&work, 1.5, &bounds(-320, 500, 300, 380), None).unwrap();
+        assert_eq!(right.position, PhysicalPosition::new(-917, 50));
+    }
+
+    #[test]
+    fn pinned_panel_keeps_position_unless_work_area_shrinks() {
+        let anchor = bounds(400, 400, 240, 300);
+        let saved = PhysicalPosition::new(90, 64);
+        let placed = layout(&bounds(0, 0, 1280, 720), 1.0, &anchor, Some(saved)).unwrap();
+        assert_eq!(placed.position, saved);
+        let clamped = layout(&bounds(0, 10, 300, 440), 2.0, &anchor, Some(saved)).unwrap();
+        assert_eq!(clamped.position, PhysicalPosition::new(0, 10));
+        assert_eq!(clamped.size, PhysicalSize::new(300, 440));
+        assert!(layout(&anchor, f64::NAN, &anchor, None).is_err());
+        assert!(layout(&bounds(0, 0, 0, 440), 1.0, &anchor, None).is_err());
+    }
+
+    #[test]
+    fn only_main_can_open_and_only_panel_can_drag() {
+        let allowed = |label, action| {
+            let body = tauri::ipc::InvokeBody::Json(json!({
+                "action": action, "automatic": false, "pinned": false
+            }));
+            validate_action(label, &body, action).is_ok()
+        };
+        assert!(allowed("main", "show"));
+        assert!(!allowed(LABEL, "show"));
+        assert!(!allowed("main", "drag"));
+        assert!(allowed(LABEL, "drag"));
+        assert!(allowed("main", "hide"));
+        assert!(allowed(LABEL, "hide"));
+        assert!(!allowed("companion", "show"));
+        assert!(!allowed("main", "open"));
+        let extra = tauri::ipc::InvokeBody::Json(json!({
+            "action": "show", "automatic": false, "pinned": false, "url": "x"
+        }));
+        assert!(validate_action("main", &extra, "show").is_err());
+    }
+}

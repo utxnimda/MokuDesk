@@ -760,6 +760,7 @@ class BilibiliAccount:
             'title': _clean_text(vdata.get('title'), 160),
             'durationText': format_duration(duration),
             'quality': quality_label,
+            'views': vdata['stat'].get('view') if isinstance(vdata.get('stat'), dict) else None,
             'upstreamUrl': stream_url,
             'referer': referer,
         }
@@ -784,6 +785,7 @@ class BilibiliAccount:
         cover_data_url = fetch_cover_data_url(data.get('pic'))
         return {
             'contentType': 'video',
+            'views': data['stat'].get('view') if isinstance(data.get('stat'), dict) else None,
             'bvid': clean_bv,
             'aid': aid,
             'title': _clean_text(data.get('title'), 160),

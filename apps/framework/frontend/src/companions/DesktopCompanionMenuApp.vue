@@ -4,6 +4,8 @@ import { host as desktopHost, errorMessage, type CompanionMenuContext, type Host
 import { findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './contracts';
 import { companionMenuChange, type CompanionMenuChoice } from './menu';
 import CompanionMenuPanel from './CompanionMenuPanel.vue';
+import { useSmartSurface } from './smart-controller';
+import type { SmartAction, SmartMenu } from './smart';
 
 const props = defineProps<{ catalog: CompanionCatalog; adapter?: HostAdapter }>();
 const host = props.adapter ?? desktopHost;
@@ -12,6 +14,16 @@ const mergedCatalog = computed(() => mergeCompanionCatalog(props.catalog, custom
 const context = ref<CompanionMenuContext | null>(null);
 const settings = ref<Settings | null>(null);
 const failure = ref(''); const loading = ref(true); const busy = ref(false);
+const smart=useSmartSurface<SmartMenu>(host,e=>{failure.value=errorMessage(e)});
+async function smartChoice(action:SmartAction) {
+  if(!context.value||!host.smart||busy.value)return;
+  busy.value=true;
+  try {
+    await host.smart.surface({type:'action',action:{...action,generation:context.value.generation}});
+    await close();
+  } catch(e){failure.value=errorMessage(e)}
+  finally {busy.value=false}
+}
 const model = computed(() => context.value ? findCompanion(mergedCatalog.value, context.value.modelId) : undefined);
 const systemReducedMotion = ref(false);
 const canAnimate = computed(() => Boolean(context.value?.canAnimate) && !systemReducedMotion.value);
@@ -152,7 +164,20 @@ onUnmounted(() => { disposed = true; revision++; settingsRevision++; operation++
 
 <template>
   <main class="desktop-companion-menu" aria-label="宠物菜单" @contextmenu.prevent>
-    <CompanionMenuPanel v-if="model && settings && context && !loading" :model="model" :settings="settings.personalization.pet" :can-animate="canAnimate" :busy="busy" :error="failure" @select="select" @close="close" />
+    <CompanionMenuPanel v-if="model && settings && context && !loading" :model="model" :settings="settings.personalization.pet" :can-animate="canAnimate" :busy="busy" :error="failure" @select="select" @close="close">
+      <div v-if="smart" class="smart-commands">
+        <button @click="smartChoice({type:'chat'})">独立对话窗</button>
+        <button @click="smartChoice({type:'feed'})">独立见闻窗</button>
+        <button v-if="smart.live" @click="smartChoice({type:'live'})">小窗看进度</button>
+        <button @click="smartChoice({type:'pause'})">{{smart.paused?'继续':'暂停'}}自动行为</button>
+        <button @click="smartChoice({type:'settings'})">反馈设置</button>
+        <button v-if="smart.muted" @click="smartChoice({type:'mute',until:0})">恢复提醒</button>
+        <template v-else>
+          <button v-for="n in [30,60]" :key="n" @click="smartChoice({type:'mute',until:Date.now()+n*60000})">静音 {{n===60?'1 小时':'30 分钟'}}</button>
+          <button @click="smartChoice({type:'mute',until:new Date().setHours(24,0,0,0)})">静音至明天</button>
+        </template>
+      </div>
+    </CompanionMenuPanel>
     <div v-else-if="loading || failure" class="pet-menu-message" :role="failure ? 'alert' : 'status'">
       <p>{{ failure || '正在打开宠物菜单…' }}</p><button v-if="context" @click="close">关闭</button>
     </div>
@@ -160,6 +185,10 @@ onUnmounted(() => { disposed = true; revision++; settingsRevision++; operation++
 </template>
 
 <style scoped>
+.smart-commands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding-bottom:8px}
+.smart-commands button{border:1px solid var(--border);border-radius:7px;padding:6px;color:var(--text);background:var(--surface-soft);font-size:12px;cursor:pointer}
+.smart-commands button:first-child{background:var(--accent-gradient);color:var(--on-accent)}
+.smart-commands button:hover{border-color:var(--accent);box-shadow:0 0 10px var(--accent-glow)}
 .desktop-companion-menu { width: 100%; height: 100%; min-height: 0; overflow: hidden; }
 .pet-menu-message { margin: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.6; }
 .pet-menu-message button { border: 0; border-radius: 8px; padding: 6px 12px; background: var(--accent-soft); color: var(--accent); }

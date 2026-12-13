@@ -1093,6 +1093,53 @@ class PartnerBrain:
             rows = self._db.execute("SELECT id, title, created_at, updated_at FROM topics ORDER BY updated_at DESC, rowid DESC")
             return [dict(r) for r in rows]
 
+    def desktop_presence(self, topic_id: str) -> dict:
+        """A cheap change check for the main tab, without transferring history, covers or model data."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id, status FROM messages WHERE topic_id=? ORDER BY seq DESC LIMIT 1", (_key(topic_id),)
+            ).fetchone()
+            log = self._db.execute("SELECT id FROM behavior_logs ORDER BY created_at DESC, rowid DESC LIMIT 1").fetchone()
+            return {"messageId": row["id"] if row else None, "status": row["status"] if row else None,
+                    "logId": log["id"] if log else None}
+
+    def desktop_timeline(self, topic_id: str | None, revision: tuple | None) -> dict | None:
+        """Read through the same SQLite connection as chat. Only re-project on a write or topic change."""
+        with self._lock:
+            ident = self._identity_row()
+            tid = ident["current_topic_id"] if topic_id is None else _key(topic_id)
+            current = (self._db.total_changes, tid)
+            if revision == current:
+                return None
+            topics = [{"id": t["id"], "title": t["title"]} for t in self.list_topics()]
+            if not any(t["id"] == tid for t in topics):
+                raise StoreError("NOT_FOUND", "找不到这个话题。")
+            history = self._db.execute(
+                """SELECT id, role, text, kind, refs_json, episode_id FROM messages
+                   WHERE topic_id=? AND status='completed' ORDER BY seq DESC LIMIT 30""", (tid,)
+            ).fetchall()
+            recent = self._db.execute(
+                """SELECT id, topic_id, kind, status, substr(text,1,320) AS text, episode_id, refs_json, updated_at
+                   FROM messages WHERE role='assistant' ORDER BY seq DESC LIMIT 60"""
+            ).fetchall()
+            behaviors = self.behaviors_state()
+            episodes = {}
+            for log in behaviors["logs"]:
+                if log["episodeId"]:
+                    episode = self.get_episode(log["episodeId"])
+                    if episode:
+                        episodes[episode["id"]] = episode
+            # Chat history can predate the latest activity slice.
+            for row in history:
+                if row["kind"] == "proactive" and row["episode_id"] and row["episode_id"] not in episodes:
+                    episode = self.get_episode(row["episode_id"])
+                    if episode:
+                        episodes[episode["id"]] = episode
+            return {
+                "name": ident["name"], "topicId": tid, "topics": topics, "history": history, "recent": recent,
+                "episodes": episodes, "behaviors": behaviors, "revision": current,
+            }
+
     def create_topic(self, title: str) -> dict:
         clean = _checked(title, 64, "话题名称")
         now = _now()
@@ -1184,7 +1231,8 @@ class PartnerBrain:
                 "oldestSeq": items[0]["seq"] if items else None,
             }
 
-    def begin_chat(self, topic_id: str, text: str, request_id: str, *, focus_episode_id: str | None = None, check_connection=None) -> dict:
+    def begin_chat(self, topic_id: str, text: str, request_id: str, *, focus_episode_id: str | None = None,
+                   check_connection=None, select_topic: bool = True) -> dict:
         tid = _key(topic_id)
         question = _checked(text, MAX_QUESTION, "消息")
         req_id = _key(request_id)
@@ -1225,7 +1273,8 @@ class PartnerBrain:
                 (reply_id, tid, focus_episode_id, epoch, now, now),
             )
             self._db.execute("UPDATE topics SET updated_at=? WHERE id=?", (now, tid))
-            self._db.execute("UPDATE identity SET current_topic_id=?, updated_at=? WHERE singleton=1", (tid, now))
+            if select_topic:
+                self._db.execute("UPDATE identity SET current_topic_id=?, updated_at=? WHERE singleton=1", (tid, now))
             return {"created": True, "userMessageId": user_id, "replyId": reply_id}
 
     def add_memory_command_turn(self, topic_id: str, raw_text: str, request_id: str, memory_content: str) -> dict:
@@ -1412,7 +1461,7 @@ class PartnerBrain:
                     "episodeId": r["episode_id"],
                     "createdAt": r["created_at"],
                 }
-                for r in self._db.execute("SELECT * FROM behavior_logs ORDER BY created_at DESC LIMIT 30")
+                for r in self._db.execute("SELECT * FROM behavior_logs ORDER BY created_at DESC, rowid DESC LIMIT 30")
             ]
             next_due = min((i["nextAt"] for i in items if i["nextAt"] is not None), default=None)
             return {
@@ -1525,16 +1574,16 @@ class PartnerBrain:
                 return bid, f"auto.{bid}." + _uid()
             return None
 
-    def _append_log_locked(self, behavior_id: str, source: str, status: str, message: str, episode_id: str | None, now_ms: int) -> None:
+    def _append_log_locked(self, behavior_id: str, source: str, status: str, message: str, episode_id: str | None, now_ms: int, log_id: str | None = None) -> None:
         self._db.execute(
             "INSERT INTO behavior_logs VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (_uid(), behavior_id, source, status, (message or "")[:240], episode_id, now_ms),
+            (log_id or _uid(), behavior_id, source, status, (message or "")[:240], episode_id, now_ms),
         )
         self._db.execute(
             "DELETE FROM behavior_logs WHERE id NOT IN (SELECT id FROM behavior_logs ORDER BY created_at DESC LIMIT 100)"
         )
 
-    def record_behavior_result(self, behavior_id: str, trigger_source: str, status: str, message: str, *, episode_id: str | None = None) -> None:
+    def record_behavior_result(self, behavior_id: str, trigger_source: str, status: str, message: str, *, episode_id: str | None = None, log_id: str | None = None) -> None:
         if behavior_id not in _BEHAVIOR_BY_ID:
             return
         now = _now()
@@ -1544,7 +1593,7 @@ class PartnerBrain:
                 (now, status, (message or "")[:240], behavior_id),
             )
             if status != "running":
-                self._append_log_locked(behavior_id, trigger_source, status, message, episode_id, now)
+                self._append_log_locked(behavior_id, trigger_source, status, message, episode_id, now, log_id)
 
     def memory_stats(self) -> dict:
         with self._lock:

@@ -248,7 +248,12 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
   font-size: 12px;
+}
+
+.cs-field-hint {
+  align-self: end;
 }
 
 .cs-field > span {
@@ -367,6 +372,68 @@
   object-fit: contain;
   image-rendering: auto;
   filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .14));
+}
+
+.cs-stage.cs-native {
+  overflow: auto;
+  place-items: safe center;
+}
+
+.cs-native .cs-stage-pet {
+  max-width: none;
+  filter: none;
+}
+
+.cs-stage-message,
+.cs-dimensions {
+  background: var(--surface);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+
+.cs-stage-message {
+  text-align: center;
+}
+
+.cs-dimensions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+
+.cs-dimensions strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cs-master,
+.cs-master-hint {
+  padding: 9px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.cs-master {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.cs-master-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.cs-master-path input {
+  user-select: text;
 }
 
 .cs-strip {

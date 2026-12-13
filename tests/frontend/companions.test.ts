@@ -26,6 +26,16 @@ describe('companion selection and visible bounds', () => {
     expect(findCompanion(undefined, null)).toBeUndefined();
   });
 
+  it('only enhances opted-in pictures, keeping the original alpha for hit testing', async () => {
+    const render = (model: CompanionModel) =>
+      renderToString(createSSRApp(CompanionPet, { model, size: 160, animated: true }));
+    const html = await render({ ...loopModel, enhanceLines: true });
+    expect(html).toContain('preserveAlpha="true"');
+    expect(html).toContain('in2="SourceGraphic"');
+    expect(html).toContain('filter:url(#');
+    expect(await render(loopModel)).not.toContain('feConvolveMatrix');
+  });
+
   it.each(['desktop', 'in-app'] as const)('does not revive a saved enabled %s companion without its resources', (mode) => {
     const saved = { ...clonePersonalization().pet, enabled: true, mode, modelId: 'removed-model' };
     expect(canDisplayCompanion(emptyCatalog, saved, mode)).toBe(false);

@@ -26,6 +26,7 @@ import {
 } from './core/packages';
 import { uiStylePreset } from './core/ui-styles';
 import CompanionOverlay from './companions/CompanionOverlay.vue';
+import { useSmartCompanion } from './companions/smart-controller';
 import LumenBackdrop from './components/LumenBackdrop.vue';
 import WindowControls from './components/WindowControls.vue';
 import { canDisplayCompanion, findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './companions/contracts';
@@ -102,6 +103,10 @@ const visited = ref(new Set<string>());
 const modules = computed(() => catalog.value.modules.filter(canOpenPackage));
 const mountedModules = computed(() => modules.value.filter((module) => visited.value.has(module.id)));
 const resolvedTheme = ref<Exclude<Theme, 'system'>>('light');
+const smart = useSmartCompanion(host, resolvedTheme, id => {
+  if (id === 'settings') settingsInitialSection.value = 'companion';
+  navigate(id);
+});
 const unsubscribe: Array<() => void> = [];
 let unmounted = false;
 let settingsRequest = 0;
@@ -620,7 +625,7 @@ function onShellPointerMove(event: PointerEvent) {
         <div class="topbar-actions"><button class="style-switch" aria-label="切换界面风格" @click="navigate('settings')"><Palette :size="15" /><span>{{ activeStyle.label }}</span></button><span class="environment-pill"><Monitor :size="13" />{{ host.available ? '桌面环境' : '浏览器预览' }}</span><WindowControls :host="host" /></div>
       </header>
       <main ref="content" class="main-content" :class="{ 'is-module-view': Boolean(selectedModule) }" :aria-label="pageLabel">
-        <div v-if="companionError" class="alert alert-error" role="alert"><strong>宠物状态</strong><span>{{ companionError }}</span><button class="button button-quiet button-small" @click="navigate('settings')">打开设置</button></div>
+        <div v-if="companionError || smart?.failure" class="alert alert-error" role="alert"><strong>宠物状态</strong><span>{{ companionError || smart?.failure }}</span><button class="button button-quiet button-small" @click="settingsInitialSection = 'companion'; navigate('settings')">打开设置</button></div>
         <div v-if="!host.available" class="preview-banner"><Monitor :size="15" /><span>浏览器预览，桌面能力不可用</span><span class="preview-detail">可预览界面与主题</span></div>
         <div v-if="initializing" class="alert" role="status">正在读取桌面环境与设置…</div>
         <div v-if="hostError" class="alert alert-error" role="alert"><strong>桌面状态读取失败</strong><span>{{ hostError }}</span><button class="button button-quiet button-small" :disabled="initializing" @click="loadDesktopState">重新读取状态与设置</button></div>

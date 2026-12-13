@@ -693,6 +693,7 @@ class AcfunAccount:
                 'author': _clean_text(row.get('userName'), 100) or 'AcFun UP 主',
                 'description': _clean_text(row.get('contentDesc'), 1200),
                 'durationText': format_duration_ms(row.get('durationMillis')),
+                'views': row.get('viewCount', row.get('playCount')),
                 'coverUrl': str(row.get('coverUrl') or row.get('videoCover') or ''),
                 'feedSource': 'AcFun 热门视频榜',
             })

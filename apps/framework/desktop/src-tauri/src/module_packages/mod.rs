@@ -1,5 +1,6 @@
 //! Independently versioned local module packages. No remote downloads or generic execution API.
 mod tools;
+mod companion;
 pub use tools::{PreparedModuleOpen, PreparedToolCall, ToolIdentity};
 mod runtime;
 mod scanner;
@@ -39,6 +40,9 @@ struct Slot {
     error: Option<String>,
     last_error: Option<String>,
     awaiting_ui: bool,
+    // A background provider borrows the same worker, but is not a ready UI.
+    companion_lease: bool,
+    background_only: bool,
     ui_fallback: Option<Selection>,
 }
 impl Slot {
@@ -293,7 +297,7 @@ impl ModuleManager {
                     if error.is_some() {
                         runtime_state = "failed";
                     } else if slot.session.is_some() {
-                        runtime_state = if slot.awaiting_ui {
+                        runtime_state = if slot.awaiting_ui && !slot.background_only {
                             "loading"
                         } else {
                             "running"
@@ -539,6 +543,10 @@ impl ModuleManager {
             self.insert_token(session)?;
             let description = session.describe();
             slot.error = None;
+            if slot.background_only {
+                slot.background_only = false;
+                slot.awaiting_ui = true;
+            }
             return Ok(description);
         }
         let (installed, root, data, _) = self.prepare(id, &selection.version, &selection.digest)?;
@@ -552,6 +560,8 @@ impl ModuleManager {
                 let description = session.describe();
                 slot.error = None;
                 slot.awaiting_ui = true;
+                slot.background_only = false;
+                slot.companion_lease = false;
                 Ok(description)
             }
             Err(error) => {
@@ -611,7 +621,7 @@ impl ModuleManager {
             }
         };
         let enabled = previous.as_ref().is_some_and(|selection| selection.enabled);
-        let keep_open = enabled && slot.session.is_some();
+        let keep_open = enabled && slot.session.is_some() && !slot.background_only;
         if !keep_open {
             candidate = slot.stop_candidate(candidate).await?;
         }
@@ -652,6 +662,8 @@ impl ModuleManager {
         }
         slot.error = None;
         slot.awaiting_ui = true;
+        slot.companion_lease = false;
+        slot.background_only = false;
         // Several quick selections may happen before any new iframe is ready.
         // Preserve the last fallback instead of replacing it with an unconfirmed
         // intermediate version. Never roll a version back to itself.
@@ -713,6 +725,8 @@ impl ModuleManager {
                     self.revoke(&session);
                 }
                 slot.awaiting_ui = false;
+                slot.companion_lease = false;
+                slot.background_only = false;
             }
             slot.error = None;
         }
@@ -749,6 +763,9 @@ impl ModuleManager {
         Ok(session.describe())
     }
     pub async fn call(&self, token: &str, method: &str, params: Value) -> Result<Value, String> {
+        if companion::reserved(method) {
+            return Err("MODULE_METHOD_NOT_ALLOWED".into());
+        }
         self.ensure_running()?;
         let (id, generation) = self
             .tokens
@@ -940,6 +957,8 @@ impl ModuleManager {
             // publish the independently prepared previous version's new session.
             self.revoke(&candidate);
             slot.session = restored;
+            slot.companion_lease = false;
+            slot.background_only = false;
             if let Some(session) = slot.session.as_ref() {
                 self.insert_token(session)?;
             }
@@ -983,6 +1002,16 @@ impl ModuleManager {
             .as_ref()
             .is_some_and(|session| session.token == token && session.generation == generation)
         {
+            if slot.companion_lease {
+                // Detach the frame and revoke its permissions without interrupting a reply.
+                if let Some(session) = slot.session.as_mut() {
+                    self.revoke(session);
+                    session.token = uuid::Uuid::new_v4().to_string();
+                }
+                slot.background_only = true;
+                slot.awaiting_ui = false;
+                return Ok(());
+            }
             if let Some(session) = slot.session.as_mut() {
                 session.stop_worker().await?;
             }

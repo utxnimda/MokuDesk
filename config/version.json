@@ -34,6 +34,77 @@
   ],
   "releases": [
     {
+      "version": "1.5.0",
+      "date": "2026-12-14",
+      "summary": "在桌面伙伴的对话和见闻中查看封面、播放视频，修正气泡聊天意外展开和小窗排版。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.5.0",
+          "type": "changed",
+          "description": "独立小窗支持媒体卡片及按需播放，统一话题与输入框排版，桌宠同步中继续在气泡内等待。"
+        }
+      ]
+    },
+    {
+      "version": "1.4.1",
+      "date": "2026-12-13",
+      "summary": "桌宠提醒可以从头像两侧自然冒出，气泡尾部跟随头顶。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.4.1",
+          "type": "fixed",
+          "description": "修正气泡始终居中的问题，自动提醒随机选择可用方位，回复和浏览期间保持位置稳定。"
+        }
+      ]
+    },
+    {
+      "version": "1.4.0",
+      "date": "2026-12-13",
+      "summary": "直接在桌宠头像旁聊天、互动和查看外出见闻，独立小窗保留完整记录。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.4.0",
+          "type": "changed",
+          "description": "智能陪伴支持在头像气泡中输入、回复和追问见闻，独立对话窗合并标题栏并简化布局。"
+        }
+      ]
+    },
+    {
+      "version": "1.3.1",
+      "date": "2026-12-13",
+      "summary": "改善内置桌宠缩放时的线条清晰度与常驻动作循环衔接。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.3.1",
+          "type": "fixed",
+          "description": "内置阿沐按原有透明轮廓增强细节，常驻动图连续播放，单次互动按实际帧时长结束。"
+        }
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-13",
+      "summary": "桌面伙伴支持按需开启智能陪伴，无需打开插件页签即可接收对话和外出见闻。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.3.0",
+          "type": "changed",
+          "description": "智能陪伴提供独立对话与见闻小窗、桌宠动作及未读提示，支持分项反馈、限频、全屏保护与桌面静音。"
+        },
+        {
+          "featureId": "core.module-packages",
+          "version": "0.3.0",
+          "type": "changed",
+          "description": "支持可选的桌面伙伴扩展接口，已启用的兼容插件可与主页面共享同一受管 Worker。"
+        }
+      ]
+    },
+    {
       "version": "1.2.0",
       "date": "2026-12-11",
       "summary": "星月 阿沐新增 3D 吃饭与用电脑循环动图及透明度滑块，新增深度磨砂玻璃、5 款动态 3D/4D 图形与纯净背景全屏展示，升级模块 SDK 外观协商与纯 CSS 共享视觉套件并退役旧测试模块。",

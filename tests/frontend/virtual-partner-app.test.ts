@@ -254,6 +254,49 @@ describe('Virtual Partner v1.0.0 rebuilt UI', () => {
     await click(button(byLabel(feed, '动态分类'), '全部'));
     expect(cards()).toHaveLength(6);
   });
+  it('observes desktop chat without a second scheduler and retains the visible topic', async () => {
+    vi.useFakeTimers();
+    try {
+      const doc = Object.assign(new EventTarget(), { hasFocus: () => true, hidden: false });
+      vi.stubGlobal('document', doc);
+      const snap = sampleBootstrap();
+      snap.desktopEnabled = true;
+      snap.behaviors.nextAt = Date.now();
+      snap.messages = [];
+      const answer = { ...sampleBootstrap().messages[0], id: 'answer', seq: 2, kind: 'reply' as const,
+        episode: null, episodeId: null, refs: {}, text: '桌面消息同步成功' };
+      let arrived = false;
+      const callWorker = vi.fn(async (method: string) => {
+        if (method === 'partner.bootstrap') return { ...snap, messages: arrived ? [answer] : [] };
+        if (method === 'partner.desktop.presence') return { enabled: true, messageId: arrived ? answer.id : null,
+          status: arrived ? answer.status : null, logId: null, runId: null };
+        throw new Error('Unexpected RPC: ' + method);
+      });
+      const root = new StubEl('div');
+      const app = renderer.createApp(PartnerApp, { host: { available: true, callWorker } as unknown as LimitedHost });
+      app.provide(Vue.ssrContextKey, { modules: new Set() });
+      app.mount(root);
+      mounted.push(app);
+      await flush();
+      arrived = true;
+      await vi.advanceTimersByTimeAsync(1900);
+      await flush();
+      expect(callWorker).toHaveBeenCalledWith('partner.desktop.presence', { topicId: snap.currentTopicId, reading: true });
+      expect(callWorker).toHaveBeenCalledWith('partner.bootstrap', { topicId: snap.currentTopicId });
+      expect(callWorker).not.toHaveBeenCalledWith('partner.behaviors.tick', {});
+      expect(root.nodes.some(el => String(el.props.innerHTML ?? '').includes(answer.text))).toBe(true);
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+      expect(callWorker).toHaveBeenCalledWith('partner.desktop.presence', { topicId: snap.currentTopicId, reading: false });
+      const count = callWorker.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(callWorker.mock.calls).toHaveLength(count);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('delivers a scheduled check-in as a chat turn in both feed layouts', async () => {
     vi.useFakeTimers();
     try {

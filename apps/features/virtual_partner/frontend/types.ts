@@ -368,6 +368,7 @@ export interface MemoryStats {
 }
 
 export interface BootstrapSnapshot {
+  desktopEnabled?: boolean;
   identity: PartnerIdentity;
   coreBlocks: CoreBlock[];
   topics: Topic[];

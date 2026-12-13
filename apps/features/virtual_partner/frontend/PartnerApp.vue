@@ -108,6 +108,9 @@ const chatRef = ref<InstanceType<typeof ChatWorkspace>>();
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let liveTimer: ReturnType<typeof setTimeout> | undefined;
+let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+let tabVisible = false;
+let presenceRequest = 0;
 let disposed = false;
 let bootstrapRequest = 0;
 
@@ -336,10 +339,74 @@ function schedulePostBehaviorRefresh() {
   void pollLiveBehavior();
 }
 
+interface DesktopPresence {
+  enabled: boolean;
+  messageId?: string | null;
+  status?: string | null;
+  logId?: string | null;
+  runId?: string | null;
+}
+
+// The tab is an observer while the host drives the shared worker. Never replace drafts or switch topics.
+async function syncPresence() {
+  const snap = snapshot.value;
+  if (disposed || !snap) return;
+  clearTimeout(presenceTimer);
+  const request = ++presenceRequest;
+  const topicId = snap.currentTopicId;
+  const reading = Boolean(tabVisible && document.hasFocus?.() && chatRef.value?.readingLatest());
+  try {
+    const state = await props.host.callWorker<DesktopPresence>('partner.desktop.presence', { topicId, reading });
+    if (disposed || request !== presenceRequest || snapshot.value !== snap) return;
+    const hadDesktop = snap.desktopEnabled;
+    snap.desktopEnabled = state.enabled;
+    if (!tabVisible || loading.value || chatBusy.value) return;
+    if (!state.enabled) {
+      if (hadDesktop) await loadBootstrap(topicId);
+      return;
+    }
+    const last = snap.messages.at(-1);
+    if (state.messageId !== (last?.id ?? null) || state.status !== (last?.status ?? null)
+        || state.logId !== (snap.behaviors.logs[0]?.id ?? null)
+        || (state.runId ?? null) !== (snap.liveBehavior?.runId ?? null)) {
+      await loadBootstrap(topicId);
+    }
+  } catch (cause) {
+    if (!disposed && request === presenceRequest) error.value = '同步桌面伙伴失败，稍后重试。' + errorMessage(cause);
+  } finally {
+    if (!disposed && request === presenceRequest && tabVisible) {
+      presenceTimer = setTimeout(syncPresence, snapshot.value?.desktopEnabled ? 1800 : 7000);
+    }
+  }
+}
+
+function tabVisibility(visible: boolean) {
+  tabVisible = visible;
+  clearTimeout(presenceTimer);
+  if (snapshot.value?.desktopEnabled) void syncPresence();
+  else if (visible) presenceTimer = setTimeout(syncPresence, 7000);
+}
+
+function focusChanged() {
+  if (tabVisible && snapshot.value?.desktopEnabled) void syncPresence();
+}
+
 watch(activeTab, () => { error.value = ''; });
-onMounted(() => void loadBootstrap());
+watch([activeTab, layoutMode, () => snapshot.value?.currentTopicId], focusChanged, { flush: 'post' });
+onMounted(() => {
+  void loadBootstrap();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', focusChanged);
+    window.addEventListener('blur', focusChanged);
+  }
+});
 onBeforeUnmount(() => {
   disposed = true;
+  clearTimeout(presenceTimer);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', focusChanged);
+    window.removeEventListener('blur', focusChanged);
+  }
   stopRailResize();
   clearTimeout(pollTimer);
   clearTimeout(liveTimer);
@@ -356,6 +423,8 @@ onBeforeUnmount(() => {
     <BehaviorClock
       :host="host"
       :behaviors="snapshot.behaviors"
+      :desktop="snapshot.desktopEnabled"
+      @visibility="tabVisibility"
       @update="snapshot.behaviors = $event"
       @started="schedulePostBehaviorRefresh"
       @failure="error = $event"

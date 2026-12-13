@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import threading
 import time
 from uuid import uuid4
@@ -24,6 +25,12 @@ from opendesk_worker.registry import MethodRegistry, MethodResult
 
 from .imaging import (
     ACTION_PRESETS,
+    DEFAULT_CANVAS,
+    MAX_ACTION_BYTES,
+    MASTER_SIZE,
+    FrameFiles,
+    Frames,
+    canvas_choice,
     MATTE_MODES,
     VALID_ACTIONS,
     ImagingError,
@@ -32,7 +39,9 @@ from .imaging import (
     extract_video_frames,
     file_to_data_url,
     matte_frame,
+    sample_indices,
     slice_sprite_sheet,
+    working_side,
 )
 from .providers import (
     FREE_PRESETS,
@@ -47,16 +56,44 @@ from .providers import (
 )
 
 
+INLINE_PREVIEW = 256 * 1024
+PREVIEW_CHUNK = 512 * 1024
 MAX_PROJECTS = 32
 MAX_UPLOAD_IMAGE = 10 * 1024 * 1024
 MAX_UPLOAD_VIDEO = 32 * 1024 * 1024
+MAX_UPLOAD_4K = 512 * 1024 * 1024
 MAX_CHUNK_B64 = 56 * 1024
 _ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 _EXT_BY_KIND = {
     'character': {'.png', '.jpg', '.jpeg', '.webp'},
     'sprite': {'.png', '.jpg', '.jpeg', '.webp'},
-    'video': {'.mp4', '.webm', '.mov', '.gif', '.png', '.webp'},
+    'video': {'.mp4', '.webm', '.mov', '.gif', '.png', '.apng', '.webp'},
 }
+
+
+def _public_meta(meta: dict, directory: Path) -> dict:
+    if meta.get('canvasSize') != MASTER_SIZE:
+        return meta
+    # Keep stored metadata portable across a data directory move.
+    master = directory / 'master-4k.png'
+    return {**meta, 'masterPath': str(master) if master.is_file() else ''}
+
+
+def _revision(st: os.stat_result) -> str:
+    return f'{st.st_ino:x}-{st.st_size:x}-{st.st_mtime_ns:x}'
+
+
+def _preview_payload(apng: Path, still: Path) -> dict:
+    # Keep the combined RPC (character, thumbnails, still, animation and metadata) under 2 MiB.
+    with apng.open('rb') as stream:
+        st = os.fstat(stream.fileno())
+        url = ''
+        if st.st_size <= INLINE_PREVIEW:
+            url = 'data:image/png;base64,' + base64.b64encode(stream.read()).decode('ascii')
+    return {
+        'previewUrl': url, 'previewBytes': st.st_size, 'previewRevision': _revision(st),
+        'stillUrl': file_to_data_url(still, max_bytes=INLINE_PREVIEW) if still.is_file() else '',
+    }
 
 
 def _now_ms() -> int:
@@ -129,7 +166,7 @@ class CompanionStudioService:
     # ---------- Project persistence ----------
 
     def _read_projects(self) -> dict:
-        data = read_json(self._projects_file, 256 * 1024)
+        data = read_json(self._projects_file, 2 * 1024 * 1024)
         if data is MISSING or not isinstance(data, dict) or data.get('schemaVersion') != 1:
             return {'schemaVersion': 1, 'projects': []}
         return data
@@ -142,21 +179,25 @@ class CompanionStudioService:
             raise StudioProviderError('INVALID_PROJECT', '无效的桌宠工程 ID。')
         return self._projects_dir / project_id
 
-    def _project_public(self, proj: dict) -> dict:
+    def _project_public(self, proj: dict, *, compact: bool = False) -> dict:
         pdir = self._project_dir(proj['id'])
         char_file = proj.get('characterFile')
         char_url = ''
+        preview_error = ''
         if char_file and (pdir / char_file).is_file():
             try:
-                char_url = file_to_data_url(pdir / char_file, 'image/png', max_bytes=450_000)
-            except Exception:
-                char_url = ''
+                char_url = file_to_data_url(
+                    pdir / char_file, max_bytes=16_000 if compact else 450_000,
+                    preview_size=64 if compact else 256,
+                )
+            except OSError:
+                preview_error = '无法加载角色缩略图，请检查角色原图。'
         actions_out = {}
         for act_id, meta in (proj.get('actions') or {}).items():
             apng = pdir / 'actions' / act_id / f'{act_id}.png'
             if apng.is_file():
                 actions_out[act_id] = {
-                    **meta,
+                    **_public_meta(meta, apng.parent),
                     'actionId': act_id,
                     'ready': True,
                     'hasRawSource': bool(meta.get('rawSourceFile') and (pdir / 'actions' / act_id / meta['rawSourceFile']).exists()),
@@ -168,6 +209,7 @@ class CompanionStudioService:
             'description': proj.get('description', ''),
             'primaryAction': proj.get('primaryAction'),
             'characterPreviewUrl': char_url,
+            'characterPreviewError': preview_error,
             'hasCharacter': bool(char_url),
             'actions': actions_out,
             'createdAt': proj.get('createdAt', 0),
@@ -189,7 +231,7 @@ class CompanionStudioService:
     def bootstrap(self, _params: dict) -> dict:
         with config_lock(self._projects_lock):
             state = self._read_projects()
-            projects = [self._project_public(p) for p in state.get('projects', [])]
+            projects = [self._project_public(p, compact=True) for p in state.get('projects', [])]
         return {
             'sharedAi': self._shared_ai_summary(),
             'freeProviders': self.free_store.public(),
@@ -224,7 +266,9 @@ class CompanionStudioService:
         if ext not in _EXT_BY_KIND[kind]:
             raise StudioProviderError('INVALID_FILE_TYPE', f'不支持的文件格式：{ext}')
         total_bytes = int(p.get('totalBytes') or 0)
-        limit = MAX_UPLOAD_VIDEO if kind == 'video' else MAX_UPLOAD_IMAGE
+        limit = MAX_UPLOAD_IMAGE
+        if kind == 'video':
+            limit = MAX_UPLOAD_4K if p.get('canvasSize') == MASTER_SIZE else MAX_UPLOAD_VIDEO
         if total_bytes <= 0 or total_bytes > limit:
             raise StudioProviderError('UPLOAD_TOO_LARGE', f'文件大小超出上限（最大 {limit // (1024 * 1024)} MB）。')
         upload_id = 'up_' + uuid4().hex[:16]
@@ -402,7 +446,7 @@ class CompanionStudioService:
         engine = str(p.get('engine') or '')
         if action_id not in VALID_ACTIONS:
             raise StudioProviderError('INVALID_ACTION', '不支持的动作类型。')
-        if engine not in ('shared_sprite', 'free_image', 'free_video', 'local_video', 'local_sprite'):
+        if engine not in ('shared_sprite', 'free_image', 'free_video', 'local_video', 'local_sprite', 'rematte'):
             raise StudioProviderError('INVALID_ENGINE', f'不支持的生成引擎：{engine}')
 
         pdir = self._project_dir(project_id)
@@ -422,7 +466,13 @@ class CompanionStudioService:
 
         def runner() -> None:
             try:
-                result = self._execute_job(job, params_copy, local_upload_path)
+                if engine == 'rematte':
+                    job.step = '正在读取原始帧并重新抠图…'
+                    job.progress = 25
+                    result = self.action_rematte(params_copy, job=job)
+                else:
+                    with tempfile.TemporaryDirectory(dir=pdir) as stage:
+                        result = self._execute_job(job, params_copy, local_upload_path, Path(stage))
                 job.result = result
                 job.progress = 100
                 job.step = '动作已生成并完成透明封装'
@@ -435,6 +485,10 @@ class CompanionStudioService:
                     job.status = 'failed'
                     job.error = str(exc)
                     job.step = '生成失败'
+            except OSError as exc:
+                job.status = 'failed'
+                job.error = f'素材读写失败（{type(exc).__name__}），请检查文件、可用空间和读写权限。'
+                job.step = '生成失败'
             except Exception as exc:
                 job.status = 'failed'
                 job.error = f'生成过程异常（{type(exc).__name__}）。'
@@ -475,12 +529,12 @@ class CompanionStudioService:
                 job.step = '正在取消…'
             return job.view()
 
-    def _save_action_outputs(
+    def _matte_and_commit_action(
         self,
         *,
         project_id: str,
         action_id: str,
-        raw_frames: list[Image.Image],
+        raw_frames: Frames,
         source_kind: str,
         raw_source_file: str,
         matte_mode: str,
@@ -494,82 +548,57 @@ class CompanionStudioService:
         cols: int = 3,
         rows: int = 2,
         prompt_used: str = '',
-        engine_used: str = '',
-    ) -> dict:
-        pdir = self._project_dir(project_id)
-        adir = pdir / 'actions' / action_id
-        adir.mkdir(parents=True, exist_ok=True)
-
-        # Save raw un-matted frames for instant zero-cost re-matting later!
-        raw_dir = adir / 'raw_frames'
-        if raw_dir.exists():
-            shutil.rmtree(raw_dir, ignore_errors=True)
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        for idx, frame in enumerate(raw_frames):
-            frame.convert('RGBA').save(raw_dir / f'f_{idx:03d}.png', format='PNG')
-
-        return self._matte_and_commit_action(
-            project_id=project_id,
-            action_id=action_id,
-            raw_frames=raw_frames,
-            source_kind=source_kind,
-            raw_source_file=raw_source_file,
-            matte_mode=matte_mode,
-            tolerance=tolerance,
-            feather=feather,
-            despill=despill,
-            remove_enclosed=remove_enclosed,
-            fps=fps,
-            loop_mode=loop_mode,
-            canvas_size=canvas_size,
-            cols=cols,
-            rows=rows,
-            prompt_used=prompt_used,
-            engine_used=engine_used,
-        )
-
-    def _matte_and_commit_action(
-        self,
-        *,
-        project_id: str,
-        action_id: str,
-        raw_frames: list[Image.Image],
-        source_kind: str,
-        raw_source_file: str,
-        matte_mode: str,
-        tolerance: int,
-        feather: int,
-        despill: bool,
-        remove_enclosed: bool,
-        fps: int,
-        loop_mode: str,
-        canvas_size: int,
-        cols: int,
-        rows: int,
-        prompt_used: str,
         engine_used: str,
+        stage: Path,
+        job: ActiveJob | None = None,
+        cache_frames: bool = True,
     ) -> dict:
         pdir = self._project_dir(project_id)
         adir = pdir / 'actions' / action_id
-        adir.mkdir(parents=True, exist_ok=True)
+        side = working_side(canvas_size, len(raw_frames), raw_frames[0].size)
+        master = canvas_size == MASTER_SIZE
+        matted: Frames = FrameFiles([]) if master else []
+        raw_dir = stage / 'raw_frames'
+        if cache_frames:
+            raw_dir.mkdir(exist_ok=True)
+        if master:
+            (stage / 'matted').mkdir()
 
-        matted = [
-            matte_frame(
-                im,
-                mode=matte_mode,
-                tolerance=tolerance,
-                feather=feather,
-                despill=despill,
-                remove_enclosed=remove_enclosed,
+        def progress(step: str, percent: int) -> None:
+            if job:
+                if job.cancelled.is_set():
+                    raise ImagingError('CANCELLED', '已取消动作生成。')
+                job.progress = max(job.progress, percent)
+                job.step = step
+
+        for idx in range(len(raw_frames)):
+            progress(f'正在处理原始帧 {idx + 1}/{len(raw_frames)}…', 75 + idx * 10 // len(raw_frames))
+            if isinstance(matted, FrameFiles) and isinstance(raw_frames, FrameFiles) and matte_mode == 'none':
+                # Already transparent; use cached pixels directly without another full-size copy.
+                matted.paths.append(raw_frames.paths[idx])
+                continue
+            im = raw_frames[idx]
+            if cache_frames and not isinstance(raw_frames, FrameFiles):
+                im.save(raw_dir / f'f_{idx:03d}.png', format='PNG', compress_level=2)
+            frame = matte_frame(
+                im, mode=matte_mode, tolerance=tolerance, feather=feather,
+                despill=despill, remove_enclosed=remove_enclosed, max_side=side,
             )
-            for im in raw_frames
-        ]
+            if isinstance(matted, FrameFiles):
+                path = stage / 'matted' / f'f_{idx:03d}.png'
+                frame.save(path, compress_level=2)
+                matted.paths.append(path)
+                del frame
+            else:
+                matted.append(frame)
+        progress('正在对齐并编码透明动图…', 86)
         apng_path = adir / f'{action_id}.png'
         still_path = adir / 'still.png'
         stats = align_and_encode_apng(
             matted,
-            apng_path,
-            out_still_path=still_path,
+            stage / apng_path.name,
+            out_still_path=stage / still_path.name,
+            on_frame=lambda i, n: progress(f'正在编码 4K 母版 {i + 1}/{n}…', 88 + i * 11 // n),
             canvas_size=canvas_size,
             fps=fps,
             loop_mode=loop_mode,
@@ -589,13 +618,7 @@ class CompanionStudioService:
                 'despill': bool(despill),
                 'removeEnclosed': bool(remove_enclosed),
             },
-            'canvasSize': stats['canvasSize'],
-            'sourceFrames': stats['sourceFrames'],
-            'frameCount': stats['frameCount'],
-            'fps': stats['fps'],
-            'durationMs': stats['durationMs'],
-            'loopMode': stats['loopMode'],
-            'fileSize': stats['fileSize'],
+            **{key: value for key, value in stats.items() if key != 'frameThumbs'},
             'updatedAt': now,
         }
         with config_lock(self._projects_lock):
@@ -603,32 +626,56 @@ class CompanionStudioService:
             proj = next((item for item in state.get('projects', []) if item['id'] == project_id), None)
             if not proj:
                 raise StudioProviderError('PROJECT_NOT_FOUND', '桌宠工程已被删除。')
+            if job and job.cancelled.is_set():
+                raise ImagingError('CANCELLED', '已取消动作生成。')
+            adir.mkdir(parents=True, exist_ok=True)
+            # Only publish a completely encoded, size-checked action. Preserve the prior
+            # raw source and frame cache on rejected output, cancellation or write error.
+            updates = [apng_path, still_path]
+            if master:
+                updates.append(adir / 'master-4k.png')
+            if cache_frames:
+                updates.append(adir / 'raw_frames')
+            if job and job.engine != 'rematte':
+                updates.append(adir / raw_source_file)
+            backups = stage / 'previous'
+            backups.mkdir()
             actions = dict(proj.get('actions') or {})
             actions[action_id] = meta
             proj['actions'] = actions
             if action_id in ('wave', 'thinking', 'walk') and not proj.get('primaryAction'):
                 proj['primaryAction'] = action_id
             proj['updatedAt'] = now
-            self._write_projects(state)
+            published: list[Path] = []
+            try:
+                for dest in updates:
+                    if dest.exists():
+                        dest.replace(backups / dest.name)
+                    (stage / dest.name).replace(dest)
+                    published.append(dest)
+                self._write_projects(state)
+            except Exception:
+                for dest in reversed(published):
+                    dest.replace(stage / dest.name)
+                for backup in backups.iterdir():
+                    backup.replace(adir / backup.name)
+                raise
             pub_proj = self._project_public(proj)
 
         return {
             'project': pub_proj,
             'actionId': action_id,
-            'previewUrl': file_to_data_url(apng_path, 'image/png'),
-            'stillUrl': file_to_data_url(still_path, 'image/png'),
+            **_preview_payload(apng_path, still_path),
             'frameThumbs': stats['frameThumbs'],
-            'meta': meta,
+            'meta': _public_meta(meta, adir),
         }
 
-    def _execute_job(self, job: ActiveJob, p: dict, local_upload: Path | None) -> dict:
+    def _execute_job(self, job: ActiveJob, p: dict, local_upload: Path | None, adir: Path) -> dict:
         project_id = job.project_id
         action_id = job.action_id
         engine = job.engine
         pdir = self._project_dir(project_id)
         char_path = pdir / 'character.png'
-        adir = pdir / 'actions' / action_id
-        adir.mkdir(parents=True, exist_ok=True)
 
         cols = max(2, min(6, int(p.get('cols') or 3)))
         rows = max(1, min(4, int(p.get('rows') or 2)))
@@ -636,14 +683,14 @@ class CompanionStudioService:
         if matte_mode not in MATTE_MODES:
             matte_mode = 'auto'
         tolerance = max(4, min(140, int(p.get('tolerance') or 46)))
-        feather = max(0, min(80, int(p.get('feather') or 20)))
+        feather = max(0, min(80, int(p.get('feather', 20))))
         despill = bool(p.get('despill', True))
         remove_enclosed = bool(p.get('removeEnclosed', False))
-        fps = max(1, min(24, int(p.get('fps') or (10 if engine in ('free_video', 'local_video') else 6))))
+        fps = max(1, min(24, int(p.get('fps') or (12 if engine in ('free_video', 'local_video') else 6))))
         loop_mode = str(p.get('loopMode') or ACTION_PRESETS[action_id]['defaultLoop'])
         if loop_mode not in ('cycle', 'pingpong'):
             loop_mode = 'cycle'
-        canvas_size = max(128, min(512, int(p.get('canvasSize') or 384)))
+        canvas_size = canvas_choice(int(p.get('canvasSize') or DEFAULT_CANVAS))
         action_hint = str(p.get('actionHint') or '').strip()
         custom_prompt = str(p.get('customPrompt') or '').strip()
         text_model = str(p.get('textModel') or '').strip()
@@ -662,7 +709,7 @@ class CompanionStudioService:
                 sheet.save(saved_sheet, format='PNG')
             frames = slice_sprite_sheet(sheet, cols, rows)
             set_step(f'正在智能去背景并对齐 {len(frames)} 帧脚底基线…', 70)
-            return self._save_action_outputs(
+            return self._matte_and_commit_action(stage=adir, job=job,
                 project_id=project_id, action_id=action_id, raw_frames=frames,
                 source_kind='sprite', raw_source_file='raw_sheet.png',
                 matte_mode=matte_mode, tolerance=tolerance, feather=feather,
@@ -674,18 +721,20 @@ class CompanionStudioService:
         if engine == 'local_video':
             assert local_upload is not None
             saved_vid = adir / f'raw_video{local_upload.suffix.lower() or ".mp4"}'
+            if local_upload.stat().st_size > MAX_UPLOAD_VIDEO and canvas_size != MASTER_SIZE:
+                raise StudioProviderError('UPLOAD_TOO_LARGE', '超过 32 MiB 的视频请使用 4K 母版模式。')
             shutil.copyfile(local_upload, saved_vid)
             set_step('正在解析本地参考视频帧…', 25)
             frames = extract_video_frames(
                 saved_vid, adir,
                 fps=fps,
-                max_frames=max(4, min(48, int(p.get('maxFrames') or 24))),
+                canvas_size=canvas_size, max_frames=max(4, min(48, int(p.get('maxFrames') or 48))),
                 start_sec=float(p.get('startSec') or 0.0),
-                duration_sec=float(p.get('durationSec') or 3.0),
+                duration_sec=float(p.get('durationSec') or 4.0),
                 on_progress=lambda m: set_step(m, 45),
             )
             set_step(f'正在对 {len(frames)} 帧视频画面透明抠图并封装 APNG…', 75)
-            return self._save_action_outputs(
+            return self._matte_and_commit_action(stage=adir, job=job,
                 project_id=project_id, action_id=action_id, raw_frames=frames,
                 source_kind='video', raw_source_file=saved_vid.name,
                 matte_mode=matte_mode, tolerance=tolerance, feather=feather,
@@ -714,6 +763,7 @@ class CompanionStudioService:
                 api_mode = 'edits'
             sheet = generate_sprite_image(
                 base_url=api.base_url, api_key=api.api_key, model=image_model, proxy_url=api.proxy_url,
+                image_size=str(p.get('imageSize') or '1024x1024'),
                 image_path=char_path, prompt=prompt, api_mode=api_mode,
                 cancelled=job.cancelled, on_progress=lambda m: set_step(m, 45),
             )
@@ -721,7 +771,7 @@ class CompanionStudioService:
             sheet.save(saved_sheet, format='PNG')
             set_step(f'正在切分 {cols}×{rows} 精灵表并抠图对齐…', 75)
             frames = slice_sprite_sheet(sheet, cols, rows)
-            return self._save_action_outputs(
+            return self._matte_and_commit_action(stage=adir, job=job,
                 project_id=project_id, action_id=action_id, raw_frames=frames,
                 source_kind='sprite', raw_source_file='raw_sheet.png',
                 matte_mode=matte_mode, tolerance=tolerance, feather=feather,
@@ -747,7 +797,7 @@ class CompanionStudioService:
             sheet.save(saved_sheet, format='PNG')
             set_step(f'正在切分 {cols}×{rows} 精灵表并透明抠图…', 75)
             frames = slice_sprite_sheet(sheet, cols, rows)
-            return self._save_action_outputs(
+            return self._matte_and_commit_action(stage=adir, job=job,
                 project_id=project_id, action_id=action_id, raw_frames=frames,
                 source_kind='sprite', raw_source_file='raw_sheet.png',
                 matte_mode=matte_mode, tolerance=tolerance, feather=feather,
@@ -771,13 +821,13 @@ class CompanionStudioService:
         frames = extract_video_frames(
             saved_vid, adir,
             fps=fps,
-            max_frames=max(4, min(48, int(p.get('maxFrames') or 24))),
+            canvas_size=canvas_size, max_frames=max(4, min(48, int(p.get('maxFrames') or 48))),
             start_sec=float(p.get('startSec') or 0.0),
-            duration_sec=float(p.get('durationSec') or 3.5),
+            duration_sec=float(p.get('durationSec') or 4.0),
             on_progress=lambda m: set_step(m, 76),
         )
         set_step(f'正在对 {len(frames)} 帧参考视频透明抠图并合成 APNG…', 88)
-        return self._save_action_outputs(
+        return self._matte_and_commit_action(stage=adir, job=job,
             project_id=project_id, action_id=action_id, raw_frames=frames,
             source_kind='video', raw_source_file='raw_video.mp4',
             matte_mode=matte_mode, tolerance=tolerance, feather=feather,
@@ -788,7 +838,7 @@ class CompanionStudioService:
 
     # ---------- Zero-Cost Re-Matte & Preview ----------
 
-    def action_rematte(self, p: dict) -> dict:
+    def action_rematte(self, p: dict, *, job: ActiveJob | None = None) -> dict:
         project_id = str(p.get('projectId') or '')
         action_id = str(p.get('actionId') or '')
         if action_id not in VALID_ACTIONS:
@@ -810,40 +860,36 @@ class CompanionStudioService:
         if old.get('sourceKind') == 'sprite' and raw_sheet.is_file() and ('cols' in p or 'rows' in p):
             with Image.open(raw_sheet) as im:
                 raw_frames = slice_sprite_sheet(im.convert('RGBA'), cols, rows)
-            if raw_dir.exists():
-                shutil.rmtree(raw_dir, ignore_errors=True)
-            raw_dir.mkdir(parents=True, exist_ok=True)
-            for idx, frame in enumerate(raw_frames):
-                frame.save(raw_dir / f'f_{idx:03d}.png', format='PNG')
+            recut = True
         else:
+            recut = False
             files = sorted(raw_dir.glob('f_*.png')) if raw_dir.exists() else []
             if not files:
                 raise StudioProviderError('RAW_MISSING', '找不到原始帧缓存，请重新生成该动作。')
-            raw_frames = []
-            for f in files:
-                with Image.open(f) as im:
-                    raw_frames.append(im.convert('RGBA'))
+            raw_frames = FrameFiles(files)
 
         old_matte = old.get('matte') or {}
-        return self._matte_and_commit_action(
-            project_id=project_id,
-            action_id=action_id,
-            raw_frames=raw_frames,
-            source_kind=old.get('sourceKind', 'sprite'),
-            raw_source_file=old.get('rawSourceFile', ''),
-            matte_mode=str(p.get('matteMode') or old_matte.get('mode') or 'auto'),
-            tolerance=max(4, min(140, int(p.get('tolerance') if p.get('tolerance') is not None else old_matte.get('tolerance', 46)))),
-            feather=max(0, min(80, int(p.get('feather') if p.get('feather') is not None else old_matte.get('feather', 20)))),
-            despill=bool(p.get('despill') if p.get('despill') is not None else old_matte.get('despill', True)),
-            remove_enclosed=bool(p.get('removeEnclosed') if p.get('removeEnclosed') is not None else old_matte.get('removeEnclosed', False)),
-            fps=max(1, min(24, int(p.get('fps') or old.get('fps') or 6))),
-            loop_mode=str(p.get('loopMode') or old.get('loopMode') or 'cycle'),
-            canvas_size=max(128, min(512, int(p.get('canvasSize') or old.get('canvasSize') or 384))),
-            cols=cols,
-            rows=rows,
-            prompt_used=old.get('prompt', ''),
-            engine_used=old.get('engine', ''),
-        )
+        with tempfile.TemporaryDirectory(dir=pdir) as stage:
+            return self._matte_and_commit_action(
+                stage=Path(stage), job=job, cache_frames=recut,
+                project_id=project_id,
+                action_id=action_id,
+                raw_frames=raw_frames,
+                source_kind=old.get('sourceKind', 'sprite'),
+                raw_source_file=old.get('rawSourceFile', ''),
+                matte_mode=str(p.get('matteMode') or old_matte.get('mode') or 'auto'),
+                tolerance=max(4, min(140, int(p.get('tolerance') if p.get('tolerance') is not None else old_matte.get('tolerance', 46)))),
+                feather=max(0, min(80, int(p.get('feather') if p.get('feather') is not None else old_matte.get('feather', 20)))),
+                despill=bool(p.get('despill') if p.get('despill') is not None else old_matte.get('despill', True)),
+                remove_enclosed=bool(p.get('removeEnclosed') if p.get('removeEnclosed') is not None else old_matte.get('removeEnclosed', False)),
+                fps=max(1, min(24, int(p.get('fps') or old.get('fps') or 6))),
+                loop_mode=str(p.get('loopMode') or old.get('loopMode') or 'cycle'),
+                canvas_size=canvas_choice(int(p.get('canvasSize') or old.get('canvasSize') or DEFAULT_CANVAS)),
+                cols=cols,
+                rows=rows,
+                prompt_used=old.get('prompt', ''),
+                engine_used=old.get('engine', ''),
+            )
 
     def action_preview(self, p: dict) -> dict:
         project_id = str(p.get('projectId') or '')
@@ -860,21 +906,46 @@ class CompanionStudioService:
         raw_dir = adir / 'raw_frames'
         if raw_dir.exists():
             raw_files = sorted(raw_dir.glob('f_*.png'))
-            step = max(1, len(raw_files) // 8) if len(raw_files) > 8 else 1
-            for f in raw_files[::step][:8]:
-                with Image.open(f) as im:
+            for idx in sample_indices(len(raw_files)):
+                with Image.open(raw_files[idx]) as im:
                     cp = im.convert('RGBA')
                     cp.thumbnail((84, 84), Image.Resampling.LANCZOS)
                     buf = io.BytesIO()
                     cp.save(buf, format='PNG')
                     thumbs.append('data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii'))
+        with config_lock(self._projects_lock):
+            proj = next((v for v in self._read_projects()['projects'] if v['id'] == project_id), None)
+            if not proj or action_id not in proj.get('actions', {}):
+                raise StudioProviderError('ACTION_NOT_FOUND', '该动作尚未生成。')
+            meta = proj['actions'][action_id]
         return {
             'projectId': project_id,
             'actionId': action_id,
-            'previewUrl': file_to_data_url(apng, 'image/png'),
-            'stillUrl': file_to_data_url(still, 'image/png') if still.is_file() else '',
+            'meta': _public_meta(meta, adir),
+            **_preview_payload(apng, still),
             'frameThumbs': thumbs,
         }
+
+    def action_preview_chunk(self, p: dict) -> dict:
+        action = p.get('actionId')
+        offset = p.get('offset')
+        if action not in VALID_ACTIONS or type(offset) is not int or offset < 0:
+            raise StudioProviderError('INVALID_PREVIEW', '预览动作或分片偏移量无效。')
+        path = self._project_dir(str(p.get('projectId') or '')) / 'actions' / action / f'{action}.png'
+        with path.open('rb') as stream:
+            st = os.fstat(stream.fileno())
+            if p.get('revision') != _revision(st):
+                raise StudioProviderError('PREVIEW_CHANGED', '动作已更新，请刷新预览。')
+            if not offset < st.st_size <= MAX_ACTION_BYTES:
+                raise StudioProviderError('INVALID_PREVIEW', '动图大小或预览偏移量超出限制。')
+            stream.seek(offset)
+            chunk = stream.read(PREVIEW_CHUNK)
+            if not chunk or _revision(os.fstat(stream.fileno())) != p['revision']:
+                raise StudioProviderError('PREVIEW_CHANGED', '动作已更新，请刷新预览。')
+            return {
+                'data': base64.b64encode(chunk).decode('ascii'),
+                'nextOffset': offset + len(chunk), 'total': st.st_size,
+            }
 
     def action_delete(self, p: dict) -> dict:
         project_id = str(p.get('projectId') or '')
@@ -975,7 +1046,7 @@ METHODS = {
     'studio.models.shared': (CompanionStudioService.models_shared, (), ()),
     'studio.free.save': (CompanionStudioService.free_save, ('presetId',), ('baseUrl', 'model', 'apiKey')),
     'studio.free.clear': (CompanionStudioService.free_clear, ('presetId',), ()),
-    'studio.upload.begin': (CompanionStudioService.upload_begin, ('kind', 'fileName', 'totalBytes'), ()),
+    'studio.upload.begin': (CompanionStudioService.upload_begin, ('kind', 'fileName', 'totalBytes'), ('canvasSize',)),
     'studio.upload.chunk': (CompanionStudioService.upload_chunk, ('uploadId', 'dataBase64'), ()),
     'studio.upload.finish': (CompanionStudioService.upload_finish, ('uploadId',), ()),
     'studio.project.create': (CompanionStudioService.project_create, ('label', 'uploadId'), ('description', 'petId')),
@@ -988,7 +1059,7 @@ METHODS = {
         (
             'cols', 'rows', 'matteMode', 'tolerance', 'feather', 'despill', 'removeEnclosed',
             'fps', 'loopMode', 'canvasSize', 'actionHint', 'customPrompt', 'textModel', 'useAiPlan',
-            'imageModel', 'apiMode', 'presetId', 'freeModel', 'uploadId', 'maxFrames', 'startSec', 'durationSec',
+            'imageModel', 'imageSize', 'apiMode', 'presetId', 'freeModel', 'uploadId', 'maxFrames', 'startSec', 'durationSec',
         ),
     ),
     'studio.job.poll': (CompanionStudioService.job_poll, ('jobId',), ()),
@@ -998,6 +1069,7 @@ METHODS = {
         ('projectId', 'actionId'),
         ('matteMode', 'tolerance', 'feather', 'despill', 'removeEnclosed', 'fps', 'loopMode', 'canvasSize', 'cols', 'rows'),
     ),
+    'studio.action.preview.chunk': (CompanionStudioService.action_preview_chunk, ('projectId', 'actionId', 'offset', 'revision'), ()),
     'studio.action.preview': (CompanionStudioService.action_preview, ('projectId', 'actionId'), ()),
     'studio.action.delete': (CompanionStudioService.action_delete, ('projectId', 'actionId'), ()),
     'studio.pet.export': (CompanionStudioService.pet_export, ('projectId',), ()),

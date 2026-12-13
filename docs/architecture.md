@@ -75,6 +75,9 @@ flowchart TB
 
 - **透明桌面宠物窗（`companion` / `companion-menu`）**
   - 独立无边框透明原生窗，支持像素级点击穿透、连续透明度滑块与三窗口实时事件同步。
+- **智能陪伴（`companion-panel`）**
+  - [可选桌面扩展](module-packages.md#5-智能陪伴扩展-v1) 使用同一插件会话。Rust 管理版本化设置、原生时钟、显示器工作区和窗口权限，插件负责执行与存储，宿主前端统一计算提醒级别和本次会话未读。桌宠、菜单和小窗只接收各自所需的显示数据。
+  - 宿主在 `config/framework/companion-feedback.json` 单独保存反馈设置，按提供方 ID 绑定用户选择。保存失败显式报告。停用时不删除伙伴数据库。
 - **模块第二视图（`module-surface`）**
   - 通过 `LimitedHost.surface` 仅允许已认证主页面申请独立透明辅助窗，借用主页面同一 Worker。
 - **独立顶层应用窗口（`standalone`）**

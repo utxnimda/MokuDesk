@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "companion-studio",
   "label": "桌宠工坊",
-  "version": "0.3.0",
+  "version": "0.5.1",
   "hostApi": 1,
   "target": "windows-x64",
   "frontend": "frontend/index.html",
@@ -25,6 +25,7 @@
     "studio.action.rematte",
     "studio.action.delete",
     "studio.action.preview",
+    "studio.action.preview.chunk",
     "studio.pet.export"
   ],
   "dataSchema": 1,
