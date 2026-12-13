@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from io import StringIO
+import json
 from pathlib import Path
 from typing import IO, Any
 
@@ -41,12 +42,33 @@ def load_yaml(path: str | Path | IO[str]) -> Any:
     return _yaml_reader().load(path)
 
 
+def _unique_mapping(pairs):
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return values
+
+
+def _non_json_number(value: str):
+    raise ValueError(f"non-JSON number: {value}")
+
+
 def _load_yaml_content(source: str, *, name: str | None = None) -> Any:
     def parse() -> Any:
         stream = StringIO(source)
         if name is not None:
             stream.name = name
         return _yaml_reader().load(stream)
+
+    # Large collection exports may use the JSON subset of YAML. Decode a fresh
+    # tree on every read instead of caching and copying a second complete tree.
+    # Other flow sequences (including YAML-only scalars) retain YAML semantics
+    # and the original parser's duplicate-key diagnostics.
+    if source.startswith("["):
+        try:
+            return json.loads(source, object_pairs_hook=_unique_mapping, parse_constant=_non_json_number)
+        except ValueError:
+            return _PARSED_YAML_CACHE.parse(source, parse)
 
     return _PARSED_YAML_CACHE.parse(source, parse)
 

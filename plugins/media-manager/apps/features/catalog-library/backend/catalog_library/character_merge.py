@@ -6,8 +6,6 @@ and field list are required before the existing transactional writers run.
 from __future__ import annotations
 
 from copy import deepcopy
-import hashlib
-from itertools import islice
 import time
 import unicodedata
 
@@ -15,7 +13,7 @@ from collection_detail.save import catalog_write_transaction
 from people_catalog.model import entity_id, validate_entity, validate_people_refs
 from people_catalog.repository import PeopleRepository, safe_path
 from people_catalog.source_links import build_source_index
-from people_catalog import taxonomy, localization
+from people_catalog import taxonomy, localization, inventory
 from work_catalog_yaml.operation_progress import operation_context, report_progress
 from work_catalog_yaml.persistence import directory_write_transaction
 
@@ -43,23 +41,10 @@ def _people_state(repository, *, parse=True):
     Unlike browse inventory this includes retired records, which are required
     for merge-chain and canonical source-ownership validation.
     """
-    from .people_library import _cached_entity
-    paths = list(islice(safe_path(repository.root / "db").glob("*.yaml"), repair.MAX_PEOPLE + 1))
-    if len(paths) > repair.MAX_PEOPLE:
-        raise ValueError("角色合并扫描超过人物数量安全限制")
-    rows, versions, total = {}, {}, 0
-    for path in sorted(paths):
-        identity = entity_id(path.stem)
-        content = repository._bytes(identity)
-        if content is None:
-            raise ValueError("人物数据库在角色扫描期间已变化，请重新预览")
-        total += len(content)
-        if total > repair.MAX_TOTAL_BYTES:
-            raise ValueError("角色合并扫描超过人物大小安全限制")
-        versions[identity] = hashlib.sha256(content).hexdigest()
-        if parse:
-            rows[identity] = _cached_entity(repository, identity, content)
-    return rows, versions
+    if not parse:
+        return {}, inventory.versions(repository)
+    rows = inventory.capture(repository)
+    return rows, {key: row.digest for key, row in rows.summaries.items()}
 
 
 def _people_versions(repository):
@@ -69,6 +54,7 @@ def _people_versions(repository):
 def _source_index(repository, entities):
     class Snapshot:
         root = repository.root
+        import_rows = entities
 
         def read(self, identity):
             return entities.get(identity)
@@ -94,10 +80,8 @@ def _character(entities, identity):
     return person
 
 
-def _blocked(donor, target, entities):
-    if donor["id"] == target["id"]:
-        return "角色不能与自身合并"
-    if any(row.get("merged_into") == donor["id"] for row in entities.values()):
+def _donor_blocked(donor, entities):
+    if any(row.merged_into == donor["id"] for row in entities.summaries.values()):
         return "待合并角色已经接收其他退休档案，不能形成合并链；请保留该角色作为目标"
     return ""
 
@@ -123,18 +107,22 @@ def candidates(body, *, settings=None, people_root=None, data_root=None, source_
     entities, versions = _people_state(repository)
     donor = _character(entities, body.get("person_id"))
     names, choices = _names(donor), []
-    for identity, target in entities.items():
-        if (identity == donor["id"] or target.get("type") != "character" or target.get("merged_into")
-                or not taxonomy.is_fictional_person(target)):
+    for identity, target in entities.summaries.items():
+        if (identity == donor["id"] or target.type != "character" or target.merged_into
+                or target.category != "person" or target.reality != "fictional"):
             continue
-        matched = sorted(names & _names(target))
+        matched = sorted(names.intersection(" ".join(name.split()) for name in target.names))
         if matched:
-            reason = _blocked(donor, target, entities)
-            choices.append({**_summary(target), "matched_names": matched, "blocked": bool(reason), "reason": reason})
-    choices.sort(key=lambda row: (row["blocked"], row["name_cn"] or row["name"], row["id"]))
+            choices.append((target.name_cn or target.name, identity, matched))
+    choices.sort()
+    candidates = []
+    reason = _donor_blocked(donor, entities)
+    for _, identity, matched in choices[:MAX_CANDIDATES]:
+        target = entities[identity]
+        candidates.append({**_summary(target), "matched_names": matched, "blocked": bool(reason), "reason": reason})
     if _people_versions(repository) != versions:
         raise ValueError("角色数据库在候选扫描期间已变化，请刷新后重试")
-    return {"ok": True, "mode": MODE, "person_id": donor["id"], "candidates": choices[:MAX_CANDIDATES],
+    return {"ok": True, "mode": MODE, "person_id": donor["id"], "candidates": candidates,
             "total": len(choices), "truncated": len(choices) > MAX_CANDIDATES, "warnings": deepcopy(_WARNINGS)}
 
 
@@ -208,7 +196,9 @@ def _retarget_refs(refs, donor_id, target_id):
 
 def _plan(person_id, target_id, works, entities, repository):
     donor, target = _character(entities, person_id), _character(entities, target_id)
-    reason = _blocked(donor, target, entities)
+    if donor["id"] == target["id"]:
+        raise ValueError("角色不能与自身合并")
+    reason = _donor_blocked(donor, entities)
     if reason:
         raise ValueError(reason)
     index = _source_index(repository, entities)
@@ -313,7 +303,7 @@ def apply(body, *, settings, people_root=None, data_root=None, source_root=None)
         updated = _merged(target, donor, selected, plan["diff"])
         retired = validate_entity({**deepcopy(donor), "merged_into": target_id, "source_refs": []})
         updates = [updated, retired]
-        expected = {**entities, target_id: updated, person_id: retired}
+        expected = {target_id: updated, person_id: retired}
         edits = []
         for work in works:
             original = work["record"]
@@ -325,7 +315,10 @@ def apply(body, *, settings, people_root=None, data_root=None, source_root=None)
 
         def save_works():
             current, versions = _people_state(repository)
-            if current != expected or repair._work_versions(settings) != revisions["work_revision"]:
+            if (current.keys() != entities.keys()
+                    or any(versions[key] != row.digest for key, row in entities.summaries.items() if key not in expected)
+                    or any(current[key] != value for key, value in expected.items())
+                    or repair._work_versions(settings) != revisions["work_revision"]):
                 raise ValueError("角色合并保存前数据库发生并发变化，已取消本次修改")
             index = _source_index(repository, current)
             for source in updated.get("source_refs", []):

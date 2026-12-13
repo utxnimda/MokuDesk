@@ -66,12 +66,33 @@ test("host initializes registered views once and keeps the active tab accessible
   app.host.mount();
   app.host.mount();
   assert.equal(app.calls.filter((call) => call[0] === "init").length, 2);
+  assert.deepEqual(app.calls.filter((call) => call[0] === "activate"), [["activate", "one", { revision: 1 }]]);
   assert.equal(app.elements.get("tab-one").listeners.size, 1);
   assert.equal(app.elements.get("tab-one").attrs["aria-selected"], "true");
   assert.equal(app.elements.get("tab-two").attrs["aria-selected"], "false");
   assert.equal(app.elements.get("one-view").hidden, false);
   assert.equal(app.elements.get("two-view").hidden, true);
   assert.equal(app.document.body.attrs["data-active-tab"], "one");
+});
+
+test("initial config and tab selection wait for mounting and do not start a second request", () => {
+  const app = setup();
+  app.host.configure({ features: [{ id: "two", order: 0 }] });
+  app.host.setActive("two");
+  app.host.refresh();
+  assert.deepEqual(app.calls, []);
+  app.host.mount();
+  app.host.setActive("two");
+  assert.deepEqual(app.calls.map((call) => call.slice(0, 2)), [
+    ["init", "two"], ["init", "one"], ["active", "two"], ["activate", "two"],
+  ]);
+});
+
+test("unmounting before configuration resolves leaves uninitialized features untouched", () => {
+  const app = setup();
+  app.host.dispose();
+  app.host.mount();
+  assert.deepEqual(app.calls, []);
 });
 
 test("switching tabs invokes callbacks with fresh context while preserving inactive feature state", () => {

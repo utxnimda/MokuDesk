@@ -150,14 +150,10 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
     # Some legacy feature adapters initialize workspace-scoped services on
     # import. Load them only after the runtime has selected its workspace.
     from collection_detail import web as api
-    from collection_info import web as info_api
-    from directory_organizer import web as organizer_api
     from catalog_library import web as library_api
 
     static_dir = str(_resolve_browse_static_dir())
     collection_detail_frontend = str(_resolve_feature_frontend_dir("collection-detail"))
-    collection_info_frontend = str(_resolve_feature_frontend_dir("collection-info"))
-    organizer_frontend = str(_resolve_feature_frontend_dir("directory-organizer"))
     library_frontend = str(_resolve_feature_frontend_dir("catalog-library"))
     people_frontend = str(_resolve_feature_frontend_dir("people-catalog"))
     jp_tv_browse_api = Router(
@@ -215,13 +211,6 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
             Route("/catalog-library/provider/sync-apply", endpoint=library_api.provider_sync_apply, methods=["POST"]),
             Route("/catalog-library/provider/binding-update", endpoint=library_api.provider_binding_update, methods=["POST"]),
             Route("/catalog-library/assets/{filename}", endpoint=library_api.asset, methods=["GET", "HEAD"]),
-            Route("/directory-organizer/scan", endpoint=organizer_api.scan, methods=["POST"]),
-            Route("/directory-organizer/preview", endpoint=organizer_api.preview, methods=["POST"]),
-            Route("/directory-organizer/execute", endpoint=organizer_api.execute, methods=["POST"]),
-            Route("/directory-organizer/completion", endpoint=organizer_api.set_completion, methods=["POST"]),
-            Route("/directory-organizer/catalog", endpoint=organizer_api.catalog_search, methods=["POST"]),
-            Route("/directory-organizer/shortcuts", endpoint=organizer_api.shortcut_action, methods=["POST"]),
-            Route("/directory-organizer/choose-directory", endpoint=organizer_api.choose_folder, methods=["POST"]),
             Route("/operations", endpoint=api_operation_history, methods=["GET"]),
             Route("/operations/client-events", endpoint=api_client_operation, methods=["POST"]),
             Route("/operations/{operation_id}/log/search", endpoint=api_operation_log_search, methods=["GET"]),
@@ -239,10 +228,6 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
                 methods=["POST"],
             ),
             Route("/config/enum-edits", endpoint=api._post_config_enum_edits_api, methods=["POST"]),
-            Route("/collection-info", endpoint=info_api._get_collection_records_api, methods=["GET"]),
-            Route("/collection-info", endpoint=info_api._post_collection_records_api, methods=["POST"]),
-            Route("/collection-records", endpoint=info_api._get_collection_records_api, methods=["GET"]),
-            Route("/collection-records", endpoint=info_api._post_collection_records_api, methods=["POST"]),
             Route(
                 "/collection-detail/library-status",
                 endpoint=api._get_collection_detail_library_status_api,
@@ -299,6 +284,11 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
                 methods=["POST"],
             ),
             Route(
+                "/collection-detail/resource-libraries/completion",
+                endpoint=api._post_collection_detail_resource_libraries_completion_api,
+                methods=["POST"],
+            ),
+            Route(
                 "/collection-detail/resource-libraries/config",
                 endpoint=api._post_collection_detail_resource_libraries_config_api,
                 methods=["POST"],
@@ -330,16 +320,10 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
         Mount("/api", app=jp_tv_browse_api),
         Mount("/features/catalog-library", app=StaticFiles(directory=library_frontend), name="catalog_library_frontend"),
         Mount("/features/people-catalog", app=StaticFiles(directory=people_frontend), name="people_catalog_frontend"),
-        Mount("/features/directory-organizer", app=StaticFiles(directory=organizer_frontend), name="directory_organizer_frontend"),
         Mount(
             "/features/collection-detail",
             app=StaticFiles(directory=collection_detail_frontend),
             name="collection_detail_frontend",
-        ),
-        Mount(
-            "/features/collection-info",
-            app=StaticFiles(directory=collection_info_frontend),
-            name="collection_info_frontend",
         ),
         Mount(
             "/",

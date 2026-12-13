@@ -8,6 +8,7 @@ shape while exposing the normalized relationships to every feature.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import unicodedata
 from datetime import datetime
@@ -476,6 +477,11 @@ def resolve_press_group(value: str | None, path: str | Path | None = None) -> st
     return _GroupIndex(registry).resolve(group)
 
 
+def _empty_media_group_registry() -> dict[str, Any]:
+    return {"version": 1, **{key: [] for key in _SECTIONS.values()}, "press_group_codes": [],
+            "rules": {"combination_member_limit": 4, "catalog_storage_field": "press_group"}}
+
+
 def _read_registry_for_edit(path: str | Path | None) -> tuple[Path, bytes | None, dict[str, Any]]:
     target = Path(path or default_media_group_registry_path()).expanduser()
     if not target.is_absolute() or target.is_symlink():
@@ -486,8 +492,7 @@ def _read_registry_for_edit(path: str | Path | None) -> tuple[Path, bytes | None
     if path is None and default_media_group_note_path().is_file():
         raw = build_media_group_registry()
     else:
-        raw = {"version": 1, **{key: [] for key in _SECTIONS.values()}, "press_group_codes": [],
-               "rules": {"combination_member_limit": 4, "catalog_storage_field": "press_group"}}
+        raw = _empty_media_group_registry()
     return target, None, validate_media_group_registry(raw)
 
 
@@ -647,8 +652,14 @@ def save_media_group_registry(
     return registry_path, payload
 
 
-def media_group_registry_api_payload(path: str | Path | None = None) -> dict[str, Any]:
-    raw = load_media_group_registry(path)
+def media_group_registry_api_payload(path: str | Path | None = None, *, allow_uninitialized: bool = False) -> dict[str, Any]:
+    # A new workspace has neither a registry nor a legacy import. Reading UI
+    # options must not create a registry or change the rules for accepting codes.
+    target = Path(path or default_media_group_registry_path()).expanduser()
+    if allow_uninitialized and not os.path.lexists(target) and not os.path.lexists(default_media_group_note_path()):
+        raw = _empty_media_group_registry()
+    else:
+        raw = load_media_group_registry(path)
     options: list[dict[str, Any]] = []
     for section in ("release_groups", "translation_groups", "combinations", "catalog_only_groups"):
         for row in raw[section]:

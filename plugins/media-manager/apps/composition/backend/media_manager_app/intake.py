@@ -264,7 +264,7 @@ class IntakeSession:
         title, fmt = work["name"], row["press_format"]
         code = resolve_press_group(row["press_group"])
         if not any(is_standard_release_name(old, title, fmt, group) for group in (code, row["press_group"])):
-            raise ValueError("该版本使用自定义目录名，请在目录整理页单独核对")
+            raise ValueError("该版本使用自定义目录名，请在「作品数据 → 资源库目录 → 目录核对」核对实际路径与收集记录")
         count = sum(release_format_key(p["press_format"]) == release_format_key(fmt) for p in work["press"])
         incoming = ""
         if "incoming_group" in args:

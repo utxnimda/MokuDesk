@@ -18,6 +18,15 @@ class YamlCacheTest(unittest.TestCase):
     def setUp(self) -> None:
         yaml_io._PARSED_YAML_CACHE.clear()
 
+    def test_json_array_catalog_reads_fresh_objects_and_preserves_yaml_diagnostics(self) -> None:
+        source = '[{"name": "动画", "data": [true, null, "001"]}]\n'
+        with patch.object(yaml_io, "_yaml_reader", side_effect=AssertionError("unexpected YAML fallback")):
+            yaml_io.load_yaml_string(source)[0]["data"].clear()
+            self.assertEqual(yaml_io.load_yaml_string(source)[0]["data"], [True, None, "001"])
+        with self.assertRaises(YAMLError):
+            yaml_io.load_yaml_string('[{"name":"a", "name":"b"}]')
+        self.assertEqual(yaml_io.load_yaml_string("[one, two, NaN]"), ["one", "two", "NaN"])
+
     def test_path_and_text_share_parse_but_not_mutable_results(self) -> None:
         source = "works:\n  - name: One\n    tags: [a, b]\n"
         with tempfile.TemporaryDirectory() as td, patch.object(yaml_io, "_yaml_reader", wraps=yaml_io._yaml_reader) as reader:

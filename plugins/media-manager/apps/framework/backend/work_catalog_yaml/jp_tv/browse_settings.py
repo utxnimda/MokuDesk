@@ -43,10 +43,10 @@ _EMPTY_ENUM_SECTION_LABELS: Mapping[str, str] = MappingProxyType({})
 
 _DEFAULT_APP_FEATURES: tuple[Mapping[str, Any], ...] = (
     MappingProxyType({"id": "catalog-library", "label": "作品库", "order": 5}),
+    MappingProxyType({"id": "people-catalog", "label": "人物与组织", "order": 6}),
     MappingProxyType({"id": "collection-detail", "label": "作品数据", "order": 10}),
-    MappingProxyType({"id": "collection-info", "label": "收集情况", "order": 20}),
-    MappingProxyType({"id": "directory-organizer", "label": "目录整理", "order": 30}),
 )
+_RETIRED_APP_FEATURE_IDS = frozenset({"collection-info", "directory-organizer"})
 
 
 @dataclass(frozen=True)
@@ -160,7 +160,7 @@ def _app_feature_from_raw(
     fallback: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     fid = _str_or_blank(feature_id)
-    if not fid:
+    if not fid or fid in _RETIRED_APP_FEATURE_IDS:
         return None
     base = dict(fallback or {})
     if not base:

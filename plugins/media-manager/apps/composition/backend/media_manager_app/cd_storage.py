@@ -33,7 +33,7 @@ def _completion_state(store, scan, album):
         path = Path(key)
         if _overlap(path, scan.source) or _overlap(path, album):
             if entry["completed"] and os.path.lexists(path) and list(_identity(path)) == entry["identity"]:
-                raise ValueError(f"目录已标记整理完成，不能暂存音乐包：{path}")
+                raise ValueError(f"目录已标记整理完成，不能暂存音乐包，请在「作品数据 → 资源库目录 → 目录核对」检查标记：{path}")
             relevant[key] = entry
     return digest(relevant)
 

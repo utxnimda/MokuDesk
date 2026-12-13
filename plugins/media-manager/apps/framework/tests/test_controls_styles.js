@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
 
 test("shared control tokens are loaded after all feature styles and opt in on the app body", () => {
   const styles = [...html.matchAll(/href="([^"]+\.css\?v=\d+)"/g)].map(match => match[1]);
-  assert.equal(styles.at(-1), "./styles/controls.css?v=197");
+  assert.equal(styles.at(-1), "./styles/controls.css?v=198");
   assert.match(html, /<body class="nimda-ui">/);
   for (const token of ["--ui-control-height", "--ui-control-padding", "--ui-control-font-size", "--ui-radius", "--ui-action-border", "--ui-active-bg", "--ui-hover-bg", "--ui-active-border"]) assert.ok(css.includes(token));
   assert.match(css, /--ui-control-height:\s*30px/);
@@ -29,24 +29,22 @@ test("selected state is not hover or action primary state and works with theme t
   for (const marker of ['aria-pressed="true"', 'aria-selected="true"', 'aria-current="page"', 'data-filter-active="true"']) assert.ok(css.includes(marker));
   assert.match(css, /border-color:\s*var\(--ui-active-border\)/);
   assert.match(css, /background-color:\s*var\(--ui-active-bg\)/);
-  assert.match(css, /\.is-primary, \.ui-primary, \.organizer-primary-action\) \{[^}]*color: var\(--on-accent, var\(--btn-on-accent\)\);[^}]*background: var\(--ui-accent-ink\);/);
+  assert.match(css, /\.is-primary, \.ui-primary\) \{[^}]*color: var\(--on-accent, var\(--btn-on-accent\)\);[^}]*background: var\(--ui-accent-ink\);/);
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, "control palettes must follow current theme, not hardcoded colors");
 });
 
 test("shared forms and exceptional controls preserve their feature contract", () => {
-  assert.match(css, /select, textarea\):not\(:where\(table\.sheet \*, \[data-ui-custom\], \.organizer-json-editor\)\)[\s\S]*?padding: var\(--ui-control-padding\)/);
+  assert.match(css, /select, textarea\):not\(:where\(table\.sheet \*, \[data-ui-custom\]\)\)[\s\S]*?padding: var\(--ui-control-padding\)/);
   assert.match(css, /\.library-pagination button\[aria-current="page"\]:disabled \{ opacity: 1/);
   assert.match(css, /\.library-maintenance\[open\] > \.library-button \{ background: var\(--select-option-bg\)/);
-  assert.match(css, /\.collection-record-delete\):hover:not\(:where\(:disabled, \[aria-disabled="true"\]\)\)/);
-  assert.match(css, /pointer: coarse[\s\S]*?\.organizer-child-name, \.library-card-link/);
+  assert.match(css, /\.press-editor-danger\):hover:not\(:where\(:disabled, \[aria-disabled="true"\]\)\)/);
+  assert.match(css, /pointer: coarse[\s\S]*?\.library-card-link/);
   assert.match(css, /:hover:not\(:where\(:disabled, \[aria-disabled="true"\]\)\)/, "disabled guards must not increase ordinary hover specificity above danger hover");
   assert.match(css, /body\.nimda-ui select\.theme-select[^}]*padding-right: 1\.75rem/);
-  const organizer = fs.readFileSync(path.join(frontend, "../../features/directory-organizer/frontend/style.css"), "utf8");
-  assert.match(organizer, /\.directory-organizer-view \.organizer-json-editor[^}]*min-height: 180px[^}]*Consolas, monospace/);
 });
 
 test("dense and structural hit targets retain geometry while focus and disabled states stay visible", () => {
-  for (const selector of [".library-card-link", ".organizer-child-name", ".library-person-name", ".nimda-directory-toggle", ".link-tree-toggle", ".press-open-folder-btn", ".sheet-th-sort", ".operation-history-item"]) assert.ok(css.includes(selector));
+  for (const selector of [".library-card-link", ".library-person-name", ".nimda-directory-toggle", ".link-tree-toggle", ".press-open-folder-btn", ".sheet-th-sort", ".operation-history-item"]) assert.ok(css.includes(selector));
   assert.match(css, /:focus-visible[\s\S]*?outline:\s*2px solid var\(--ui-focus-ring\)/);
   assert.match(css, /:disabled/);
   assert.match(css, /pointer:\s*coarse/);

@@ -93,6 +93,52 @@
   margin-bottom: 0.55rem;
 }
 
+.resource-review {
+  box-sizing: border-box;
+  width: min(620px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 20px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+  box-shadow: var(--shadow, 0 12px 40px color-mix(in srgb, var(--text) 15%, transparent));
+  font: 0.875rem/1.5 var(--app-font-family);
+}
+.resource-review::backdrop { background: color-mix(in srgb, var(--bg) 65%, transparent); backdrop-filter: blur(4px); }
+body.nimda-ui .resource-review [hidden] { display: none; }
+.resource-review :is(header, footer, .resource-review-path) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--browse-btn-gap);
+}
+.resource-review :is(h2, h3, ul) { margin: 0; padding: 0; }
+.resource-review h2 { font-size: 1.1rem; }
+.resource-review h3 { font-size: inherit; }
+.resource-review label { display: grid; gap: 5px; margin-top: 14px; }
+.resource-review :is(input, select) { min-width: 0; width: 100%; box-sizing: border-box; }
+.resource-review button { flex-shrink: 0; }
+.resource-review [role="status"]:not(:empty) {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-active-bg);
+}
+.resource-review [role="status"] strong { display: block; margin-bottom: 4px; color: var(--text); }
+.resource-review :is([role="alert"], .is-error) { color: var(--status-err); }
+.resource-review section { margin-top: 14px; }
+.resource-review li { display: grid; padding-top: 6px; }
+.resource-review :is(li, [role]) { overflow-wrap: anywhere; }
+.resource-review :is(footer, li span) { font-size: 0.8rem; color: var(--muted); }
+.resource-review footer {
+  margin-top: 16px;
+  padding-top: 14px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+}
+
 .resource-library-head h3 {
   margin: 0;
   color: var(--text);
@@ -640,8 +686,25 @@ body.is-link-index-resizing {
   gap: 0.35rem;
 }
 
+.resource-tree-browser .link-index-tree-toolbar {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.resource-tree-browser .link-index-tree-title {
+  font-size: 0.8rem;
+}
+
+.resource-tree-browser .link-index-tree-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .resource-tree-search {
   display: inline-flex;
+  flex: 1 1 7rem;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
@@ -651,7 +714,8 @@ body.is-link-index-resizing {
 }
 
 .resource-tree-search input {
-  width: 9.5rem;
+  flex: 1;
+  width: 100%;
   min-width: 5rem;
   height: var(--ui-control-height, 30px);
   padding: var(--ui-control-padding, 4px 9px);

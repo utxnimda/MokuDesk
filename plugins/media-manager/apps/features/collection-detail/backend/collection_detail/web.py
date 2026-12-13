@@ -5,12 +5,14 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from ruamel.yaml.error import YAMLError
 from starlette.responses import JSONResponse
 from work_catalog_yaml.common.http import error_response
 from work_catalog_yaml.api_runtime import json_endpoint, query_endpoint, upload_endpoint
 from work_catalog_yaml.operation_progress import operation_context, report_progress
 from collection_detail.payload import build_jp_tv_browse_payload_single_group_order
 from collection_detail.catalog_repository import CatalogRepository
+from collection_detail.resource_completion import resource_completion_payload
 from collection_detail.work_detail import (
     CatalogDetailStaleError,
     json_work_record,
@@ -177,7 +179,7 @@ def _get_config_api(query: dict[str, str]) -> JSONResponse:
             },
         )
     eo_json, el_json, esl_json = jp_tv_browse_merged_enum_bundle_for_api(st)
-    group_registry = media_group_registry_api_payload()
+    group_registry = media_group_registry_api_payload(allow_uninitialized=True)
     registered_codes = [str(code) for code in group_registry.get("press_group_codes", [])]
     existing_group_codes = list(eo_json.get("press_group") or [])
     eo_json["press_group"] = list(dict.fromkeys([*existing_group_codes, *registered_codes]))
@@ -638,6 +640,20 @@ def _post_collection_detail_resource_libraries_config_api(body: dict[str, Any]) 
         return error_response(f"write resource library config denied: {e}", status_code=403)
     except OSError as e:
         return error_response(f"write resource library config failed: {e}", status_code=500)
+
+
+@json_endpoint(max_body_bytes=32768)
+def _post_collection_detail_resource_libraries_completion_api(body: dict[str, Any]) -> JSONResponse:
+    try:
+        return JSONResponse({"ok": True, **resource_completion_payload(body)}, headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        return error_response(str(exc), status_code=400)
+    except PermissionError as exc:
+        return error_response(f"无权访问目录完成标记：{exc}", status_code=403)
+    except YAMLError as exc:
+        return error_response(f"请检查资源库配置或作品数据的 YAML 格式：{exc}", status_code=500)
+    except (OSError, RuntimeError) as exc:
+        return error_response(f"目录完成标记操作失败：{exc}", status_code=500)
 
 
 @json_endpoint

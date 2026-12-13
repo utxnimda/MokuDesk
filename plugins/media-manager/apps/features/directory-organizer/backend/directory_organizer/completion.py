@@ -12,7 +12,7 @@ import uuid
 from work_catalog_yaml.common.log_files import ordinary_log_file
 from work_catalog_yaml.persistence import atomic_write_bytes, directory_write_transaction
 
-from .snapshots import absolute_path, existing_directory, path_key, safe_target
+from .snapshots import absolute_path, digest, existing_directory, path_key, safe_target
 
 
 def _unique_object(pairs):
@@ -93,6 +93,20 @@ class CompletionStore:
             return {"completion_marked": False, "completion_revision": ""}
         return {"completion_marked": entry["completed"], "completion_revision": entry["revision"]}
 
+    def _review(self, key: str, identity: list[int], entry: dict | None) -> dict:
+        if entry is not None and entry["identity"] != identity:
+            raise ValueError("目录身份已变更，已保留原标记，不能用同名目录覆盖")
+        return {
+            "completion_marked": bool(entry and entry["completed"]),
+            "expected": digest([path_key(self.path), key, identity, entry]),
+        }
+
+    def review(self, source: Path, *, entries=None) -> dict:
+        """Bind an interactive change to the exact directory, even before its first mark."""
+        entries = self.read() if entries is None else entries
+        key, identity = self._source(source)
+        return self._review(key, identity, entries.get(key))
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Reentrant thread/process lock, also held throughout media execution."""
@@ -105,17 +119,21 @@ class CompletionStore:
             self._ordinary_file(self.path)
             yield
 
-    def set(self, source: Path, completed: bool) -> dict:
+    def set(self, source: Path, completed: bool, *, expected: str | None = None) -> dict:
         if type(completed) is not bool:
             raise ValueError("整理完成标记必须为布尔值")
         with self.transaction():
             entries = self.read()
             key, identity = self._source(source)
             current = entries.get(key)
+            if expected is not None and self._review(key, identity, current)["expected"] != expected:
+                raise ValueError("目录或完成标记已变化，请重新核对")
             if current is None or current["identity"] != identity or current["completed"] != completed:
                 entries[key] = {"completed": completed, "revision": uuid.uuid4().hex, "identity": identity}
                 payload = {"version": 1, "directories": entries}
                 safe_target(self.path.parent)
                 self._ordinary_file(self.path)
                 atomic_write_bytes(self.path, (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            if expected is not None:
+                return self._review(key, identity, entries[key])
             return {"completion_marked": entries[key]["completed"], "completion_revision": entries[key]["revision"]}

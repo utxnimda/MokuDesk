@@ -62,6 +62,7 @@ function setup(options = {}) {
   }, { filename: FRONTEND });
   const feature = window.JpTvBrowseFeatureRegistry.features[0];
   feature.init(context);
+  feature.activate(context);
   const initialState = { ok: true, marker: "original", plan_summary: { total: 8 }, items: [] };
   window.shortcutHooks.setState(initialState);
   return {

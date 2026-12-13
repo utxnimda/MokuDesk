@@ -1,10 +1,22 @@
 # 作品管理器
 
-作品管理器（原 Nimda）可独立运行，也可作为 MokuDesk 页签浏览作品、编辑人物资料、查看收集情况和整理目录。模块 ID 为 `nimda-workspace`，源码版本见[页签 manifest](integrations/opendesk/manifest.json)，使用 `hostApi=2`、`dataSchema=1`。
+作品管理器（原 Nimda）可独立运行，也可作为 MokuDesk 页签使用。模块 ID 为 `nimda-workspace`，使用 `hostApi=2`、`dataSchema=1`。
 
-[下载正式页签 0.3.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.3.1)；按需在 MokuDesk「功能管理」导入。此 Release 不含真实资料或带本机工作区配置的独立 EXE ZIP。
+当前[源码开发版](integrations/opendesk/manifest.json)为 0.10.2。已发布的[正式页签 0.9.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.9.2)可在 MokuDesk「功能管理」中导入，仍使用原导航。
 
-可以在 MokuDesk 页签中使用，也可以弹出完整原应用窗口或独立启动。页签与弹窗共用后台，关闭弹窗返回页签；两视图保留各自未提交的输入，不自动同步表单草稿。原单实例锁继续防止独立应用和插件同时写同一工作区。
+页签与弹窗共用后台，关闭弹窗返回页签。两视图各自保留未提交的输入，不自动同步表单草稿。独立应用和插件共用单实例锁，避免同时写入同一工作区。
+
+## 0.10.2 页面导航
+
+| 页面 | 用途 |
+| --- | --- |
+| 作品库（默认） | 浏览和筛选作品，编辑详情、关联资料来源与播放资源 |
+| 人物与组织 | 查询和维护人物、角色、组织及其作品关系 |
+| 作品数据 | 在「收集列表」维护版本，在「索引目录」检查快捷方式，在「资源库目录」查看磁盘资源 |
+
+「收集情况」与「目录整理」不再单独显示。旧工作区的年度收集记录、整理收据与完成标记均保留。
+
+在「作品数据 → 资源库目录 → 目录核对」逐个核对目录，可标记完成或解除标记。核对面板不移动或重命名文件。需要整理和归档时使用 [`media-intake`](AI-WORKFLOWS.md#3-从资源目录归档一部作品)，先预览再确认。
 
 ## 代码与数据
 
@@ -67,7 +79,7 @@ MokuDesk 使用已构建、导入并启用的 `nimda-workspace` 包。首次连�
 
 ## 用 AI 建档与登记收集版本
 
-作品管理器 0.9.2 提供建档、登记版本和目录归档三个技能。用 `$media-intake` 可以从一个发布目录识别作品、核对已有版本和磁盘、逐版选择压制组，再预览归档及快捷方式。可选择保留原件继续做种。MokuDesk 的 DSH 从启用的页签读取技能，Codex 使用工程提供的 `media-manager` stdio MCP 配置和同一份技能。工作区选择、示例指令及其他 Agent 的接入方法见[使用说明](AI-WORKFLOWS.md#开始使用)。
+作品管理器提供建档、登记版本和目录归档三个技能。用 `$media-intake` 可以从一个发布目录识别作品、核对已有版本和磁盘、逐版选择压制组，再预览归档及快捷方式。可选择保留原件继续做种。MokuDesk 的 DSH 从启用的页签读取技能，Codex 使用工程提供的 `media-manager` stdio MCP 配置和同一份技能。工作区选择、示例指令及其他 Agent 的接入方法见[使用说明](AI-WORKFLOWS.md#开始使用)。
 
 AI 归档预览列出拟新增的库项。用户未明确指定的新增项先询问，确认后再执行。BD Box 共通特典随正片保留，不单独登记收集。
 
@@ -99,4 +111,4 @@ $env:OPENDESK_TEST_ROOT = (Resolve-Path .).Path
 node --test ./plugins/media-manager/integrations/opendesk/tests/*.test.cjs
 ```
 
-`test.ps1` 要求根目录已安装锁定的 Node 依赖；适配器 TypeScript 不可用时明确失败，不再静默跳过。HTTP 契约测试保留迁移前 94 条路由和业务静态资源挂载；页面、目录选择、评分窗口和完整桌面行为仍需单独交互验证。基准入口 `scripts/benchmark.ps1 -WorkspaceRoot <绝对路径>` 会读取指定业务库，只在明确选择该工作区时执行。文档中的构建命令表示可用入口，不表示当前源码已经完成打包或发布。
+`test.ps1` 要求根目录已安装锁定的 Node 依赖，适配器 TypeScript 不可用时明确失败。HTTP 契约测试核对路由和业务静态资源挂载。页面切换、目录核对、评分窗口和完整桌面行为仍需单独交互验证。基准入口 `scripts/benchmark.ps1 -WorkspaceRoot <绝对路径>` 会读取指定业务库，只在明确选择该工作区时执行。文档中的构建命令表示可用入口，不表示当前源码已经完成打包或发布。

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
+import json
+from itertools import islice
 from pathlib import Path
 from ruamel.yaml.error import YAMLError
 
@@ -13,6 +15,35 @@ from work_catalog_yaml.persistence import (FileWrite, PersistenceRollbackError, 
 from work_catalog_yaml.yaml_io import dump_yaml_string, load_yaml_string
 
 from .model import MAX_ENTITY_BYTES, entity_id, validate_entity
+
+MAX_PEOPLE = 100_000
+MAX_PEOPLE_BYTES = 4 * 1024**3
+
+
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("人物记录含重复字段")
+    return result
+
+
+def decode_entity(identity, data, *, yaml_loader=load_yaml_string):
+    """JSON documents are valid YAML. Only use the fast path for strict JSON."""
+    try:
+        text = data.decode("utf-8")
+        if text.startswith("{"):
+            try:
+                value = json.loads(text, object_pairs_hook=_unique_fields)
+            except json.JSONDecodeError:
+                value = yaml_loader(text)
+        else:
+            value = yaml_loader(text)
+        result = validate_entity(value)
+    except (ValueError, UnicodeError, RecursionError, YAMLError) as exc:
+        raise ValueError(f"人物记录无法读取（{identity}）：{exc}") from exc
+    if result["id"] != identity:
+        raise ValueError("人物文件名与记录 ID 不一致")
+    return result
 
 
 def safe_path(path):
@@ -46,13 +77,7 @@ class PeopleRepository:
         data = self._bytes(identity)
         if data is None:
             return None
-        try:
-            result = validate_entity(load_yaml_string(data.decode("utf-8")))
-        except (ValueError, UnicodeError, RecursionError, YAMLError) as exc:
-            raise ValueError(f"人物记录无法读取（{identity}）：{exc}") from exc
-        if result["id"] != identity:
-            raise ValueError("人物文件名与记录 ID 不一致")
-        return result
+        return decode_entity(identity, data)
 
     def revision(self, identities):
         digest = hashlib.sha256()
@@ -84,8 +109,8 @@ class PeopleRepository:
         if revision_ids is None:
             watched = identities
         else:
-            if not isinstance(revision_ids, list) or len(revision_ids) > 10000:
-                raise ValueError("人物版本校验 ID 必须为最多 10000 项的数组")
+            if not isinstance(revision_ids, list) or len(revision_ids) > MAX_PEOPLE:
+                raise ValueError(f"人物版本校验 ID 必须为最多 {MAX_PEOPLE} 项的数组")
             watched = [entity_id(identity) for identity in revision_ids]
             if len(set(watched)) != len(watched) or not set(identities).issubset(watched):
                 raise ValueError("人物版本校验 ID 不能重复且必须覆盖所有写入人物")
@@ -119,6 +144,11 @@ class PeopleRepository:
                 if content != previous:
                     writes.append(FileWrite(path, content, previous,
                         history / history_snapshot_name(path) if previous is not None else None))
+            additions = sum(write.previous is None for write in writes)
+            if additions:
+                existing = safe_path(self.root / "db").glob("*.yaml")
+                if sum(1 for _ in islice(existing, MAX_PEOPLE + 1)) + additions > MAX_PEOPLE:
+                    raise ValueError(f"新增后人物总数超过 {MAX_PEOPLE} 项安全上限")
             commit_file_writes(writes)
             try:
                 result = after_write() if after_write else {"ok": True, "records": deepcopy(records)}

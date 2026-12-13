@@ -29,17 +29,14 @@ export default {
         await import("./common/press-summary.js?v=183");
         await import("./common/directory-browser.js?v=146");
         await import("./common/section-tabs.js?v=147");
-        await import("./operation-center.js?v=188");
+        await import("./operation-center.js?v=198");
         await import("./appearance.js?v=196");
-        await import("./feature-host.js?v=138");
+        await import("./feature-host.js?v=198");
         const registry = window.NimdaFeatureHost.ensureRegistry(window);
         await import("/features/collection-detail/new-work-dialog.js?v=155");
         await import("/features/collection-detail/work-record-form.js?v=145");
         await import("/features/collection-detail/work-detail-dialog.js?v=155");
-        await import("/features/collection-detail/index.js?v=159");
-        await import("/features/collection-info/index.js?v=155");
-        await import("/features/directory-organizer/structure-preview.js?v=143");
-        await import("/features/directory-organizer/index.js?v=159");
+        await import("/features/collection-detail/index.js?v=198");
         await import("/features/catalog-library/chapter-number-format.js?v=164");
         await import("/features/catalog-library/chapter-title-format.js?v=171");
         await import("/features/catalog-library/chapter-batch-dialog.js?v=168");
@@ -47,7 +44,7 @@ export default {
         await import("/features/catalog-library/rating-browser.js?v=188");
         await import("/features/people-catalog/taxonomy.js?v=180");
         await import("/features/catalog-library/people-retry.js?v=190");
-        await import("/features/catalog-library/people-selection.js?v=194");
+        await import("/features/catalog-library/people-selection.js?v=199");
         await import("/features/catalog-library/people-panel.js?v=194");
         await import("/features/people-catalog/profile-images.js?v=195");
         await import("/features/people-catalog/profile-dialog.js?v=195");
@@ -57,7 +54,7 @@ export default {
         await import("/features/catalog-library/card-popover.js?v=183");
         await import("/features/catalog-library/index.js?v=197");
         await import("/features/people-catalog/index.js?v=189");
-        await import("/features/collection-detail/table-controller.js?v=180");
+        await import("/features/collection-detail/table-controller.js?v=198");
         if (this._nimdaDisposed) return;
         const setStatus = (message, isError) => {
           if (window.NimdaOperationCenter && window.NimdaOperationCenter.notice) {
@@ -70,13 +67,13 @@ export default {
         const host = window.NimdaFeatureHost.create({
           document,
           registry,
+          initialId: "catalog-library",
           getContext: () => table.getFeatureContext(),
           onBeforeTabChange: () => table.closeDbCatalogPopover(),
-          onActiveChanged: () => table.syncSaveToolbar(),
+          onActiveChanged: (id) => table.handleActiveChange(id),
         });
         table = window.NimdaCollectionTableController.create({
           featureHost: host, fetchJson, setStatus,
-          collectionView: document.getElementById("collection-info-view"),
         });
         const appearance = window.NimdaAppearance.create({
           document,
@@ -84,8 +81,8 @@ export default {
         });
         this._nimdaRuntime = { appearance, host, table };
         appearance.mount();
-        host.mount();
-        table.mount();
+        await table.mount();
+        if (!this._nimdaDisposed) host.mount();
       } catch (error) {
         if (this._nimdaDisposed) return;
         const message = error && error.message ? error.message : String(error);
@@ -143,25 +140,18 @@ export default {
       </header>
 
       <nav class="app-tabs nav" aria-label="页面">
-        <button type="button" class="app-tab" id="tab-catalog-library" data-tab="catalog-library">
+        <button type="button" class="app-tab is-active" id="tab-catalog-library" data-tab="catalog-library">
           作品库
         </button>
-        <button type="button" class="app-tab is-active" id="tab-collection-detail" data-tab="collection-detail">
+        <button type="button" class="app-tab" id="tab-collection-detail" data-tab="collection-detail">
           作品数据
-        </button>
-        <button type="button" class="app-tab" id="tab-collection-info" data-tab="collection-info">
-          收集情况
-        </button>
-        <button type="button" class="app-tab" id="tab-directory-organizer" data-tab="directory-organizer">
-          目录整理
         </button>
       </nav>
 
-      <CollectionDetailView />
-
-      <main id="collection-info-view" class="collection-info-view collection-records-view" hidden></main>
-      <main id="directory-organizer-view" class="directory-organizer-view" hidden></main>
-      <main id="catalog-library-view" class="catalog-library-view" hidden></main>
+      <div class="app-shell">
+        <main id="catalog-library-view" class="catalog-library-view"></main>
+        <CollectionDetailView hidden />
+      </div>
       <p v-if="featureError" class="status err">功能加载失败：{{ featureError }}</p>
       <footer class="foot muted" aria-hidden="true">&nbsp;</footer>
     </div>

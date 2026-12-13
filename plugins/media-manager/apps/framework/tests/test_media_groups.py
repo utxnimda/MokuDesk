@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from work_catalog_yaml import media_groups as groups
 
@@ -38,6 +39,19 @@ class MediaGroupTests(unittest.TestCase):
 
     def apply(self, plan):
         return groups.apply_add_media_group(plan, summary=plan["summary"], path=self.path)
+
+    def test_empty_workspace_config_has_no_group_options_and_does_not_create_a_registry(self):
+        path = self.root / "new/groups.yaml"
+        with patch.object(groups, "default_media_group_note_path", return_value=self.root / "missing.h"):
+            payload = groups.media_group_registry_api_payload(path, allow_uninitialized=True)
+            self.assertEqual(payload["options"], [])
+            self.assertFalse(path.parent.exists())
+            with self.assertRaisesRegex(ValueError, "登记"):
+                groups.resolve_press_group("NEW", path)
+            path.parent.mkdir()
+            path.write_text("version: 999", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                groups.media_group_registry_api_payload(path, allow_uninitialized=True)
 
     def test_exact_normalized_labels_and_joint_members(self):
         for label in ("RN", " ｒｎ ", "Rain-RAWs", "Ｒａｉｎｄｒｏｐ"):

@@ -43,9 +43,9 @@
 }
 :root:not([data-mokudesk-theme]) body.nimda-ui { background: var(--bg-ambient); }
 
-body.nimda-ui :is(button, input, select, textarea):not(:where([data-ui-custom], .organizer-json-editor)) { font-family: var(--app-font-family); }
+body.nimda-ui :is(button, input, select, textarea):not(:where([data-ui-custom])) { font-family: var(--app-font-family); }
 body.nimda-ui button:not(:where(
-  [data-ui-custom], table.sheet *, .library-card-link, .library-person-link, .organizer-child-name,
+  [data-ui-custom], table.sheet *, .library-card-link, .library-person-link,
   .library-person-name, .library-person-expand, .library-character-name, .people-name-button,
   .nimda-directory-toggle, .nimda-directory-select, .nimda-directory-enter,
   .link-tree-toggle, .link-tree-folder-row, .link-tree-link, .link-index-file-name,
@@ -88,14 +88,14 @@ body.nimda-ui :is(
   background-color: var(--ui-active-bg);
   box-shadow: none;
 }
-body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary, .organizer-primary-action) {
+body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary) {
   color: var(--on-accent, var(--btn-on-accent));
   -webkit-text-fill-color: currentColor;
   background: var(--ui-accent-ink);
   border-color: var(--ui-accent-ink);
   font-weight: 600;
 }
-body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary, .organizer-primary-action):hover:not(:where(:disabled, [aria-disabled="true"])) {
+body.nimda-ui :is(.btn.primary, .is-primary, .ui-primary):hover:not(:where(:disabled, [aria-disabled="true"])) {
   color: var(--on-accent, var(--btn-on-accent));
   background: color-mix(in srgb, var(--ui-accent-ink) 85%, var(--text));
   box-shadow: 0 2px 10px var(--accent-glow, var(--ui-action-border));
@@ -111,21 +111,21 @@ body.nimda-ui :is(button, .btn)[aria-disabled="true"] {
   box-shadow: none;
 }
 body.nimda-ui .library-pagination button[aria-current="page"]:disabled { opacity: 1; cursor: default; }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger, .collection-record-delete) {
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger) {
   color: var(--status-err);
   -webkit-text-fill-color: currentColor;
   background: transparent;
   border-color: color-mix(in srgb, var(--status-err) 35%, var(--panel));
 }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger, .collection-record-delete):hover:not(:where(:disabled, [aria-disabled="true"])) {
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger):hover:not(:where(:disabled, [aria-disabled="true"])) {
   color: var(--status-err);
   background: color-mix(in srgb, var(--status-err) 8%, var(--panel));
   border-color: color-mix(in srgb, var(--status-err) 55%, var(--border));
 }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger, .collection-record-delete):focus-visible { outline-color: var(--status-err); }
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger):focus-visible { outline-color: var(--status-err); }
 
 /* Forms opt into the common surface. Editable table cells retain compact pills. */
-body.nimda-ui :is(input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="date"], input[type="url"], input[type="password"], select, textarea):not(:where(table.sheet *, [data-ui-custom], .organizer-json-editor)) {
+body.nimda-ui :is(input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="date"], input[type="url"], input[type="password"], select, textarea):not(:where(table.sheet *, [data-ui-custom])) {
   box-sizing: border-box;
   min-height: var(--ui-control-height);
   padding: var(--ui-control-padding);
@@ -176,8 +176,6 @@ body.nimda-ui .app-tab:is(.is-active, .on) {
 body.nimda-ui .sheet-wrap { border-radius: var(--ui-panel-radius); box-shadow: var(--shadow, none); }
 body.nimda-ui .toolbar-row { gap: 8px 12px; }
 body.nimda-ui :is(dialog, .cfg-panel, .yaml-pick-panel, .enum-editor-panel) { border-radius: var(--ui-panel-radius); }
-body.nimda-ui .collection-year-chip { border-radius: var(--ui-radius); }
-body.nimda-ui .collection-year-chip:has(input:checked) { color: var(--accent); border-color: var(--ui-active-border); background: var(--ui-active-bg); box-shadow: none; }
 body.nimda-ui select.theme-select { border-color: var(--border); padding-right: 1.75rem; min-height: 28px; }
 
 /* Compact table actions are not toolbar buttons. Do not inflate row height. */
@@ -190,7 +188,7 @@ body.nimda-ui .operation-history-item { border-color: var(--ui-action-border); }
 body.nimda-ui .operation-history-item[aria-pressed="true"] { border-color: var(--ui-active-border); }
 
 @media (pointer: coarse) {
-  body.nimda-ui :is(.app-tab, .btn, .library-button, .nimda-section-tab, .organizer-button, .nimda-directory-tool):not(:where([data-ui-custom], .organizer-child-name, .library-card-link, .library-person-name, .library-person-expand)) { min-height: 44px; }
+  body.nimda-ui :is(.app-tab, .btn, .library-button, .nimda-section-tab, .nimda-directory-tool):not(:where([data-ui-custom], .library-card-link, .library-person-name, .library-person-expand)) { min-height: 44px; }
   body.nimda-ui :is(input, select, textarea):not(:where(table.sheet *, [type="checkbox"], [type="radio"])) { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {

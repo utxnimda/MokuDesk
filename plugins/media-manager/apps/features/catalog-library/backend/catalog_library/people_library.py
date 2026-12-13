@@ -16,10 +16,9 @@ import threading
 import unicodedata
 
 from people_catalog.model import entity_id, validate_entity, validate_people_refs
-from people_catalog.repository import PeopleRepository, safe_path
+from people_catalog.repository import MAX_PEOPLE, MAX_PEOPLE_BYTES, PeopleRepository, safe_path, decode_entity
 from people_catalog.source_links import build_source_index
-from people_catalog import taxonomy, localization, profile_variants
-from ruamel.yaml.error import YAMLError
+from people_catalog import taxonomy, localization, profile_variants, inventory
 from work_catalog_yaml.operation_progress import operation_context, report_progress
 from work_catalog_yaml.persistence import atomic_write_bytes
 from work_catalog_yaml.yaml_io import load_yaml_string
@@ -27,8 +26,6 @@ from work_catalog_yaml.yaml_io import load_yaml_string
 from . import people_inventory, people, people_assets, providers, service, tmdb_people, tmdb_source, wikipedia_people, people_infobox
 from .people_field_merge import adopted_chinese_mirror, field_merge, profile_field_merge
 
-MAX_PEOPLE = 10000
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_PLAN_BYTES = 16 * 1024 * 1024
 _ENTITY_CACHE = OrderedDict()
 _ENTITY_CACHE_LOCK = threading.RLock()
@@ -101,12 +98,7 @@ def _cached_entity(repository, identity, data):
         if key in _ENTITY_CACHE:
             _ENTITY_CACHE.move_to_end(key)
             return deepcopy(_ENTITY_CACHE[key][0])
-    try:
-        row = validate_entity(load_yaml_string(data.decode("utf-8")))
-    except (ValueError, UnicodeError, RecursionError, YAMLError) as error:
-        raise ValueError(f"人物记录无法读取（{identity}）：{error}") from error
-    if row["id"] != identity:
-        raise ValueError("人物文件名与记录 ID 不一致")
+    row = decode_entity(identity, data, yaml_loader=load_yaml_string)
     weight = len(data) + len(providers._json_bytes(row))
     with _ENTITY_CACHE_LOCK:
         if key not in _ENTITY_CACHE:
@@ -150,7 +142,7 @@ def _inventory(repository):
         if content is None:
             raise ValueError("人员库扫描期间文件已变化，请刷新")
         total += len(content)
-        if total > MAX_TOTAL_BYTES:
+        if total > MAX_PEOPLE_BYTES:
             raise ValueError("人员库资料超过安全扫描大小上限")
         row = _cached_entity(repository, identity, content)
         if row and not row.get("merged_into"):
@@ -236,12 +228,20 @@ def _relations(identity, settings, repository):
     # Only characters referenced by a work can contribute a work-scoped voice
     # actor relation. Reading every unrelated real-person profile here caused
     # a second full-library cold parse when opening a direct detail link.
-    character_ids = set()
+    character_ids, linked = set(), []
     for item in works:
-        character_ids.update(ref["id"] for ref in validate_people_refs(item["record"].get("people_refs", []))
-                             if ref["type"] == "character")
+        refs = [ref for ref in validate_people_refs(item["record"].get("people_refs", []))
+                if ref["type"] == "character" or ref["id"] == identity or ref.get("character_id") == identity]
+        linked.append((item, refs))
+        character_ids.update(ref["id"] for ref in refs if ref["type"] == "character")
         if len(character_ids) > MAX_PEOPLE:
             raise ValueError("关联角色数量超过安全扫描上限")
+    if len(character_ids) > inventory.SMALL_LIBRARY:
+        # The index holds voice actor IDs only. Verify scope and role against
+        # the full records of the matching subset just below.
+        summaries = inventory.capture(repository, browsing=True).summaries
+        character_ids = {key for key in character_ids
+                         if key in summaries and identity in summaries[key].voice_ids}
     characters, total_bytes = {}, 0
     report_progress(f"正在读取作品实际引用的 {len(character_ids)} 个角色以核对声优关系",
         completed=0, total=len(character_ids), unit="个", context={"stage": "人物声优关系只读扫描", "object": identity})
@@ -249,7 +249,7 @@ def _relations(identity, settings, repository):
         content = repository._bytes(character_id)
         if content is not None:
             total_bytes += len(content)
-            if total_bytes > MAX_TOTAL_BYTES:
+            if total_bytes > MAX_PEOPLE_BYTES:
                 raise ValueError("关联角色资料超过安全扫描大小限制")
             row = _cached_entity(repository, character_id, content)
             if row["type"] == "character" and not row.get("merged_into") and any(
@@ -263,8 +263,8 @@ def _relations(identity, settings, repository):
     result = []
     report_progress(f"正在逐条核对 {len(works)} 部作品的关联关系", completed=0, total=len(works), unit="部",
         context={"stage": "人物关联只读扫描", "object": identity})
-    for position, item in enumerate(works, 1):
-        for ref in validate_people_refs(item["record"].get("people_refs", [])):
+    for position, (item, refs) in enumerate(linked, 1):
+        for ref in refs:
             if ref["id"] == identity:
                 result.append({"ref": deepcopy(item["ref"]), "name": item.get("name", ""),
                                "relation": deepcopy(ref), "role": ref["role"], "kind": "direct"})
@@ -309,9 +309,12 @@ def browse(body=None, *, settings=None, people_root=None, data_root=None):
         if not isinstance(value, str) or value and value not in allowed:
             raise ValueError("人物与组织分类筛选无效：" + field)
     page, page_size = body.get("page", 1), body.get("page_size", 36)
-    if type(page) is not int or not 1 <= page <= 10000 or type(page_size) is not int or not 1 <= page_size <= 100:
+    if type(page) is not int or not 1 <= page <= MAX_PEOPLE or type(page_size) is not int or not 1 <= page_size <= 100:
         raise ValueError("人员库分页参数无效")
-    all_rows = _inventory(PeopleRepository(people_root))
+    repository = PeopleRepository(people_root)
+    if inventory.large(repository):
+        return _browse_index(repository, {**body, "query": query}, page, page_size)
+    all_rows = _inventory(repository)
     projected = {row["id"]: taxonomy.project(row) for row in all_rows}
     rows = [row for row in all_rows if (not kind or row["type"] == kind)
             and (not subtype or row.get("kind") == subtype)
@@ -334,6 +337,39 @@ def browse(body=None, *, settings=None, people_root=None, data_root=None):
                    "types": [{"value": value, "label": label, "count": sum(row["type"] == value for row in all_rows)}
                                for value, label in (("person", "来源人员条目"), ("character", "来源角色条目"))],
                    "providers": sorted({source["provider"] for row in all_rows for source in row.get("source_refs", [])})}}
+
+
+def _browse_index(repository, body, page, page_size):
+    from collections import Counter
+    report_progress("正在校验人员库当前文件内容")
+    records = inventory.capture(repository, browsing=True, progress=lambda n: report_progress(f"人员库索引已核对 {n} 项"))
+    categories, realities, types, providers_used = Counter(), Counter(), Counter(), set()
+    matches = []
+    filters = [(key, body[key]) for key in ("type", "kind", "category", "reality", "subtype") if body.get(key)]
+    provider, query = body.get("provider"), _normal(body.get("query", ""))
+    for row in records.summaries.values():
+        if row.merged_into:
+            continue
+        categories[row.category] += 1
+        realities[row.reality] += 1
+        types[row.type] += 1
+        providers_used.update(source[0] for source in row.sources)
+        if (any(getattr(row, key) != value for key, value in filters)
+                or provider and not any(source[0] == provider for source in row.sources)
+                or query and not any(query in name for name in row.names)):
+            continue
+        matches.append((_normal(row.name_cn or row.name), row.identity))
+    matches.sort()
+    start = (page - 1) * page_size
+    items = [_projection(records[key], card=True) for _, key in matches[start:start + page_size]]
+    report_progress(f"人员库扫描完成：{sum(types.values())} 个有效人物与角色")
+    return {"ok": True, "items": items, "total": len(matches), "page": page, "page_size": page_size,
+        "taxonomy_options": taxonomy.options(),
+        "facets": {"categories": [{"value": k, "label": v, "count": categories[k]} for k, v in taxonomy.CATEGORIES.items()],
+                   "realities": [{"value": k, "label": v, "count": realities[k]} for k, v in taxonomy.REALITIES.items()],
+                   "types": [{"value": k, "label": v, "count": types[k]}
+                             for k, v in (("person", "来源人员条目"), ("character", "来源角色条目"))],
+                   "providers": sorted(providers_used)}}
 
 
 def detail(body, *, settings, people_root=None, data_root=None):

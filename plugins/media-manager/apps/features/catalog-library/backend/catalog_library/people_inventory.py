@@ -6,9 +6,9 @@ from people_catalog.repository import safe_path
 
 from . import providers
 
-MAX_PEOPLE = 10000
 MAX_WORKS = 10000
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_CATALOG_BYTES = 32 * 1024 * 1024
+MAX_CATALOG_TOTAL_BYTES = 512 * 1024 * 1024
 
 
 def _hash(value):
@@ -22,12 +22,12 @@ def _work_versions(settings):
     versions, total = {}, 0
     for path in paths:
         path = safe_path(path)
-        if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+        if not path.is_file() or path.stat().st_size > MAX_CATALOG_BYTES:
             raise ValueError("作品扫描文件无效或超过安全大小限制")
         with path.open("rb") as stream:
-            content = stream.read(8 * 1024 * 1024 + 1)
+            content = stream.read(MAX_CATALOG_BYTES + 1)
         total += len(content)
-        if len(content) > 8 * 1024 * 1024 or total > MAX_TOTAL_BYTES:
+        if len(content) > MAX_CATALOG_BYTES or total > MAX_CATALOG_TOTAL_BYTES:
             raise ValueError("作品扫描超过安全大小限制")
         versions[str(path)] = hashlib.sha256(content).hexdigest()
     return _hash(versions)

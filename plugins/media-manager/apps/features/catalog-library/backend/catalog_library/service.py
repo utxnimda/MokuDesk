@@ -61,7 +61,9 @@ def _records(settings) -> list[dict[str, Any]]:
     if source_key() == key[:-1]:
         with _CACHE_LOCK:
             _CACHE[key] = records
-            while len(_CACHE) > 4:
+            # Large year files carry thousands of character/staff references.
+            # Keep one complete catalog in that case, not four old revisions.
+            while len(_CACHE) > 1 and (len(_CACHE) > 4 or sum(map(len, _CACHE.values())) > 1000):
                 _CACHE.popitem(last=False)
     return records
 

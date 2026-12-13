@@ -247,6 +247,8 @@
       }
       var query = node("input"), select = node("select"), fields = node("div", "library-person-selection-fields"), relationBox = node("div", "library-person-selection-relations"), notice = node("p", "library-meta"), targetSerial = 0;
       var details = node("div", "library-person-selection-details");
+      var searchSerial = 0, searchTimer, searchResults = [], searchStatus = node("p", "library-meta");
+      searchStatus.hidden = true; searchStatus.setAttribute("role", "status");
       add(details, fields, relationBox);
       query.type = "search"; query.placeholder = "在全库查找已有资料卡"; query.setAttribute("aria-label", "查找已有资料卡：" + title); query.disabled = select.disabled = !!options.busy;
       select.setAttribute("aria-label", "资料卡处理方式：" + title);
@@ -258,7 +260,7 @@
         if (entry.creation) { option = node("option", "", "新增资料卡" + (entry.creation.allowed !== true || entry.creation.blocked ? "（不可用）" : "")); option.value = "__create__"; option.disabled = entry.creation.allowed !== true || !!entry.creation.blocked; select.appendChild(option); }
         var needle = query.value.trim().toLocaleLowerCase(), seen = new Set(), candidates = entry.targets.slice();
         if (needle) candidates = candidates.concat(arrays(preview.targets).filter(function (target) { return (!entry.entity_type || target.type === entry.entity_type) && searchNames(target).indexOf(needle) >= 0; }).slice(0, 50));
-        candidates.forEach(function (target) {
+        candidates.concat(searchResults).forEach(function (target) {
           if (!target.id || seen.has(target.id)) return; seen.add(target.id);
           var suffix = target.id === entry.identity_owner_id ? " · 来源已绑定" : entry.match_status === "role_evidence" && target.id === entry.recommended_target_id ? " · 同作品演员对应" : target.matched ? " · 同名候选" : "";
           if (target.planned) suffix += " · 本次" + (labels[target.planned_provider] || "前序来源") + "待新增";
@@ -373,7 +375,33 @@
           finally { if (connected() && sequence === targetSerial) { entry._loading = false; optionsList(); drawFields(); groupCards(); changed(); } }
         } else { drawFields(); groupCards(); changed(); }
       });
-      query.addEventListener("input", function () { optionsList(); });
+      query.addEventListener("input", function () {
+        var sequence = ++searchSerial, needle = query.value.trim();
+        searchResults = []; searchStatus.hidden = true; optionsList();
+        if (!preview.search_targets) return;
+        clearTimeout(searchTimer);
+        if (!needle) return;
+        searchStatus.hidden = false; searchStatus.textContent = "正在查找资料卡…";
+        searchTimer = setTimeout(async function () {
+          if (!connected() || sequence !== searchSerial) return;
+          try {
+            var response = await global.NimdaCommon.fetchJson("/api/catalog-library/people-library/browse", {
+              method: "POST", headers: { "Content-Type": "application/json" }, operationTitle: "查找已有资料卡",
+              body: JSON.stringify({ query: needle, type: entry.entity_type || "", page: 1, page_size: 50 })
+            });
+            if (!connected() || sequence !== searchSerial) return;
+            var result = response && response.data !== undefined ? response.data : response;
+            if (response && response.res && !response.res.ok || !result || !result.ok || !Array.isArray(result.items))
+              throw new Error(result && result.error || "资料卡查找失败，请重试");
+            searchResults = result.items; optionsList();
+            searchStatus.textContent = result.total > searchResults.length ? "仅显示前 50 项，请输入更完整的名称" : searchResults.length ? "" : "未找到匹配资料卡";
+            searchStatus.hidden = !searchStatus.textContent;
+          } catch (error) {
+            if (connected() && sequence === searchSerial) searchStatus.textContent = error.message || "资料卡查找失败，请重试";
+          }
+        }, 220);
+      });
+      if (preview.search_targets) controls.appendChild(searchStatus);
       add(controls, select, query); add(header, identity, cardState); add(body, metadata, controls, notice, details); add(card, header, body); cards.push({ entry: entry, card: card, state: cardState }); optionsList(); drawFields();
     });
     if (!arrays(preview.entries).length) panel.appendChild(node("p", "library-empty", "此来源没有可确认的人物或组织资料。"));

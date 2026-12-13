@@ -8,22 +8,19 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
-from itertools import islice
 import time
 
 from collection_detail.save import catalog_write_transaction
 from people_catalog.model import entity_id, source_identity, validate_entity, validate_people_refs
 from people_catalog.repository import PeopleRepository, safe_path
 from people_catalog.source_links import build_source_index
-from people_catalog import taxonomy, portrayal
+from people_catalog import taxonomy, portrayal, inventory
 from work_catalog_yaml.operation_progress import report_progress
 from work_catalog_yaml.persistence import directory_write_transaction
 
 from . import people, providers, service
 
 MODE = "role-catalog"
-MAX_ENTITIES = 10000
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
 
 
 def _hash(value):
@@ -252,20 +249,7 @@ def materialize(record, entities, repository, warnings=None, *, _source_index=No
 
 
 def _inventory(repository):
-    paths = list(islice(safe_path(repository.root / "db").glob("*.yaml"), MAX_ENTITIES + 1))
-    if len(paths) > MAX_ENTITIES:
-        raise ValueError("角色来源校验超过人物数量安全限制")
-    versions, total = {}, 0
-    for path in paths:
-        identity = entity_id(path.stem)
-        data = repository._bytes(identity)
-        if data is None:
-            raise ValueError("人物数据库扫描期间已变化")
-        total += len(data)
-        if total > MAX_TOTAL_BYTES:
-            raise ValueError("角色来源校验超过人物大小安全限制")
-        versions[identity] = hashlib.sha256(data).hexdigest()
-    return versions
+    return inventory.versions(repository)
 
 
 def _revision(versions, identities):

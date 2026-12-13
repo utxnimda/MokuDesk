@@ -47,7 +47,8 @@ def repository_for(proposal, repository):
 
     class Overlay:
         root = cached.root
-        import_rows = {**cached.import_rows, **rows}
+        import_rows = (cached.import_rows.overlay(rows) if hasattr(cached.import_rows, "overlay")
+                       else {**cached.import_rows, **rows})
         import_versions = cached.import_versions
         import_planned = deepcopy(planned)
         import_role = snapshot["source_role"]

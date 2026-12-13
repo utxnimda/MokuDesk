@@ -69,6 +69,8 @@ function fixture(preview = proposal(), options = {}) {
   document = { createElement: tag => new Element(tag), body: null };
   document.body = new Element("body");
   const window = { NimdaCommon: { async fetchJson() { throw Error("unexpected network request"); } } }, globals = { window, document };
+  globals.setTimeout = callback => setImmediate(callback);
+  globals.clearTimeout = clearImmediate;
   vm.runInNewContext(titles, globals); vm.runInNewContext(taxonomy, globals); vm.runInNewContext(retrySource, globals); vm.runInNewContext(panelSource, globals); vm.runInNewContext(source, globals);
   const parent = document.body.appendChild(new Element("main")), api = window.NimdaPeopleSelection, changes = [];
   const flatten = node => [node, ...node.children.flatMap(flatten)];
@@ -84,6 +86,27 @@ function fixture(preview = proposal(), options = {}) {
     async edit(prefix, value) { const input = control(prefix); assert.ok(input, prefix); input.value = value; await input.emit("input"); return input; },
   };
 }
+
+test("large catalog searches use the paged API and ignore stale responses", async () => {
+  const f = fixture(proposal({ search_targets: true, targets: [] })), older = deferred();
+  f.window.NimdaCommon.fetchJson = async (route, options) => {
+    assert.equal(route, "/api/catalog-library/people-library/browse");
+    const body = JSON.parse(options.body);
+    assert.equal(body.page_size, 50);
+    if (body.query === "old") return older.promise;
+    if (body.query === "failure") throw Error("查询失败");
+    return { res: { ok: true }, data: { ok: true, total: 1, items: [{ id: "fresh", name: "Current", type: "person" }] } };
+  };
+  await f.edit("查找已有资料卡", "old"); await flush();
+  await f.edit("查找已有资料卡", "fresh"); await flush();
+  older.resolve({ ok: true, total: 1, items: [{ id: "old", name: "Old", type: "person" }] }); await flush();
+  const ids = () => f.control("资料卡处理方式").children.map(row => row.value);
+  assert.ok(ids().includes("fresh")); assert.ok(!ids().includes("old"));
+  await f.edit("查找已有资料卡", "failure"); await flush();
+  assert.ok(f.nodes().some(node => node.textContent === "查询失败" && !node.hidden));
+  await f.edit("查找已有资料卡", ""); await flush();
+  assert.ok(!ids().includes("fresh"));
+});
 
 test("age-stage conflicts show the precise relationship reason and remain unselected", () => {
   const preview = proposal(), entry = preview.entries[0]; entry.action = "reuse";

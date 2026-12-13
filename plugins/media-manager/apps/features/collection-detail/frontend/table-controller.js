@@ -4172,7 +4172,6 @@
     setBrowseEnumOptions(c.enum_options || {});
     setBrowseEnumLabels(c.enum_labels || {});
     setBrowseEnumSectionLabels(c.enum_section_labels || {});
-    context.featureHost.configure(c.app || {});
     document.getElementById("cfg-used-path").value = c.config_used || "";
     document.getElementById("cfg-fs-root").value = (c.paths && c.paths.filesystem_root) || "";
     var crls = (c.paths && c.paths.catalog_yaml_relpaths) || [];
@@ -4212,6 +4211,7 @@
     if (out.res.status >= 400 && c.error) {
       setStatus("配置解析失败：" + String(c.error), true);
     }
+    context.featureHost.configure(c.app || {});
     syncSaveToolbar();
     context.featureHost.refresh();
   }
@@ -4354,17 +4354,14 @@
   }
 
   async function autoRestoreLastDbCatalogLoad() {
-    if (dbCatalogAutoRestoreAttempted) return false;
     dbCatalogAutoRestoreAttempted = true;
-    if (!$btnDefault || $btnDefault.disabled) return false;
+    if (!$btnDefault || $btnDefault.disabled) return;
     var rec = readRememberedDbCatalogLoad();
-    if (!rec) return false;
+    if (!rec) return;
     if (rec.mode === "all") {
-      await loadAllDbCatalogFromDefault({ autoRestore: true });
-      return true;
+      return loadAllDbCatalogFromDefault({ autoRestore: true });
     }
-    await loadDbCatalogPathsFromApi(rec.paths, { autoRestore: true });
-    return true;
+    return loadDbCatalogPathsFromApi(rec.paths, { autoRestore: true });
   }
 
   /** 浮层内：下拉载入范围 +「载入」—— POST catalog 子集或 GET default 整库 */
@@ -4405,6 +4402,7 @@
         headers: { "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify({ paths: paths }),
       });
+      if (disposed) return;
       if (!out.res.ok || !out.data.ok) {
         setStatus(out.data.error || browseHttpFailHint(out.res.status, "加载"), true);
         return;
@@ -4416,9 +4414,9 @@
       renderPayload(out.data);
       closeDbCatalogPopover();
     } catch (errCat) {
-      setStatus("加载请求异常：" + (errCat.message || String(errCat)), true);
+      if (!disposed) setStatus("加载请求异常：" + (errCat.message || String(errCat)), true);
     } finally {
-      finishBrowseLoad();
+      if (!disposed) finishBrowseLoad();
     }
   }
 
@@ -4475,6 +4473,7 @@
     $view.innerHTML = "";
     try {
       var outAllDb = await fetchJson("/api/browse/default", { method: "GET" });
+      if (disposed) return;
       if (!outAllDb.res.ok || !outAllDb.data.ok) {
         setStatus(
           outAllDb.data.error || browseHttpFailHint(outAllDb.res.status, "加载"),
@@ -4487,9 +4486,9 @@
       renderPayload(outAllDb.data);
       closeDbCatalogPopover();
     } catch (eAllDb) {
-      setStatus("加载请求异常：" + (eAllDb.message || String(eAllDb)), true);
+      if (!disposed) setStatus("加载请求异常：" + (eAllDb.message || String(eAllDb)), true);
     } finally {
-      finishBrowseLoad();
+      if (!disposed) finishBrowseLoad();
     }
   }
 
@@ -4581,23 +4580,6 @@
   bindDbCatalogPopoverDismissOnce();
   bindSheetAddRowOnce();
 
-  loadServerConfig()
-    .then(async function () {
-      renderDbCatalogList();
-      var restored = await autoRestoreLastDbCatalogLoad();
-      if (!restored && $view && !String($view.innerHTML || "").trim()) {
-        paintDbCatalogWelcomeViewport();
-      }
-    })
-    .catch(function (e) {
-      setStatus("读取配置失败：" + e, true);
-      renderDbCatalogList();
-      if ($view && !String($view.innerHTML || "").trim()) {
-        paintDbCatalogWelcomeViewport();
-      }
-    });
-
-
   /** 从往返缓存恢复时，整页状态含筛选框；强制清空列筛并重绘 */
   listen(window, "pageshow", function (ev) {
     if (!ev.persisted) return;
@@ -4606,6 +4588,19 @@
       renderPayload(lastBrowsePayload, true);
     }
   });
+
+  return loadServerConfig().catch(function (e) {
+    if (!disposed) setStatus("读取配置失败：" + e, true);
+  });
+  }
+
+  function handleActiveChange(id) {
+    syncSaveToolbar();
+    if (id !== "collection-detail" || !lastServerConfig || dbCatalogAutoRestoreAttempted) return;
+    if ($view && !String($view.innerHTML || "").trim()) paintDbCatalogWelcomeViewport();
+    autoRestoreLastDbCatalogLoad().catch(function (e) {
+      if (!disposed) setStatus("自动加载上次 DB 数据失败：" + e, true);
+    });
   }
 
   function handleAppearanceChange() {
@@ -4620,7 +4615,6 @@
       browseEnumDisplay: browseEnumDisplay,
       browseEnumOptions: function () { return browseEnumOptions; },
       browseHttpFailHint: browseHttpFailHint,
-      collectionView: context.collectionView,
       defaultEnumValue: defaultEnumValue,
       enumSectionTh: enumSectionTh,
       esc: esc,
@@ -4642,7 +4636,8 @@
   }
 
   return { mount: mount, dispose: dispose, getFeatureContext: getFeatureContext,
-    handleAppearanceChange: handleAppearanceChange, closeDbCatalogPopover: closeDbCatalogPopover,
+    handleActiveChange: handleActiveChange, handleAppearanceChange: handleAppearanceChange,
+    closeDbCatalogPopover: closeDbCatalogPopover,
     syncSaveToolbar: syncSaveToolbar };
   }
 

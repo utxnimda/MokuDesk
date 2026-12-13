@@ -70,6 +70,7 @@ function setup(options = {}) {
   }, { filename: FRONTEND });
   const feature = window.JpTvBrowseFeatureRegistry.features[0];
   feature.init(context);
+  feature.activate(context);
   window.indexHooks.setState({ ok: true, plan_summary: { total: 8 }, disk_summary: { shortcut_leaves: 3 } });
   return {
     ...window.indexHooks, requests, statuses, confirmations, alerts,

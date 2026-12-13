@@ -16,8 +16,8 @@ from work_catalog_yaml.operation_progress import operation_context, report_progr
 from . import people_assets, people_portraits, providers, service
 from .people_birth_dates import merge_birth_date, normalize_birth_date
 
-MAX_CHARACTERS = 200
-MAX_PERSONS = 300
+MAX_CHARACTERS = 400
+MAX_PERSONS = 900
 MAX_ACTORS_PER_CHARACTER = 30
 IMPORT_TIMEOUT = 120
 _PROFILE_FIELDS = ("name", "name_cn", "summary", "aliases", "infobox", "career", "kind", "gender", "birth_date", "avatar")
@@ -159,6 +159,9 @@ def _fetch_snapshot(subject_id, *, deadline=None):
             value = []
         lists[key] = _rows(value, label, maximum)
     characters, persons = lists["characters"], lists["persons"]
+    from people_catalog.model import MAX_REFERENCES
+    if len(characters) + len(persons) > MAX_REFERENCES:
+        raise ValueError(f"演职员与角色关联总数超过 {MAX_REFERENCES} 项安全上限；未保存部分人物")
     requested = set()
     character_ids = set()
     for row in characters:
@@ -178,6 +181,9 @@ def _fetch_snapshot(subject_id, *, deadline=None):
         requested.add(("person", providers._positive_id(row.get("id"), "person_id")))
     if sum(kind == "person" for kind, _ in requested) > MAX_PERSONS:
         raise ValueError(f"人物总数超过 {MAX_PERSONS} 项安全上限；未保存部分人物")
+    from .people_import import MAX_ENTRIES
+    if len(requested) > MAX_ENTRIES:
+        raise ValueError(f"人物与角色详情总数超过 {MAX_ENTRIES} 项安全上限；未保存部分人物")
     details = {}
     snapshot_size = len(providers._json_bytes({"characters": characters, "persons": persons})) + 1024
 
@@ -438,7 +444,9 @@ def _build(snapshot, snapshot_id, record, repository, *, warnings=None, report=T
         raise ValueError("人物快照结构无效")
     characters = _rows(raw.get("characters"), "角色列表", MAX_CHARACTERS)
     persons = _rows(raw.get("persons"), "演职员列表", MAX_PERSONS)
-    if len(raw["details"]) > MAX_CHARACTERS + MAX_PERSONS:
+    from .people_import import MAX_ENTRIES
+    from people_catalog.model import MAX_REFERENCES
+    if len(raw["details"]) > MAX_ENTRIES or len(characters) + len(persons) > MAX_REFERENCES:
         raise ValueError("人物详情数量超过安全限制")
     scope = _scope(subject_id)
     warnings = warnings if warnings is not None else []
@@ -493,6 +501,8 @@ def _build(snapshot, snapshot_id, record, repository, *, warnings=None, report=T
         if ref not in pending_refs:
             pending_refs.append(ref)
     profiles, previous_entities, skipped = {}, {}, set()
+    if len(requested) > MAX_ENTRIES or sum(kind == "person" for kind, _ in requested) > MAX_PERSONS:
+        raise ValueError("人物总数超过安全限制")
     for kind, external_id in sorted(requested):
         identity = source_index.resolve("bangumi", kind, external_id)
         if identity not in previous_entities:
@@ -578,7 +588,7 @@ def _build(snapshot, snapshot_id, record, repository, *, warnings=None, report=T
                         "action": "create" if previous is None else "update" if changed else "unchanged", "changed_fields": changed,
                         "diff": [{"field": key, "before": deepcopy((previous or {}).get(key)), "after": deepcopy(merged.get(key))} for key in changed],
                         "preserved_fields": [key for key in _PROFILE_FIELDS if merged.get(key) != incoming.get(key)]})
-    # Include local-only dependencies in the revision and batch validation too.
+    # Include local-only dependencies in the revision, not the write set.
     # This closes the CAS gap when a failed endpoint preserves an existing cast.
     known = {row["id"] for row in entities}
     pending = [ref["id"] for ref in refs]
@@ -769,6 +779,14 @@ def apply_with_work(proposal, item, final_record, *, settings, data_root=None, p
     if "people_refs" in updated:
         combined["people_refs"] = updated["people_refs"]
 
+    # Legacy previews include local-only dependencies (notably voice actors
+    # from other series). Keep them under CAS without rewriting their files.
+    import_ids = {change["id"] for change in changes}
+    watched = [row["id"] for row in entities]
+    writes = [row for row in entities if row["id"] in import_ids]
+    dependencies = [key for key in watched if key not in import_ids]
+    dependency_revision = repository.revision(dependencies)
+
     def save_work():
         if provider in {"tmdb", "bangumi"}:
             # An unrelated UUID may claim the same external identity after
@@ -782,11 +800,14 @@ def apply_with_work(proposal, item, final_record, *, settings, data_root=None, p
                     if source.get("provider") in {"tmdb", "bangumi"} and source_index.find(
                             source["provider"], source["entity_type"], source["external_id"]) != entity["id"]:
                         raise ValueError("人物或角色来源身份在预览后已变化，请重新预览")
+        if repository.revision(dependencies) != dependency_revision:
+            raise ValueError("同步期间关联人物已变化，请重新预览")
         return service.apply_edits({"edits": [{"ref": proposal["ref"], "record": combined}]}, settings=settings, data_root=data_root)
 
     with operation_context(stage="人物确认保存", action="保存独立人物 YAML 与作品引用", name=item.get("name", "")):
-        result = repository.apply_batch(entities, expected_revision=proposal["revision"], after_write=save_work)
-        report_progress(f"已同步 {len(entities)} 项人物资料与作品关联")
+        result = repository.apply_batch(writes, expected_revision=proposal["revision"],
+                                        revision_ids=watched, after_write=save_work)
+        report_progress(f"已同步 {len(writes)} 项人物资料与作品关联")
     result_warnings = list(dict.fromkeys([*result.get("warnings", []), *warnings]))
     return {**result, "people": project(combined, people_root=people_root, entities=entities), "people_changes": changes,
             "people_updated": bool(changes or updated.get("people_refs", []) != item["record"].get("people_refs", [])),
@@ -852,10 +873,13 @@ def apply_many_with_work(proposals, item, final_record, *, settings, data_root=N
             pending.update((entity["id"], entity) for entity in entities)
             changes.extend(changed)
 
+        import_ids = {change["id"] for change in changes}
+        writes = [row for identity, row in pending.items() if identity in import_ids]
+
         def save_work():
             current_versions = _inventory(repository)
-            if ({identity: version for identity, version in current_versions.items() if identity not in pending}
-                    != {identity: version for identity, version in original_versions.items() if identity not in pending}):
+            if ({identity: version for identity, version in current_versions.items() if identity not in import_ids}
+                    != {identity: version for identity, version in original_versions.items() if identity not in import_ids}):
                 raise ValueError("人物来源库在聚合保存期间已变化，请重新预览")
             if any(snapshot.get("provider") in {"bangumi", "tmdb"} for _key, _id, snapshot in validated):
                 from people_catalog.source_links import build_source_index
@@ -869,6 +893,7 @@ def apply_many_with_work(proposals, item, final_record, *, settings, data_root=N
 
         if _inventory(repository) != original_versions:
             raise ValueError("人物数据库在聚合规划期间已变化，请重新预览")
-        result = repository.apply_batch(list(pending.values()), expected_revision=_revision(original_versions, pending), after_write=save_work)
+        result = repository.apply_batch(writes, expected_revision=_revision(original_versions, pending),
+                                        revision_ids=list(pending), after_write=save_work)
     return {**result, "people_updated": bool(changes or combined.get("people_refs", []) != item["record"].get("people_refs", [])),
             "people_changes": changes, "warnings": list(dict.fromkeys([*warnings, *result.get("warnings", [])]))}

@@ -446,11 +446,38 @@ class JpTvBrowseEditTest(unittest.TestCase):
                 [(item["id"], item["label"], item["order"]) for item in st.app_features],
                 [
                     ("catalog-library", "作品库", 5),
+                    ("people-catalog", "人物与组织", 6),
                     ("collection-detail", "作品数据", 10),
-                    ("collection-info", "收集情况", 20),
-                    ("directory-organizer", "目录整理", 30),
                 ],
             )
+
+    def test_legacy_app_config_ignores_retired_pages_without_rewriting_personal_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = root / "browse.yaml"
+            cfg.write_text(dump_yaml_string({"version": 1, "paths": {"filesystem_root": root.as_posix()}}), encoding="utf-8")
+            app_cfg = root / "app.yaml"
+            legacy = {
+                "collection-info": {"label": "旧收集", "order": 1},
+                "directory-organizer": {"label": "旧整理", "order": 2},
+                "collection-detail": {"label": "我的数据", "order": 3},
+                "catalog-library": {"label": "片库", "order": 9},
+            }
+            for features in (legacy, [dict(id=key, **item) for key, item in legacy.items()]):
+                with self.subTest(format=type(features).__name__):
+                    app_cfg.write_text(dump_yaml_string({"version": 1, "app": {"features": features}}), encoding="utf-8")
+                    before = app_cfg.read_bytes()
+                    with patch("work_catalog_yaml.jp_tv.browse_settings.framework_config_path", return_value=app_cfg):
+                        st = load_jp_tv_browse_settings(cfg)
+                    self.assertEqual(
+                        [(item["id"], item["label"], item["order"]) for item in st.app_features],
+                        [
+                            ("collection-detail", "我的数据", 3),
+                            ("people-catalog", "人物与组织", 6),
+                            ("catalog-library", "片库", 9),
+                        ],
+                    )
+                    self.assertEqual(app_cfg.read_bytes(), before)
 
     def test_save_body_can_delete_one_catalog_row(self) -> None:
         with tempfile.TemporaryDirectory() as td:

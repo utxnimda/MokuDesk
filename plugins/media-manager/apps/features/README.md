@@ -1,13 +1,20 @@
 # Browser Features
 
-Each top-level browser tab is a feature directory.
+The 0.10.2 development version has three top-level tabs.
 
-The application provides four tabs: `catalog-library` for local-first work cards,
-classification aggregation and explicit metadata-source imports; `collection-detail` for work records, shortcut
-indexes and resource-library browsing, and `collection-info` for collection
-status, plus `directory-organizer` for disk-first per-child organizing previews
-and confirmed execution. The replacement organizer does not restore the retired
-`media-directory-organizer` APIs or maintain a separate work database.
+| Tab | Feature | Scope |
+| --- | --- | --- |
+| 作品库 (default) | `catalog-library` | Work cards, classifications, playback and source imports |
+| 人物与组织 | `people-catalog` | People, characters, organizations and credits |
+| 作品数据 | `collection-detail` | Collection records (收集列表), shortcut indexes (索引目录) and resource libraries (资源库目录) |
+
+The application ignores retired `collection-info` and `directory-organizer`
+entries in existing workspace navigation settings. Historical collection data,
+archive receipts and completion marks remain in the workspace. The shared
+[organizer backend](directory-organizer/README.md) supplies rules for
+[media-intake](../../skills/media-intake/SKILL.md). The directory review panel
+under 作品数据 → 资源库目录 → 目录核对 checks one directory at a time and
+allows marking or unmarking completion. It never moves or renames media.
 
 The library reuses the collection catalog and editor rather than introducing a
 parallel work store. Each root record remains an independent work. Series are

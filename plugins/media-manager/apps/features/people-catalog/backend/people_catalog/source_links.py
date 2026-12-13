@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from .model import source_identity
-from .repository import safe_path
+from .repository import MAX_PEOPLE, PeopleRepository, safe_path
+from . import inventory
 
 
 @dataclass(frozen=True)
@@ -35,34 +36,40 @@ class SourceLinkIndex:
         return self.find(provider, kind, external_id) or source_identity(provider, kind, external_id)
 
 
-def build_source_index(repository, *, maximum=10000):
+def build_source_index(repository, *, maximum=MAX_PEOPLE):
     """Read once per operation; callers recheck under their shared write lock."""
-    if type(maximum) is not int or not 1 <= maximum <= 100000:
+    if type(maximum) is not int or not 1 <= maximum <= MAX_PEOPLE:
         raise ValueError("人物来源索引数量上限无效")
     cached = getattr(repository, "import_rows", None)
+    if cached is None and isinstance(repository, PeopleRepository) and inventory.large(repository):
+        cached = inventory.capture(repository, maximum=maximum)
+    summaries = getattr(cached, "summaries", None)
     identities_to_read = (list(islice(cached, maximum + 1)) if cached is not None else
                           [path.stem for path in islice(safe_path(repository.root / "db").glob("*.yaml"), maximum + 1)])
     if len(identities_to_read) > maximum:
         raise ValueError("人物来源索引超过安全数量限制；未修改数据库")
-    links, identities, types, retired, rows = {}, set(), {}, {}, {}
+    links, identities, types, retired, retired_types = {}, set(), {}, {}, {}
     for identity in identities_to_read:
-        row = repository.read(identity)
-        if row is None:
+        if summaries is not None:
+            summary = summaries[identity]
+            kind, target, keys = summary.type, summary.merged_into, summary.sources
+        else:
+            row = repository.read(identity)
+            if row is None:
+                continue
+            kind, target = row["type"], row.get("merged_into")
+            keys = ((s["provider"], s["entity_type"], s["external_id"]) for s in row.get("source_refs", []))
+        if target:
+            retired[identity], retired_types[identity] = target, kind
             continue
-        rows[row["id"]] = row
-        if row.get("merged_into"):
-            retired[row["id"]] = row["merged_into"]
-            continue
-        identities.add(row["id"])
-        types[row["id"]] = row["type"]
-        for source in row.get("source_refs", []):
-            key = (source["provider"], source["entity_type"], source["external_id"])
+        identities.add(identity)
+        types[identity] = kind
+        for key in keys:
             owner = links.get(key)
-            if owner and owner != row["id"]:
+            if owner and owner != identity:
                 raise ValueError("同一来源身份已绑定多个本地人物，不能自动合并")
-            links[key] = row["id"]
+            links[key] = identity
     for identity, target_id in retired.items():
-        target = rows.get(target_id)
-        if not target or target.get("merged_into") or target["type"] != rows[identity]["type"]:
+        if types.get(target_id) != retired_types[identity]:
             raise ValueError("已合并人物的目标不存在、类型不一致或形成合并链")
     return SourceLinkIndex(links, frozenset(identities), types, retired)

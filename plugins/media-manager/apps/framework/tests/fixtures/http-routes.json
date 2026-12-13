@@ -410,6 +410,12 @@
     ]
   },
   {
+    "path": "/collection-detail/resource-libraries/completion",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/collection-detail/resource-libraries/config",
     "methods": [
       "POST"
@@ -440,30 +446,6 @@
     ]
   },
   {
-    "path": "/collection-info",
-    "methods": [
-      "GET"
-    ]
-  },
-  {
-    "path": "/collection-info",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/collection-records",
-    "methods": [
-      "GET"
-    ]
-  },
-  {
-    "path": "/collection-records",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
     "path": "/config",
     "methods": [
       "GET"
@@ -471,48 +453,6 @@
   },
   {
     "path": "/config/enum-edits",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/catalog",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/choose-directory",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/completion",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/execute",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/preview",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/scan",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "path": "/directory-organizer/shortcuts",
     "methods": [
       "POST"
     ]

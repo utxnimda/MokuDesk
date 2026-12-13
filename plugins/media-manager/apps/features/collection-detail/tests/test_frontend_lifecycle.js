@@ -59,6 +59,7 @@ function setup(options = {}) {
   }, { filename: FRONTEND });
   const feature = window.JpTvBrowseFeatureRegistry.features[0];
   feature.init(context);
+  feature.activate(context);
 
   function emit(type, attributes, owner = RESOURCE_SLOT, value = "") {
     const target = {

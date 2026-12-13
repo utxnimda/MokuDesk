@@ -66,7 +66,7 @@ def _completion_digest(source, target):
         revisions[key] = entry
         actual = source / path.relative_to(target) if path.is_relative_to(target) else path
         if entry["completed"] and os.path.lexists(actual) and _identity(actual) == entry["identity"]:
-            raise ValueError("已标记整理完成的目录不允许改名，请先核对完成标记")
+            raise ValueError("已标记整理完成的目录不允许改名，请先核对完成标记（作品数据 → 资源库目录 → 目录核对）")
     return digest(revisions)
 
 

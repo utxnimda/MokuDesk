@@ -7,7 +7,6 @@ const test = require("node:test");
 
 const styles = fs.readFileSync(path.join(__dirname, "../frontend/style.css"), "utf8");
 const details = fs.readFileSync(path.join(__dirname, "../frontend/work-detail-dialog.css"), "utf8");
-const info = fs.readFileSync(path.join(__dirname, "../../collection-info/frontend/style.css"), "utf8");
 
 function rule(css, selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -56,11 +55,7 @@ test("tree expanders and inline file links retain dense geometry and inherited f
   assert.match(filename, /font:\s*inherit/);
 });
 
-test("destructive collection actions remain clearly marked and keyboard accessible", () => {
-  const deletion = rule(info, "body.nimda-ui .collection-record-delete");
-  assert.match(deletion, /color:\s*var\(--status-err\)/);
-  assert.match(deletion, /background:\s*transparent/);
-  assert.match(rule(info, "body.nimda-ui .collection-record-delete:focus-visible"), /outline:\s*2px solid var\(--status-err\)/);
+test("work dialogs keep visible keyboard focus", () => {
   assert.match(styles, /\.new-work-dialog button:focus-visible/);
   assert.match(details, /\.work-detail-dialog button:focus-visible/);
 });

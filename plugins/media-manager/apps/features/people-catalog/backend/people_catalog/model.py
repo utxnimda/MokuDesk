@@ -12,7 +12,7 @@ from .taxonomy import validate as validate_taxonomy
 
 ENTITY_ID = re.compile(r"person_[0-9a-f]{32}\Z")
 MAX_ENTITY_BYTES = 512 * 1024
-MAX_REFERENCES = 1000
+MAX_REFERENCES = 1500
 AVATAR_ASSET_ID = re.compile(r"[0-9a-f]{64}\.(?:jpg|png|gif|webp)\Z")
 
 

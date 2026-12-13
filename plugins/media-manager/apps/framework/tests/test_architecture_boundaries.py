@@ -87,8 +87,10 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                                       for row in expected], key=lambda row: (row["path"], row["methods"]))
         self.assertEqual(actual, normalized_expected)
         mounts = {route.path for route in app.routes if isinstance(route, Mount)}
-        self.assertTrue({"/features/catalog-library", "/features/people-catalog", "/features/collection-detail",
-                         "/features/collection-info", "/features/directory-organizer"}.issubset(mounts))
+        self.assertEqual(
+            {path for path in mounts if path.startswith("/features/")},
+            {"/features/catalog-library", "/features/people-catalog", "/features/collection-detail"},
+        )
 
     def test_retired_organizer_has_no_code_config_or_script_entry(self):
         for relative in (
@@ -101,7 +103,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 self.assertFalse((REPOSITORY / relative).exists())
         framework_config = load_yaml(REPOSITORY / "defaults" / "config" / "framework" / "app.yaml")
         feature_ids = [feature["id"] for feature in framework_config["app"]["features"]]
-        self.assertEqual(feature_ids, ["catalog-library", "collection-detail", "collection-info", "directory-organizer"])
+        self.assertEqual(feature_ids, ["catalog-library", "people-catalog", "collection-detail"])
         parser = build_parser()
         self.assertNotIn("media-directory-organizer", parser.format_help())
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as rejected:
@@ -246,6 +248,14 @@ class RetiredOrganizerRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("media-directory-organizer" in route.path for route in app.routes))
         async with app.router.lifespan_context(app):
             for path, method in (
+                ("/api/collection-info", "GET"),
+                ("/api/collection-info", "POST"),
+                ("/api/collection-records", "GET"),
+                ("/api/collection-records", "POST"),
+                ("/api/directory-organizer/execute", "POST"),
+                ("/api/directory-organizer/completion", "POST"),
+                ("/features/collection-info/index.js", "GET"),
+                ("/features/directory-organizer/index.js", "GET"),
                 ("/api/media-directory-organizer/config", "GET"),
                 ("/api/media-directory-organizer/preview", "POST"),
                 ("/api/media-directory-organizer/apply", "POST"),

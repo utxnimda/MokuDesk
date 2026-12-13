@@ -3,7 +3,8 @@
   var root = common.ensureFeatureRegistry(window);
 
   var featureCtx = null;
-  var featureActive = true;
+  var featureActive = false;
+  var maintenanceDialog = null;
   var cleanupCallbacks = [];
   var linkIndexBound = false;
   var subtabBound = false;
@@ -84,7 +85,19 @@
     });
   }
 
+  async function openResourceMaintenance() {
+    var serial = resourceRequestSerial;
+    var selected = selectedResourceFolder(resourceScanState);
+    var panel = await import("./resource-maintenance.js?v=1");
+    if (!resourcePanelActive() || serial !== resourceRequestSerial || (maintenanceDialog && maintenanceDialog.open)) return;
+    maintenanceDialog = panel.openDirectoryReview(fetchJson, selected.path || "");
+    maintenanceDialog.addEventListener("close", function (event) {
+      if (maintenanceDialog === event.target) maintenanceDialog = null;
+    }, { once: true });
+  }
+
   function releaseResourcePayload() {
+    if (maintenanceDialog) maintenanceDialog.close();
     resourceRequestSerial += 1;
     resourceSearchSerial += 1;
     resourceScanState = null;
@@ -770,6 +783,9 @@
       esc(resourceScanSummaryText(resourceScanState)) +
       "</p></div>" +
       '<div class="link-index-actions">' +
+      '<button type="button" class="btn secondary sm" data-resource-action="review" aria-haspopup="dialog"' +
+      (resourceConfigSaving || resourceScanLoading ? " disabled" : "") +
+      '>目录核对</button>' +
       '<button type="button" class="btn secondary sm" data-resource-action="toggle-root-config">' +
       (resourceRootConfigCollapsed ? "展开配置" : "收起配置") +
       "</button>" +
@@ -2025,7 +2041,11 @@
       var resourceAction = t.closest("[data-resource-action]");
       if (resourceAction && owner.contains(resourceAction)) {
         var resourceActionName = resourceAction.getAttribute("data-resource-action");
-        if (resourceActionName === "toggle-root-config") {
+        if (resourceActionName === "review") {
+          openResourceMaintenance().catch(function (e) {
+            setStatus("无法打开目录核对：" + (e.message || String(e)), true);
+          });
+        } else if (resourceActionName === "toggle-root-config") {
           resourceRootConfigCollapsed = !resourceRootConfigCollapsed;
           renderLinkIndexPanel();
         } else if (resourceActionName === "add-root") {
@@ -2335,7 +2355,7 @@
     viewId: "collection-detail-view",
     order: 10,
     init: function (nextCtx) {
-      featureActive = true;
+      featureActive = false;
       mountLinkIndexPanel(nextCtx);
     },
     activate: function (nextCtx) {

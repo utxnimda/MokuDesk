@@ -9,7 +9,7 @@
     options = options || {};
     var doc = options.document || window.document;
     var registry = options.registry || ensureRegistry(window);
-    var activeId = options.initialId || "collection-detail";
+    var activeId = options.initialId || "";
     var configById = Object.create(null);
     var initialized = false;
     var mounted = false;
@@ -68,9 +68,12 @@
     }
     function setActive(id) {
       if (disposed) return;
-      initialize();
+      if (!mounted) {
+        activeId = id;
+        return;
+      }
       var list = features();
-      var nextId = featureById(id) ? id : (list.length ? list[0].id : "collection-detail");
+      var nextId = featureById(id) ? id : (list.length ? list[0].id : "");
       if (activeId === nextId) return;
       var previous = featureById(activeId);
       var next = featureById(nextId);
@@ -96,10 +99,10 @@
         next[id] = value;
       });
       configById = next;
-      syncTabs();
+      if (mounted) syncTabs();
     }
     function refresh() {
-      if (disposed) return;
+      if (!mounted || disposed) return;
       var active = featureById(activeId);
       if (active && typeof active.refreshAfterConfig === "function") active.refreshAfterConfig(context());
     }
@@ -115,13 +118,16 @@
         button.addEventListener("click", click);
         listeners.push(function () { button.removeEventListener("click", click); });
       });
-      if (!featureById(activeId)) activeId = list.length ? list[0].id : "collection-detail";
+      if (!featureById(activeId)) activeId = list.length ? list[0].id : "";
       syncTabs();
+      var active = featureById(activeId);
+      if (active && typeof active.activate === "function") active.activate(context());
     }
     function dispose() {
       if (disposed) return;
       disposed = true;
       listeners.splice(0).forEach(function (remove) { remove(); });
+      if (!initialized) return;
       features().forEach(function (feature) {
         if (typeof feature.dispose === "function") feature.dispose();
       });

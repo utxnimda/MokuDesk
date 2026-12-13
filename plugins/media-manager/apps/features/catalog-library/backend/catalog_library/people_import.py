@@ -12,7 +12,7 @@ import unicodedata
 
 from collection_detail.save import catalog_write_transaction
 from people_catalog.model import entity_id, source_identity, validate_entity, validate_people_refs
-from people_catalog import localization, profile_variants
+from people_catalog import localization, profile_variants, inventory
 from people_catalog.repository import PeopleRepository, safe_path
 from people_catalog.source_links import build_source_index
 from work_catalog_yaml.persistence import directory_write_transaction
@@ -104,18 +104,22 @@ def _owner(candidate, index):
     return next(iter(owners), None)
 
 
-def _cached_repository(repository, versions=None):
+def _cached_repository(repository):
     """Immutable parsed rows keyed by checked bytes; no mtime shortcuts."""
     if hasattr(repository, "import_rows"):
         return repository
     from .people_library import _cached_entity
-    versions = _inventory(repository) if versions is None else versions
-    rows = {}
-    for identity, digest in versions.items():
-        data = repository._bytes(identity)
-        if data is None or hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError("人物数据库在读取缓存期间已变化")
-        rows[identity] = _cached_entity(repository, identity, data)
+    if inventory.large(repository):
+        rows = inventory.capture(repository)
+        versions = {key: row.digest for key, row in rows.summaries.items()}
+    else:
+        versions = _inventory(repository)
+        rows = {}
+        for identity, digest in versions.items():
+            data = repository._bytes(identity)
+            if data is None or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("人物数据库在读取缓存期间已变化")
+            rows[identity] = _cached_entity(repository, identity, data)
 
     class Snapshot:
         root = repository.root
@@ -129,6 +133,13 @@ def _cached_repository(repository, versions=None):
             return repository._bytes(identity)
 
     return Snapshot()
+
+
+def _role_rows(rows, actor_id):
+    if isinstance(rows, inventory.IndexedRows):
+        return (rows[row.identity] for row in rows.summaries.values()
+                if actor_id in row.role_actor_ids and not row.merged_into)
+    return rows.values()
 
 
 def _legacy_role_reference(record, ref, actor_owner, character, repository, index):
@@ -187,7 +198,7 @@ def _translated_role_reference(record, ref, actor_owner, character, repository, 
         return []
     work_keys = {role_catalog._work_key(record, scope), role_catalog._work_key({}, scope)}
     matches, performances = [], set()
-    for previous in repository.import_rows.values():
+    for previous in _role_rows(repository.import_rows, actor_owner):
         if previous.get("type") != "character" or previous.get("merged_into"):
             continue
         for origin in previous.get("role_origins", []):
@@ -260,7 +271,7 @@ def _role_evidence_matches(entry, entries, entities, index, record):
                  and portrayal.compatible_stage(other, origin)}
         if len(peers) != 1:
             return set()
-        for previous in entities.values():
+        for previous in _role_rows(entities, actor_owner):
             if previous.get("type") != "character" or previous.get("merged_into"):
                 continue
             for old in previous.get("role_origins", []):
@@ -739,12 +750,22 @@ def preview(snapshot, snapshot_id, record, repository):
     repository = _cached_repository(repository)
     versions, entities = repository.import_versions, repository.import_rows
     index = build_source_index(repository)
-    cards = [_card(row) for row in entities.values() if not row.get("merged_into")]
-    names = {}
-    for row in entities.values():
-        if not row.get("merged_into"):
-            for name in _names(row):
-                names.setdefault((row["type"], name), set()).add(row["id"])
+    cards, names = [], {}
+    summaries = getattr(entities, "summaries", None)
+    if summaries is not None:
+        # Pending entities only exist in this signed batch and cannot be
+        # retrieved via the paged catalog lookup used for existing targets.
+        cards = [_card(entities[key]) for key in getattr(repository, "import_planned", {})]
+        for summary in summaries.values():
+            if not summary.merged_into:
+                for name in summary.names:
+                    names.setdefault((summary.type, name), []).append(summary.identity)
+    else:
+        for row in entities.values():
+            if not row.get("merged_into"):
+                cards.append(_card(row))
+                for name in _names(row):
+                    names.setdefault((row["type"], name), []).append(row["id"])
     rows, entries = [], _entries(snapshot)
     for entry in entries:
         candidate, source = entry["candidate"], entry["candidate"]["source"]
@@ -760,12 +781,16 @@ def preview(snapshot, snapshot_id, record, repository):
             if candidate.get("evidence_kind") == "work_actor_credit":
                 same_names = [identity for identity in same_names if _role_name_candidate_in_work(entities[identity], record, entry)]
             matching_ids.update(same_names)
-        matches = [entities[identity] for identity in matching_ids if not entities[identity].get("merged_into")]
-        matches.sort(key=lambda row: (row["id"] != owner, row["name"], row["id"]))
+        if summaries is not None:
+            matches = sorted((key for key in matching_ids if not summaries[key].merged_into),
+                             key=lambda key: (key != owner, summaries[key].name, key))
+        else:
+            matches = sorted((key for key in matching_ids if not entities[key].get("merged_into")),
+                             key=lambda key: (key != owner, entities[key]["name"], key))
         reason = "来源身份已有既有档案，请选择该档案；不得重复新增" if owner else ""
         if not owner and candidate["id"] in entities:
             reason = "规范档案已存在或已退休；请选择有效既有档案，不得重复创建"
-        targets = [_target(entry, row, index) for row in matches[:40]]
+        targets = [_target(entry, entities[key], index) for key in matches[:40]]
         creation_diff = _diff(candidate, {}, creating=True)
         creation_fields = [row["field"] for row in creation_diff if row["default_selected"]]
         bound = next((row for row in targets if row["id"] == owner), None)
@@ -805,6 +830,7 @@ def preview(snapshot, snapshot_id, record, repository):
     if _inventory(repository) != versions:
         raise ValueError("人物数据库在统一预览期间发生变化，请重试")
     display = {"mode": MODE, "provider": snapshot["provider"], "subject_id": snapshot["subject_id"],
+            "search_targets": summaries is not None,
             "snapshot_id": snapshot_id, "entries": rows, "targets": cards,
             "unresolved": deepcopy(snapshot.get("raw", {}).get("unresolved", [])),
             "warnings": list(snapshot.get("warnings", [])),
@@ -888,10 +914,10 @@ def target_preview(body, *, settings, people_root=None, data_root=None):
     if (token.get("kind") != MODE or token.get("snapshot_id") != body.get("snapshot_id")
             or token.get("people_scope") != people._root_scope(repository) or token.get("scope") != providers._catalog_scope(settings)):
         raise ValueError("目标差异凭据与人物来源不一致")
-    versions = _inventory(repository)
+    repository = _cached_repository(repository)
+    versions = repository.import_versions
     if token.get("inventory_sha256") != _hash(versions):
         raise ValueError("人物库已变化，请重新预览")
-    repository = _cached_repository(repository, versions)
     repository = people_import_batch.repository_for(token, repository)
     snapshot = _snapshot(token, repository)
     entry = next((row for row in _entries(snapshot) if row["external_id"] == body.get("external_id")), None)
@@ -1158,8 +1184,8 @@ def apply_proposals(proposals, item, final_record, *, settings, people_root=None
     repository = PeopleRepository(people_root)
     repository.root.mkdir(parents=True, exist_ok=True)
     with directory_write_transaction(repository.root), catalog_write_transaction(safe_path(settings.filesystem_root)):
-        versions = _inventory(repository)
-        captured = _cached_repository(repository, versions)
+        captured = _cached_repository(repository)
+        versions = captured.import_versions
         pending, combined, changes, warnings = {}, deepcopy(final_record), [], []
         for proposal in proposals:
             if (proposal.get("selection_only") is not True or proposal.get("ref") != item["ref"]
@@ -1186,11 +1212,11 @@ def apply_proposals(proposals, item, final_record, *, settings, people_root=None
                     "people": people.project(combined, people_root=people_root)}
 
         def save_work():
-            current = _inventory(repository)
+            saved = _cached_repository(repository)
+            current = saved.import_versions
             if ({key: value for key, value in current.items() if key not in pending}
                     != {key: value for key, value in versions.items() if key not in pending}):
                 raise ValueError("保存期间出现新的来源所有者或人物变更")
-            saved = _cached_repository(repository, current)
             index = build_source_index(saved)
             for row in pending.values():
                 if saved.read(row["id"]) != row:

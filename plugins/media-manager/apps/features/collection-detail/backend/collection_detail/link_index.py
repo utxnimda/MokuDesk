@@ -243,14 +243,14 @@ def _normal_resource_excludes(raw: Any) -> list[str]:
     return out
 
 
-def _resource_root_config_key(root: Path | str) -> str:
+def _resource_root_config_key(root: Path | str, *, resolve_links: bool = True) -> str:
     try:
-        return str(resolve_workspace_path(root)).casefold()
+        return str(resolve_workspace_path(root, resolve_links=resolve_links)).casefold()
     except (OSError, ValueError):
         return str(root).casefold()
 
 
-def resource_excludes() -> dict[str, list[str]]:
+def resource_excludes(*, resolve_links: bool = True) -> dict[str, list[str]]:
     raw = _paths_config().get("resource_excludes")
     if not isinstance(raw, dict):
         return {}
@@ -258,12 +258,13 @@ def resource_excludes() -> dict[str, list[str]]:
     for key, value in raw.items():
         excludes = _normal_resource_excludes(value)
         if excludes:
-            out[_resource_root_config_key(str(key))] = excludes
+            out[_resource_root_config_key(str(key), resolve_links=resolve_links)] = excludes
     return out
 
 
-def resource_excludes_for_root(root: Path | str) -> list[str]:
-    return list(resource_excludes().get(_resource_root_config_key(root), []))
+def resource_excludes_for_root(root: Path | str, *, resolve_links: bool = True) -> list[str]:
+    key = _resource_root_config_key(root, resolve_links=resolve_links)
+    return list(resource_excludes(resolve_links=resolve_links).get(key, []))
 
 
 def shortcut_root(*, resolve_links: bool = True) -> Path:
@@ -1014,6 +1015,11 @@ def resource_libraries_search_payload(query: str) -> dict[str, Any]:
 def _is_resource_scan_excluded(root: Path, path: Path, excludes: list[str]) -> bool:
     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
         return True
+    return resource_name_excluded(root, path, excludes)
+
+
+def resource_name_excluded(root: Path, path: Path, excludes: list[str]) -> bool:
+    """Match configured exclusions before accessing a requested directory."""
     if not excludes:
         return False
     try:
