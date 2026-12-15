@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1797333356,
+  "generatedAt": 1797335244,
   "app": {
     "latest": "1.8.0",
     "publishedAt": 1797333100,
@@ -173,6 +173,22 @@
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
         {
+          "version": "0.6.3",
+          "channel": "stable",
+          "publishedAt": 1797335209,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.6.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.6.3/deepseek-harness-0.6.3.ndpkg",
+          "bytes": 15096116,
+          "sha256": "c501b4bd2a44498be04ceb269e35dc116daab7c0e2687a491585a4dae1e9b5d0",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.6.3",
+          "changelog": "## DeepSeek Harness 页签模块 0.6.3\n发布日期：2026-12-15 · 提交：`9b0e20e24a55d4b6da291273cfff6ec3bbe39441` · 兼容宿主：`hostApi: 2`\n### 更新内容\n- 修复本地 Streamable HTTP MCP 桥接在 Windows 下提前拒绝带请求体的 `POST`（`401` / `403` / `404`）时未排空有界请求体与未刷新响应流导致的 TCP `RST` / `ConnectionAbortedError: [WinError 10053]` 偶发故障。\n- 补充确定性分段 POST 回归测试，覆盖 `401 / 403 / 404` 提前拒绝路径。\n### 安装方法\n可在 MokuDesk `1.7.0+` 的「功能管理 → 插件库」直接一键更新，或下载 `deepseek-harness-0.6.3.ndpkg` 在…",
+          "yanked": false
+        },
+        {
           "version": "0.6.2",
           "channel": "stable",
           "publishedAt": 1797311590,
@@ -231,6 +247,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/t3-code.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.3.1",
+          "channel": "stable",
+          "publishedAt": 1797335214,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "t3-code-0.3.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.3.1/t3-code-0.3.1.ndpkg",
+          "bytes": 15112743,
+          "sha256": "3af4d6a37b618328be06ed384d808ca8af9bb0182497f37451d6306dde21f74d",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.3.1",
+          "changelog": "## T3 Code 页签模块 0.3.1\n发布日期：2026-12-15 · 提交：`9b0e20e24a55d4b6da291273cfff6ec3bbe39441` · 兼容宿主：`hostApi: 2`\n### 更新内容\n- 修复本地 Streamable HTTP MCP 桥接在 Windows 下提前拒绝带请求体的 `POST`（`401` / `403` / `404`）时未排空有界请求体与未刷新响应流导致的 TCP `RST` / `ConnectionAbortedError: [WinError 10053]` 隐患。\n- 补充确定性分段 POST 回归测试，覆盖 `401 / 403 / 404` 提前拒绝路径。\n### 安装方法\n可在 MokuDesk `1.7.0+` 的「功能管理 → 插件库」直接一键更新，或下载 `t3-code-0.3.1.ndpkg` 在「功能管理 → 导入页签包」中导入，同时…",
+          "yanked": false
+        },
         {
           "version": "0.3.0",
           "channel": "stable",
