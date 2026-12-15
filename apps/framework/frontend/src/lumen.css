@@ -657,7 +657,7 @@
 :root[data-ui-style="lumen"] .main-content:not(.is-module-view)::-webkit-scrollbar-thumb:hover { background: rgba(14, 165, 233, 0.56); }
 
 /* Frosted multi-layer translucent crystal glass surfaces */
-:root[data-ui-style="lumen"] :is(.panel, .empty-modules, .foundation-card, .workspace-module-card, .preview-banner, .settings-sections, .update-dialog) {
+:root[data-ui-style="lumen"] :is(.panel, .empty-modules, .foundation-card, .workspace-module-card, .preview-banner, .settings-sections, .packages-subtabs, .update-dialog) {
   background: var(--lumen-card-bg);
   backdrop-filter: blur(22px) saturate(185%);
   border: 1px solid var(--lumen-card-border);

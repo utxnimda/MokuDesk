@@ -284,8 +284,19 @@ function checkMetadata() {
       report(defaultsPath, 1, 'settings-schema', 'Personalization defaults must contain only the supported companion settings; retired background and atmosphere fields must not be emitted.');
     }
     const pu = value.packageUpdates;
-    if (!keys(pu, 'autoPrompt,scanDirectories') || typeof pu.autoPrompt !== 'boolean' || !Array.isArray(pu.scanDirectories) || pu.scanDirectories.length !== 0) {
-      report(defaultsPath, 1, 'settings-schema', 'packageUpdates defaults must contain autoPrompt:boolean and scanDirectories:[].');
+    if (
+      !keys(pu, 'autoPrompt,checkIntervalHours,dismissedAppVersion,dismissedModuleVersions,includePrerelease,officialCatalogUrl,remoteCheckEnabled,scanDirectories,sources') ||
+      typeof pu.autoPrompt !== 'boolean' ||
+      !Array.isArray(pu.scanDirectories) || pu.scanDirectories.length !== 0 ||
+      typeof pu.remoteCheckEnabled !== 'boolean' ||
+      ![0, 1, 6, 12, 24, 168].includes(pu.checkIntervalHours) ||
+      pu.officialCatalogUrl !== null ||
+      typeof pu.includePrerelease !== 'boolean' ||
+      !Array.isArray(pu.sources) || pu.sources.length !== 0 ||
+      pu.dismissedAppVersion !== null ||
+      !pu.dismissedModuleVersions || typeof pu.dismissedModuleVersions !== 'object' || Array.isArray(pu.dismissedModuleVersions) || Object.keys(pu.dismissedModuleVersions).length !== 0
+    ) {
+      report(defaultsPath, 1, 'settings-schema', 'packageUpdates defaults must declare autoPrompt, scanDirectories, remoteCheckEnabled, checkIntervalHours, officialCatalogUrl, includePrerelease, sources, dismissedAppVersion and dismissedModuleVersions.');
     }
   } catch (error) { report(defaultsPath, 1, 'settings-schema', error.message); }
   for (const path of filesBelow(resolve(root, 'apps/framework/desktop/src-tauri/capabilities')).filter((path) => path.endsWith('.json'))) {

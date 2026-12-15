@@ -2,6 +2,7 @@ export interface PackageVersion {
   version: string;
   digest: string;
   source: 'bundled' | 'imported';
+  originSourceId?: string | null;
   compatible: boolean;
   webApp?: boolean;
   error: string | null;
@@ -195,4 +196,172 @@ export function safeRepositoryLink(value: string | null | undefined): string | u
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
   } catch { return undefined; }
+}
+
+// ---------------------------------------------------------------------------
+// Remote static plugin catalog & host update contracts
+// ---------------------------------------------------------------------------
+
+export type RemoteSourceKind = 'catalog' | 'github-repo';
+
+export interface RemotePluginSource {
+  id: string;
+  name: string;
+  kind: RemoteSourceKind;
+  url: string;
+  enabled: boolean;
+}
+
+export interface CatalogAppAsset {
+  kind: 'setup' | 'portable' | string;
+  target: string;
+  fileName: string;
+  url: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface AppUpdateView {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  dismissed: boolean;
+  publishedAt: number;
+  releaseUrl: string | null;
+  changelog: string | null;
+  assets: CatalogAppAsset[];
+}
+
+export interface CatalogVersionView {
+  version: string;
+  channel: 'stable' | 'beta' | string;
+  publishedAt: number;
+  hostApi: number;
+  webApp: boolean;
+  dataSchema: number;
+  minHostVersion: string | null;
+  target: string;
+  fileName: string;
+  bytes: number;
+  hasSha256: boolean;
+  sha256: string | null;
+  releaseUrl: string | null;
+  changelog: string | null;
+  yanked: boolean;
+  compatible: boolean;
+  incompatibleReason: string | null;
+  installed: boolean;
+}
+
+export interface CatalogModuleView {
+  sourceId: string;
+  sourceName: string;
+  id: string;
+  label: string;
+  summary: string | null;
+  author: string | null;
+  category: string | null;
+  homepage: string | null;
+  repository: string | null;
+  installedVersion: string | null;
+  selectedVersion: string | null;
+  installedOriginSourceId: string | null;
+  sourceConflict: boolean;
+  sourceConflictNote: string | null;
+  recommendedVersion: string | null;
+  status: 'installed' | 'update_available' | 'available' | 'incompatible' | 'source_conflict' | string;
+  versions: CatalogVersionView[];
+}
+
+export interface SourceCatalogView {
+  id: string;
+  name: string;
+  isOfficial: boolean;
+  kind: RemoteSourceKind;
+  url: string;
+  enabled: boolean;
+  title: string | null;
+  description: string | null;
+  fetchedAt: number | null;
+  lastError: string | null;
+  modules: CatalogModuleView[];
+}
+
+export interface RemoteUpdateSummary {
+  sourceId: string;
+  sourceName: string;
+  isOfficial: boolean;
+  moduleId: string;
+  label: string;
+  currentVersion: string;
+  latestVersion: string;
+  channel: string;
+  bytes: number;
+  hasSha256: boolean;
+  changelog: string | null;
+  releaseUrl: string | null;
+  dismissed: boolean;
+}
+
+export interface CatalogCheckReport {
+  checkedAt: number;
+  remoteCheckEnabled: boolean;
+  fromCache: boolean;
+  appUpdate: AppUpdateView | null;
+  sources: SourceCatalogView[];
+  availableUpdates: RemoteUpdateSummary[];
+}
+
+export interface ProbeSourceResult {
+  kind: RemoteSourceKind;
+  normalizedUrl: string;
+  suggestedName: string;
+  title: string;
+  moduleCount: number;
+  hasAppInfo: boolean;
+}
+
+export interface DownloadProgressEvent {
+  downloadId: string;
+  targetKind: 'module' | 'app' | string;
+  targetId: string;
+  version: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  phase: 'downloading' | 'verifying' | 'installing' | 'done' | 'cancelled' | 'failed' | string;
+}
+
+export interface CatalogDownloadModuleResponse {
+  catalog: PackageCatalog;
+  receipt: PackageImport;
+}
+
+export interface AppAssetDownloadResult {
+  version: string;
+  kind: string;
+  fileName: string;
+  filePath: string;
+  bytes: number;
+  sha256: string;
+}
+
+export const CATALOG_CATEGORY_LABELS: Record<string, string> = {
+  'ai-dev': 'AI 开发',
+  media: '作品管理',
+  companion: '桌面陪伴',
+  'dev-tools': '开发工具',
+  personal: '个人分享',
+  general: '通用工具',
+};
+
+export function formatCatalogTimestamp(epochSecs: number | null | undefined): string {
+  if (!epochSecs || !Number.isFinite(epochSecs)) return '尚未同步';
+  return new Date(epochSecs * 1000).toLocaleString(undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }

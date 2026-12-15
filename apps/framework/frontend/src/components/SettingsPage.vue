@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Check, FolderPlus, FolderSearch, Layers, LoaderCircle, Monitor, Save, Sparkles, Trash2 } from '@lucide/vue';
+import { Check, FolderPlus, FolderSearch, Globe, Layers, LoaderCircle, Monitor, RefreshCw, RotateCcw, Save, Sparkles, Trash2 } from '@lucide/vue';
 import type { Appearance } from '../../../module-sdk/src/index';
-import { errorMessage, type HostAdapter, type Settings, type StageVisual, type Theme, type UIStyle } from '../core/host';
+import { clonePackageUpdateSettings, errorMessage, type HostAdapter, type Settings, type StageVisual, type Theme, type UIStyle } from '../core/host';
 import type { PackageUpdatesScan } from '../core/packages';
 import { STAGE_VISUAL_PRESETS } from '../core/stage-visuals';
 import { UI_STYLE_PRESETS } from '../core/ui-styles';
@@ -19,6 +19,7 @@ const props = defineProps<{
   companions?: CompanionCatalog;
   scanReport?: PackageUpdatesScan | null;
   scanning?: boolean;
+  checkingRemote?: boolean;
   initialSection?: string;
 }>();
 const emit = defineEmits<{
@@ -29,6 +30,8 @@ const emit = defineEmits<{
   previewStageVisual: [visual: StageVisual];
   previewPersonalization: [value: Personalization];
   scanUpdates: [];
+  checkRemoteUpdates: [force: boolean];
+  openPluginLibrary: [];
 }>();
 function copySettings(value: Settings): Settings {
   return {
@@ -36,13 +39,11 @@ function copySettings(value: Settings): Settings {
     frostedGlass: value.frostedGlass ?? false,
     stageVisual: value.stageVisual ?? 'orbit',
     personalization: clonePersonalization(value.personalization),
-    packageUpdates: {
-      autoPrompt: value.packageUpdates?.autoPrompt ?? true,
-      scanDirectories: [...(value.packageUpdates?.scanDirectories ?? [])],
-    },
+    packageUpdates: clonePackageUpdateSettings(value.packageUpdates),
   };
 }
 const draft = ref<Settings>(copySettings(props.settings));
+const mirrorUrlDraft = ref<string>(props.settings.packageUpdates?.officialCatalogUrl ?? '');
 let previousSettings = copySettings(props.settings);
 const saving = ref(false); const failure = ref(''); const saved = ref(false);
 const updateBusy = ref(false); const updateNotice = ref(''); const updateError = ref('');
@@ -73,6 +74,7 @@ function mergeSettings(value: Settings) {
   if (current.closeToTray !== previousSettings.closeToTray) incoming.closeToTray = current.closeToTray;
   previousSettings = copySettings(value);
   draft.value = incoming;
+  mirrorUrlDraft.value = incoming.packageUpdates.officialCatalogUrl ?? '';
 }
 watch(() => props.settings, mergeSettings, { deep: true });
 const previewPalette = computed<Appearance>(() => (draft.value.theme === 'system' ? 'ocean' : draft.value.theme));
@@ -175,6 +177,132 @@ const builtInScanDirs = computed(() =>
 );
 const sourceLabel = (source: string) =>
   ({ inbox: '默认待装目录', 'app-packages': '应用 packages 目录', 'app-dir': '应用根目录', custom: '自定义目录' }[source] ?? source);
+
+const remoteSources = computed(() => draft.value.packageUpdates.sources ?? []);
+const dismissedCount = computed(() => {
+  const modCount = Object.keys(draft.value.packageUpdates.dismissedModuleVersions ?? {}).length;
+  return modCount + (draft.value.packageUpdates.dismissedAppVersion ? 1 : 0);
+});
+const intervalOptions = [
+  { value: 0, label: '仅手动检查' },
+  { value: 1, label: '每 1 小时' },
+  { value: 6, label: '每 6 小时（推荐）' },
+  { value: 12, label: '每 12 小时' },
+  { value: 24, label: '每天一次' },
+  { value: 168, label: '每周一次' },
+];
+
+async function saveRemotePref(
+  patch: Partial<{
+    remoteCheckEnabled: boolean;
+    checkIntervalHours: number;
+    includePrerelease: boolean;
+    officialCatalogUrl: string | null;
+  }>,
+  noticeText: string,
+) {
+  if (!props.host.available || !props.settingsReady || !props.host.saveRemoteUpdates || updateBusy.value) return;
+  updateBusy.value = true;
+  updateError.value = '';
+  updateNotice.value = '';
+  try {
+    const cur = clonePackageUpdateSettings(draft.value.packageUpdates);
+    const next = await props.host.saveRemoteUpdates({
+      remoteCheckEnabled: patch.remoteCheckEnabled ?? cur.remoteCheckEnabled,
+      checkIntervalHours: patch.checkIntervalHours ?? cur.checkIntervalHours,
+      includePrerelease: patch.includePrerelease ?? cur.includePrerelease,
+      officialCatalogUrl:
+        patch.officialCatalogUrl !== undefined ? patch.officialCatalogUrl : cur.officialCatalogUrl,
+    });
+    emit('saved', next);
+    updateNotice.value = noticeText;
+  } catch (error) {
+    updateError.value = errorMessage(error);
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
+async function toggleRemoteEnabled(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked;
+  await saveRemotePref(
+    { remoteCheckEnabled: enabled },
+    enabled
+      ? '已开启官方插件库与个人源自动版本检测（仅提醒，不自动静默下载）。'
+      : '已关闭在线版本检测，当前完全离线运行。',
+  );
+  if (enabled) emit('checkRemoteUpdates', false);
+}
+
+async function changeCheckInterval(event: Event) {
+  const hours = Number((event.target as HTMLSelectElement).value);
+  await saveRemotePref({ checkIntervalHours: hours }, '已更新自动检测周期。');
+}
+
+async function toggleIncludePrerelease(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked;
+  await saveRemotePref(
+    { includePrerelease: enabled },
+    enabled ? '已开启测试版（Beta / Pre-release）版本展示。' : '已切换为仅追踪稳定版（Stable）。',
+  );
+  emit('checkRemoteUpdates', false);
+}
+
+async function saveMirrorUrl() {
+  const trimmed = mirrorUrlDraft.value.trim();
+  await saveRemotePref(
+    { officialCatalogUrl: trimmed || null },
+    trimmed ? '已保存自定义官方插件库镜像地址。' : '已恢复使用内置官方插件库地址。',
+  );
+  emit('checkRemoteUpdates', true);
+}
+
+async function togglePersonalSourceInSettings(sourceId: string, enabled: boolean) {
+  if (!props.host.available || !props.host.toggleCatalogSource || updateBusy.value) return;
+  updateBusy.value = true;
+  updateError.value = '';
+  try {
+    const next = await props.host.toggleCatalogSource(sourceId, enabled);
+    emit('saved', next);
+  } catch (error) {
+    updateError.value = errorMessage(error);
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
+async function removePersonalSourceInSettings(sourceId: string) {
+  if (!props.host.available || !props.host.removeCatalogSource || updateBusy.value) return;
+  updateBusy.value = true;
+  updateError.value = '';
+  updateNotice.value = '';
+  try {
+    const next = await props.host.removeCatalogSource(sourceId);
+    emit('saved', next);
+    updateNotice.value = '已移除该个人插件源。';
+  } catch (error) {
+    updateError.value = errorMessage(error);
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
+async function clearDismissed() {
+  if (!props.host.available || !props.host.clearDismissedUpdates || updateBusy.value) return;
+  updateBusy.value = true;
+  updateError.value = '';
+  updateNotice.value = '';
+  try {
+    const next = await props.host.clearDismissedUpdates();
+    emit('saved', next);
+    updateNotice.value = '已恢复全部被忽略的版本更新提醒。';
+    emit('checkRemoteUpdates', false);
+  } catch (error) {
+    updateError.value = errorMessage(error);
+  } finally {
+    updateBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -273,6 +401,154 @@ const sourceLabel = (source: string) =>
     <CompanionSettings v-if="section === 'companion'" :host="host" :catalog="companions" :model-value="draft.personalization.pet" :disabled="locked || (host.available && !settingsReady)" @update:model-value="personalize({ ...draft.personalization, pet: $event })" @saved="companionSaved" />
     <section v-show="section === 'updates'" class="panel">
       <div class="panel-heading">
+        <div class="panel-title"><Globe :size="17" /><h3>在线插件库与版本自动检测</h3></div>
+        <div class="button-row">
+          <button
+            type="button"
+            class="button button-quiet button-small"
+            :disabled="!host.available"
+            @click="emit('openPluginLibrary')"
+          >
+            打开插件库
+          </button>
+          <button
+            type="button"
+            class="button button-secondary button-small"
+            :disabled="!host.available || !settingsReady || updateBusy || Boolean(checkingRemote) || draft.packageUpdates.remoteCheckEnabled === false"
+            @click="emit('checkRemoteUpdates', true)"
+          >
+            <LoaderCircle v-if="checkingRemote" :size="14" class="spinning" />
+            <RefreshCw v-else :size="14" />
+            {{ checkingRemote ? '检查中…' : '立即检查云端更新' }}
+          </button>
+        </div>
+      </div>
+      <p class="panel-description">
+        默认通过主仓库自动发布的静态索引检测 MokuDesk 宿主与插件新版本（走 ETag 条件缓存、绝不静默下载执行）。你可以随时关闭此开关，完全离线使用。
+      </p>
+      <div v-if="updateError" class="alert alert-error" role="alert"><strong>设置未保存</strong><span>{{ updateError }}</span></div>
+      <div v-if="updateNotice" class="alert alert-success" role="status">{{ updateNotice }}</div>
+
+      <label class="setting-row">
+        <span>
+          <strong>启用官方插件库与个人源自动版本检测</strong>
+          <small>默认开启；关闭后将不再发起任何联网索引检查，且仍保留本机已安装版本与本地目录扫描。</small>
+        </span>
+        <input
+          class="switch"
+          type="checkbox"
+          aria-label="启用官方插件库与个人源自动版本检测"
+          :checked="draft.packageUpdates.remoteCheckEnabled !== false"
+          :disabled="!host.available || !settingsReady || updateBusy"
+          @change="toggleRemoteEnabled"
+        />
+      </label>
+
+      <div class="setting-row">
+        <span>
+          <strong>自动检查周期</strong>
+          <small>启动后延迟 10 秒首次检查，并按此周期利用 ETag 缓存增量检查。</small>
+        </span>
+        <select
+          class="settings-select"
+          aria-label="自动检查周期"
+          :value="draft.packageUpdates.checkIntervalHours ?? 6"
+          :disabled="!host.available || !settingsReady || updateBusy || draft.packageUpdates.remoteCheckEnabled === false"
+          @change="changeCheckInterval"
+        >
+          <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </div>
+
+      <label class="setting-row">
+        <span>
+          <strong>接收测试版（Beta / Pre-release）</strong>
+          <small>默认仅追踪稳定版；开启后在插件库中也展示测试渠道版本。</small>
+        </span>
+        <input
+          class="switch"
+          type="checkbox"
+          aria-label="接收测试版更新"
+          :checked="Boolean(draft.packageUpdates.includePrerelease)"
+          :disabled="!host.available || !settingsReady || updateBusy || draft.packageUpdates.remoteCheckEnabled === false"
+          @change="toggleIncludePrerelease"
+        />
+      </label>
+
+      <div class="mirror-row">
+        <label class="mirror-field">
+          <strong>官方插件库镜像地址（可选）</strong>
+          <small>留空默认使用主仓库自动发布的静态索引；网络受限时可填入自建或镜像的 https:// catalog.json 链接。</small>
+          <div class="mirror-input-bar">
+            <input
+              v-model="mirrorUrlDraft"
+              type="url"
+              class="settings-text-input"
+              placeholder="留空使用默认官方地址（https://utxnimda.github.io/MokuDesk/catalog.json）"
+              :disabled="!host.available || !settingsReady || updateBusy"
+            />
+            <button
+              type="button"
+              class="button button-secondary button-small"
+              :disabled="!host.available || !settingsReady || updateBusy"
+              @click="saveMirrorUrl"
+            >
+              保存地址
+            </button>
+          </div>
+        </label>
+      </div>
+
+      <div class="scan-dirs-block">
+        <div class="scan-dirs-head">
+          <div>
+            <h4>已添加的个人插件源（{{ remoteSources.length }}）</h4>
+            <p class="inline-note">支持静态 catalog.json 链接或 GitHub 仓库地址。可在「功能管理 → 插件库」中探测并添加新源。</p>
+          </div>
+          <button
+            v-if="dismissedCount > 0"
+            type="button"
+            class="button button-quiet button-small"
+            :disabled="!host.available || updateBusy"
+            @click="clearDismissed"
+          >
+            <RotateCcw :size="13" />恢复已忽略提醒（{{ dismissedCount }}）
+          </button>
+        </div>
+        <ul v-if="remoteSources.length" class="scan-dir-list">
+          <li v-for="src in remoteSources" :key="src.id" class="scan-dir-item">
+            <div class="scan-dir-info">
+              <strong>{{ src.name }}</strong>
+              <span class="subtle-badge">{{ src.kind === 'github-repo' ? 'GitHub 仓库' : '静态索引' }}</span>
+              <code>{{ src.url }}</code>
+            </div>
+            <div class="button-row">
+              <input
+                type="checkbox"
+                class="switch"
+                :aria-label="`启用个人插件源 ${src.name}`"
+                :checked="src.enabled"
+                :disabled="!host.available || updateBusy"
+                @change="togglePersonalSourceInSettings(src.id, !src.enabled)"
+              />
+              <button
+                type="button"
+                class="button button-quiet button-small"
+                :aria-label="`移除个人插件源 ${src.name}`"
+                :disabled="!host.available || updateBusy"
+                @click="removePersonalSourceInSettings(src.id)"
+              >
+                <Trash2 :size="13" />移除
+              </button>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="inline-note">尚未添加个人插件源。前往「功能管理 → 插件库」即可粘贴链接添加。</p>
+      </div>
+    </section>
+
+    <section v-show="section === 'updates'" class="panel">
+      <div class="panel-heading">
         <div class="panel-title"><FolderSearch :size="17" /><h3>本地包体扫描与版本提示</h3></div>
         <button
           type="button"
@@ -286,8 +562,6 @@ const sourceLabel = (source: string) =>
         </button>
       </div>
       <p class="panel-description">仅扫描本机目录中的 .ndpkg 文件，不进行联网下载，也不会在未经你确认前静默安装或切换版本。</p>
-      <div v-if="updateError" class="alert alert-error" role="alert"><strong>设置未保存</strong><span>{{ updateError }}</span></div>
-      <div v-if="updateNotice" class="alert alert-success" role="status">{{ updateNotice }}</div>
       <label class="setting-row">
         <span>
           <strong>自动扫描并提示安装 / 切换新版本</strong>
@@ -385,4 +659,17 @@ const sourceLabel = (source: string) =>
 .stage-visual-title strong { font-size: 13px; font-weight: 620; }
 .stage-visual-title small { font-size: 9.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--muted); letter-spacing: 0.4px; }
 .stage-visual-desc { font-size: 11px; color: var(--muted); line-height: 1.55; }
+.settings-select {
+  padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--surface-soft); color: var(--text); font-size: 12px; min-width: 150px;
+}
+.mirror-row { padding: 14px 0; border-top: 1px solid var(--border); }
+.mirror-field { display: flex; flex-direction: column; gap: 6px; }
+.mirror-field strong { font-size: 13px; color: var(--text); }
+.mirror-field small { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+.mirror-input-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.settings-text-input {
+  flex: 1 1 260px; padding: 8px 11px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-soft); color: var(--text); font-size: 12px;
+}
 </style>

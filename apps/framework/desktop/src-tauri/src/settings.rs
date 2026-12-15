@@ -1,12 +1,161 @@
 use crate::personalization::{CompanionChange, CompanionStageConfig, Personalization, PetActionMode};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::{BTreeMap, HashSet}, fs, path::{Path, PathBuf}, sync::Mutex};
 
 const MAX_SCAN_DIRECTORIES: usize = 32;
 const MAX_SCAN_DIR_LEN: usize = 1024;
+const MAX_REMOTE_SOURCES: usize = 16;
+const MAX_REMOTE_URL_LEN: usize = 2048;
+const MAX_SOURCE_NAME_LEN: usize = 80;
+const MAX_DISMISSED_MODULES: usize = 256;
 
 fn default_auto_prompt() -> bool {
     true
+}
+
+fn default_remote_check_enabled() -> bool {
+    true
+}
+
+fn default_check_interval_hours() -> u32 {
+    6
+}
+
+fn default_source_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteSourceKind {
+    Catalog,
+    GithubRepo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemotePluginSource {
+    pub id: String,
+    pub name: String,
+    pub kind: RemoteSourceKind,
+    pub url: String,
+    #[serde(default = "default_source_enabled")]
+    pub enabled: bool,
+}
+
+pub fn valid_interval_hours(hours: u32) -> bool {
+    matches!(hours, 0 | 1 | 6 | 12 | 24 | 168)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1")
+}
+
+pub fn normalize_remote_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_REMOTE_URL_LEN
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("插件源链接格式无效。".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "插件源链接不是有效的 URL。".to_owned())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("插件源链接不允许包含用户名或密码凭据。".into());
+    }
+    if parsed.fragment().is_some() {
+        return Err("插件源链接不允许包含 # 片段。".into());
+    }
+    let host = parsed.host_str().ok_or("插件源链接缺少主机名。")?;
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(host) => {}
+        "http" => {
+            return Err("远端插件源必须使用 https:// 协议（仅本机 127.0.0.1/localhost 允许 http://）。".into());
+        }
+        _ => return Err("插件源仅支持 https:// 协议。".into()),
+    }
+    Ok(parsed.to_string())
+}
+
+fn valid_github_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg.len() <= 100
+        && seg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && seg != "."
+        && seg != ".."
+}
+
+/// Parse user-entered link into (kind, normalized_url, default_display_name).
+/// Supports:
+/// - `github:owner/repo`
+/// - `https://github.com/owner/repo` (or `.git` / trailing slash / `/releases`)
+/// - Static `catalog.json` URL (`https://...` or loopback `http://...`)
+pub fn parse_remote_source_input(raw: &str) -> Result<(RemoteSourceKind, String, String), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("请输入插件源链接或 GitHub 仓库地址。".into());
+    }
+    if let Some(rest) = trimmed.strip_prefix("github:") {
+        let cleaned = rest.trim().trim_matches('/').trim_end_matches(".git");
+        let mut parts = cleaned.split('/');
+        let owner = parts.next().unwrap_or("");
+        let repo = parts.next().unwrap_or("");
+        if parts.next().is_some() || !valid_github_segment(owner) || !valid_github_segment(repo) {
+            return Err("GitHub 仓库短链格式应为 github:owner/repo。".into());
+        }
+        let url = format!("https://github.com/{owner}/{repo}");
+        return Ok((RemoteSourceKind::GithubRepo, url, format!("{owner}/{repo}")));
+    }
+
+    let normalized = normalize_remote_url(trimmed)?;
+    let parsed = reqwest::Url::parse(&normalized).map_err(|_| "插件源链接无效。".to_owned())?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host == "github.com" || host == "www.github.com" {
+        let segs: Vec<&str> = parsed
+            .path_segments()
+            .map(|it| it.filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        let is_repo_link = (segs.len() == 2
+            || (segs.len() == 3 && segs[2].eq_ignore_ascii_case("releases")))
+            && parsed.query().is_none();
+        if is_repo_link {
+            let owner = segs[0];
+            let repo = segs[1].trim_end_matches(".git");
+            if valid_github_segment(owner) && valid_github_segment(repo) {
+                let url = format!("https://github.com/{owner}/{repo}");
+                return Ok((RemoteSourceKind::GithubRepo, url, format!("{owner}/{repo}")));
+            }
+        }
+    }
+    let default_name = parsed
+        .host_str()
+        .map(|h| h.to_owned())
+        .unwrap_or_else(|| "个人插件源".into());
+    Ok((RemoteSourceKind::Catalog, normalized, default_name))
+}
+
+fn valid_source_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id != "official"
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn valid_version_str(ver: &str) -> bool {
+    !ver.is_empty()
+        && ver.len() <= 64
+        && ver
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+}
+
+fn remote_url_dedup_key(url: &str) -> String {
+    url.trim_end_matches('/').to_ascii_lowercase()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -16,6 +165,20 @@ pub struct PackageUpdateSettings {
     pub auto_prompt: bool,
     #[serde(default)]
     pub scan_directories: Vec<String>,
+    #[serde(default = "default_remote_check_enabled")]
+    pub remote_check_enabled: bool,
+    #[serde(default = "default_check_interval_hours")]
+    pub check_interval_hours: u32,
+    #[serde(default)]
+    pub official_catalog_url: Option<String>,
+    #[serde(default)]
+    pub include_prerelease: bool,
+    #[serde(default)]
+    pub sources: Vec<RemotePluginSource>,
+    #[serde(default)]
+    pub dismissed_app_version: Option<String>,
+    #[serde(default)]
+    pub dismissed_module_versions: BTreeMap<String, String>,
 }
 
 impl Default for PackageUpdateSettings {
@@ -23,6 +186,13 @@ impl Default for PackageUpdateSettings {
         Self {
             auto_prompt: true,
             scan_directories: Vec::new(),
+            remote_check_enabled: true,
+            check_interval_hours: 6,
+            official_catalog_url: None,
+            include_prerelease: false,
+            sources: Vec::new(),
+            dismissed_app_version: None,
+            dismissed_module_versions: BTreeMap::new(),
         }
     }
 }
@@ -80,6 +250,52 @@ impl PackageUpdateSettings {
             let normalized = normalize_scan_directory(dir)?;
             if !seen.insert(scan_dir_key(&normalized)) {
                 return Err("Duplicate package scan directory.".into());
+            }
+        }
+        if !valid_interval_hours(self.check_interval_hours) {
+            return Err("Invalid remote update check interval.".into());
+        }
+        if let Some(url) = &self.official_catalog_url {
+            normalize_remote_url(url)?;
+        }
+        if self.sources.len() > MAX_REMOTE_SOURCES {
+            return Err(format!("最多支持添加 {MAX_REMOTE_SOURCES} 个个人插件源。"));
+        }
+        let mut seen_ids = HashSet::new();
+        let mut seen_urls = HashSet::new();
+        for src in &self.sources {
+            if !valid_source_id(&src.id) {
+                return Err("个人插件源 ID 格式无效。".into());
+            }
+            if !seen_ids.insert(src.id.clone()) {
+                return Err("个人插件源 ID 重复。".into());
+            }
+            let name = src.name.trim();
+            if name.is_empty() || name.len() > MAX_SOURCE_NAME_LEN || name.chars().any(char::is_control) {
+                return Err("个人插件源名称无效或过长。".into());
+            }
+            let norm = normalize_remote_url(&src.url)?;
+            if !seen_urls.insert(remote_url_dedup_key(&norm)) {
+                return Err("个人插件源链接重复。".into());
+            }
+        }
+        if let Some(ver) = &self.dismissed_app_version {
+            if !valid_version_str(ver) {
+                return Err("Invalid dismissed app version.".into());
+            }
+        }
+        if self.dismissed_module_versions.len() > MAX_DISMISSED_MODULES {
+            return Err("Too many dismissed module version entries.".into());
+        }
+        for (module_id, ver) in &self.dismissed_module_versions {
+            if module_id.is_empty()
+                || module_id.len() > 64
+                || !module_id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                || !valid_version_str(ver)
+            {
+                return Err("Invalid dismissed module version entry.".into());
             }
         }
         Ok(())
@@ -301,6 +517,125 @@ impl SettingsStore {
                 .package_updates
                 .scan_directories
                 .retain(|existing| scan_dir_key(existing) != key);
+            Ok(())
+        })
+    }
+
+    pub fn save_remote_updates(
+        &self,
+        remote_check_enabled: bool,
+        check_interval_hours: u32,
+        include_prerelease: bool,
+        official_catalog_url: Option<String>,
+    ) -> Result<Settings, String> {
+        if !valid_interval_hours(check_interval_hours) {
+            return Err("不支持的自动检查周期。".into());
+        }
+        let normalized_url = match official_catalog_url {
+            Some(raw) if !raw.trim().is_empty() => Some(normalize_remote_url(&raw)?),
+            _ => None,
+        };
+        self.update(move |settings| {
+            settings.package_updates.remote_check_enabled = remote_check_enabled;
+            settings.package_updates.check_interval_hours = check_interval_hours;
+            settings.package_updates.include_prerelease = include_prerelease;
+            settings.package_updates.official_catalog_url = normalized_url;
+            Ok(())
+        })
+    }
+
+    pub fn add_remote_source(&self, source: RemotePluginSource) -> Result<Settings, String> {
+        let norm_url = normalize_remote_url(&source.url)?;
+        let dedup = remote_url_dedup_key(&norm_url);
+        let name = source.name.trim().to_owned();
+        if name.is_empty() || name.len() > MAX_SOURCE_NAME_LEN || name.chars().any(char::is_control) {
+            return Err("个人插件源名称无效或过长。".into());
+        }
+        let clean = RemotePluginSource {
+            id: source.id,
+            name,
+            kind: source.kind,
+            url: norm_url,
+            enabled: source.enabled,
+        };
+        self.update(move |settings| {
+            if settings
+                .package_updates
+                .sources
+                .iter()
+                .any(|existing| remote_url_dedup_key(&existing.url) == dedup)
+            {
+                return Err("该个人插件源链接已存在，请勿重复添加。".into());
+            }
+            if settings.package_updates.sources.len() >= MAX_REMOTE_SOURCES {
+                return Err(format!("最多支持添加 {MAX_REMOTE_SOURCES} 个个人插件源。"));
+            }
+            settings.package_updates.sources.push(clean);
+            Ok(())
+        })
+    }
+
+    pub fn remove_remote_source(&self, source_id: &str) -> Result<Settings, String> {
+        let target = source_id.trim().to_owned();
+        self.update(move |settings| {
+            settings
+                .package_updates
+                .sources
+                .retain(|existing| existing.id != target);
+            Ok(())
+        })
+    }
+
+    pub fn set_remote_source_enabled(
+        &self,
+        source_id: &str,
+        enabled: bool,
+    ) -> Result<Settings, String> {
+        let target = source_id.trim().to_owned();
+        self.update(move |settings| {
+            let item = settings
+                .package_updates
+                .sources
+                .iter_mut()
+                .find(|existing| existing.id == target)
+                .ok_or_else(|| "未找到指定的个人插件源。".to_owned())?;
+            item.enabled = enabled;
+            Ok(())
+        })
+    }
+
+    pub fn dismiss_update(
+        &self,
+        target_type: &str,
+        module_id: Option<String>,
+        version: String,
+    ) -> Result<Settings, String> {
+        if !valid_version_str(&version) {
+            return Err("Invalid version to dismiss.".into());
+        }
+        let kind = target_type.to_owned();
+        self.update(move |settings| {
+            match kind.as_str() {
+                "app" => {
+                    settings.package_updates.dismissed_app_version = Some(version);
+                }
+                "module" => {
+                    let id = module_id.ok_or("Missing moduleId for module update dismissal.")?;
+                    settings
+                        .package_updates
+                        .dismissed_module_versions
+                        .insert(id, version);
+                }
+                _ => return Err("Unsupported dismiss target type.".into()),
+            }
+            Ok(())
+        })
+    }
+
+    pub fn clear_dismissed_updates(&self) -> Result<Settings, String> {
+        self.update(|settings| {
+            settings.package_updates.dismissed_app_version = None;
+            settings.package_updates.dismissed_module_versions.clear();
             Ok(())
         })
     }
@@ -877,6 +1212,68 @@ mod tests {
         assert!(store.add_package_scan_dir("relative/path".into()).is_err());
         let removed = store.remove_package_scan_dir(dir_text).unwrap();
         assert!(removed.package_updates.scan_directories.is_empty());
+
+        // New remote catalog fields default safely on legacy settings files
+        assert!(loaded.package_updates.remote_check_enabled);
+        assert_eq!(loaded.package_updates.check_interval_hours, 6);
+        assert!(loaded.package_updates.sources.is_empty());
+
+        let (gh_kind, gh_url, gh_name) = parse_remote_source_input("github:alice/my-plugin").unwrap();
+        assert_eq!(gh_kind, RemoteSourceKind::GithubRepo);
+        assert_eq!(gh_url, "https://github.com/alice/my-plugin");
+        assert_eq!(gh_name, "alice/my-plugin");
+
+        let (gh_kind2, gh_url2, _) =
+            parse_remote_source_input("https://github.com/alice/my-plugin/releases").unwrap();
+        assert_eq!(gh_kind2, RemoteSourceKind::GithubRepo);
+        assert_eq!(gh_url2, "https://github.com/alice/my-plugin");
+
+        assert!(parse_remote_source_input("http://example.com/catalog.json").is_err());
+        assert!(parse_remote_source_input("https://user:pass@example.com/catalog.json").is_err());
+        let (local_kind, _, _) =
+            parse_remote_source_input("http://127.0.0.1:8080/catalog.json").unwrap();
+        assert_eq!(local_kind, RemoteSourceKind::Catalog);
+
+        let updated = store
+            .save_remote_updates(false, 24, true, Some("https://mirror.example/catalog.json".into()))
+            .unwrap();
+        assert!(!updated.package_updates.remote_check_enabled);
+        assert_eq!(updated.package_updates.check_interval_hours, 24);
+        assert!(updated.package_updates.include_prerelease);
+
+        let with_src = store
+            .add_remote_source(RemotePluginSource {
+                id: "personal-1".into(),
+                name: "Alice".into(),
+                kind: RemoteSourceKind::GithubRepo,
+                url: "https://github.com/alice/my-plugin".into(),
+                enabled: true,
+            })
+            .unwrap();
+        assert_eq!(with_src.package_updates.sources.len(), 1);
+        assert!(store
+            .add_remote_source(RemotePluginSource {
+                id: "personal-2".into(),
+                name: "Dup".into(),
+                kind: RemoteSourceKind::GithubRepo,
+                url: "https://github.com/alice/my-plugin/".into(),
+                enabled: true,
+            })
+            .is_err());
+
+        let dismissed = store
+            .dismiss_update("module", Some("t3-code".into()), "0.4.0".into())
+            .unwrap();
+        assert_eq!(
+            dismissed
+                .package_updates
+                .dismissed_module_versions
+                .get("t3-code")
+                .map(String::as_str),
+            Some("0.4.0")
+        );
+        let cleared = store.clear_dismissed_updates().unwrap();
+        assert!(cleared.package_updates.dismissed_module_versions.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }

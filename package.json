@@ -1,6 +1,6 @@
 {
   "name": "opendesk",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "A local desktop workbench framework; business modules are added explicitly.",
@@ -36,6 +36,8 @@
     "plugin:new": "node scripts/new-plugin.mjs",
     "plugin:ops": "node scripts/plugin-ops.mjs",
     "release:stage": "node scripts/release-artifacts.mjs",
+    "catalog:build": "node scripts/catalog.mjs build",
+    "catalog:verify": "node scripts/catalog.mjs verify",
     "build": "node scripts/desktop.mjs build",
     "desktop:check": "node scripts/desktop.mjs check",
     "desktop:test": "node scripts/desktop.mjs test",

@@ -71,7 +71,17 @@ describe('host adapter boundary', () => {
       stageVisual: 'orbit',
       closeToTray: true,
       personalization: clonePersonalization(),
-      packageUpdates: { autoPrompt: true, scanDirectories: [] },
+      packageUpdates: {
+        autoPrompt: true,
+        scanDirectories: [],
+        remoteCheckEnabled: true,
+        checkIntervalHours: 6,
+        officialCatalogUrl: null,
+        includePrerelease: false,
+        sources: [],
+        dismissedAppVersion: null,
+        dismissedModuleVersions: {},
+      },
     });
   });
   it.each<UIStyle>(['lumen'])('passes the %s style and color theme unchanged through settings IPC', async (uiStyle) => {

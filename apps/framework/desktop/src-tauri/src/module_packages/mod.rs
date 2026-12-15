@@ -1,4 +1,5 @@
-//! Independently versioned local module packages. No remote downloads or generic execution API.
+//! Independently versioned module packages with local scanning and opt-out static catalog updates.
+pub mod catalog;
 mod tools;
 mod companion;
 pub use tools::{PreparedModuleOpen, PreparedToolCall, ToolIdentity};
@@ -158,6 +159,7 @@ impl Drop for ShutdownAttempt<'_> {
 pub struct ModuleManager {
     ai_config: PathBuf,
     store: Arc<Mutex<Store>>,
+    catalog_mgr: catalog::CatalogManager,
     scan_cache: Mutex<HashMap<String, scanner::ScannedCandidate>>,
     cells: Mutex<HashMap<String, Arc<Cell>>>,
     tokens: Mutex<HashMap<String, (String, String)>>,
@@ -174,10 +176,12 @@ impl ModuleManager {
         diagnostics: Arc<Diagnostics>,
     ) -> Result<Self, String> {
         let ai_config = crate::worker::ai_config_dir(&data_root);
+        let catalog_mgr = catalog::CatalogManager::new(data_root.clone());
         let store = Store::new(data_root, &bundled_root)?;
         Ok(Self {
             ai_config,
             store: Arc::new(Mutex::new(store)),
+            catalog_mgr,
             scan_cache: Mutex::new(HashMap::new()),
             cells: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
@@ -311,7 +315,7 @@ impl ModuleManager {
                 let schema_error = state.data_schemas.get(&id)
                     .filter(|schema| **schema != item.manifest.data_schema)
                     .map(|schema| format!("MODULE_DATA_SCHEMA_INCOMPATIBLE: package requires dataSchema={}; existing module data uses dataSchema={schema}. This host requires identical schemas and does not migrate data.", item.manifest.data_schema));
-                json!({"version":item.manifest.version,"digest":item.digest,"webApp":item.manifest.web_app,"source":item.source,"sourceCommit":item.manifest.source.commit,"sourceDirty":item.manifest.source.dirty,"sourceRepository":item.manifest.source.repository,"compatible":schema_error.is_none(),"error":schema_error})
+                json!({"version":item.manifest.version,"digest":item.digest,"webApp":item.manifest.web_app,"source":item.source,"originSourceId":item.origin_source_id,"sourceCommit":item.manifest.source.commit,"sourceDirty":item.manifest.source.dirty,"sourceRepository":item.manifest.source.repository,"compatible":schema_error.is_none(),"error":schema_error})
             }).collect::<Vec<_>>();
             modules.push(json!({"id":id,"label":label,"enabled":enabled,"selectedVersion":selection.map(|s| &s.version),"selectedDigest":selection.map(|s| &s.digest),"uiRevision":ui_revision,"state":runtime_state,"error":error,"lastError":last_error,"versions":version_entries}));
         }
@@ -377,6 +381,102 @@ impl ModuleManager {
             ),
         );
         serde_json::to_value(report).map_err(|e| e.to_string())
+    }
+    pub async fn catalog_check_updates(
+        &self,
+        settings: &crate::settings::PackageUpdateSettings,
+        host_version: &str,
+        force: bool,
+    ) -> Result<Value, String> {
+        self.ensure_running()?;
+        let report = self
+            .catalog_mgr
+            .check_updates(&self.store, settings, host_version, force)
+            .await?;
+        self.diagnostics.record(
+            "info",
+            "catalog.check_updates",
+            &format!(
+                "force={force} fromCache={} sources={} moduleUpdates={} appUpdate={}",
+                report.from_cache,
+                report.sources.len(),
+                report.available_updates.len(),
+                report.app_update.as_ref().is_some_and(|a| a.has_update)
+            ),
+        );
+        serde_json::to_value(report).map_err(|e| e.to_string())
+    }
+    pub async fn catalog_probe_source(&self, raw_url: &str) -> Result<Value, String> {
+        self.ensure_running()?;
+        let res = self.catalog_mgr.probe_source(raw_url).await?;
+        serde_json::to_value(res).map_err(|e| e.to_string())
+    }
+    pub fn catalog_remove_source_cache(&self, source_id: &str) {
+        self.catalog_mgr.remove_source_cache(source_id);
+    }
+    pub fn catalog_cancel_download(&self, download_id: &str) -> bool {
+        self.catalog_mgr.cancel_download(download_id)
+    }
+    pub async fn catalog_download_module<F>(
+        &self,
+        download_id: String,
+        source_id: &str,
+        module_id: &str,
+        version: &str,
+        allow_source_override: bool,
+        on_progress: F,
+    ) -> Result<Value, String>
+    where
+        F: FnMut(catalog::DownloadProgressEvent),
+    {
+        self.ensure_running()?;
+        let receipt = self
+            .catalog_mgr
+            .download_module(
+                download_id,
+                source_id,
+                module_id,
+                version,
+                allow_source_override,
+                &self.store,
+                on_progress,
+            )
+            .await?;
+        self.diagnostics.record(
+            "info",
+            "catalog.download_module",
+            &format!(
+                "sourceId={source_id} moduleId={module_id} version={version} status={}",
+                receipt.status
+            ),
+        );
+        let catalog = self.catalog().await?;
+        Ok(json!({ "catalog": catalog, "receipt": receipt }))
+    }
+    pub async fn catalog_download_app_asset<F>(
+        &self,
+        download_id: String,
+        version: &str,
+        asset_kind: &str,
+        on_progress: F,
+    ) -> Result<Value, String>
+    where
+        F: FnMut(catalog::DownloadProgressEvent),
+    {
+        self.ensure_running()?;
+        let res = self
+            .catalog_mgr
+            .download_app_asset(download_id, version, asset_kind, on_progress)
+            .await?;
+        self.diagnostics.record(
+            "info",
+            "catalog.download_app_asset",
+            &format!("version={version} kind={asset_kind} bytes={}", res.bytes),
+        );
+        serde_json::to_value(res).map_err(|e| e.to_string())
+    }
+    pub fn catalog_verify_revealable_app_asset(&self, path: &str) -> Result<PathBuf, String> {
+        self.catalog_mgr.verify_revealable_app_asset(path)
     }
     pub async fn install_candidates(&self, candidate_ids: Vec<String>) -> Result<Value, String> {
         self.ensure_running()?;

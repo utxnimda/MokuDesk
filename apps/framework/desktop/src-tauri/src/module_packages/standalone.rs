@@ -152,7 +152,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         files.insert("worker/entry.exe".into(), format!("{:x}", Sha256::digest(b"synthetic executable")));
         let manifest = serde_json::from_value(serde_json::json!({"schemaVersion":1,"id":"cache-fixture","label":"Fixture","version":"1.0.0","hostApi":2,"webApp":true,"target":"windows-x64","frontend":"frontend/index.html","worker":"worker/entry.exe","methods":[],"dataSchema":1,"source":{"commit":null,"dirty":true}})).unwrap();
-        let installed = Installed { manifest, digest: "a".repeat(64), source:"imported".into(), files };
+        let installed = Installed { manifest, digest: "a".repeat(64), source:"imported".into(), origin_source_id: None, files };
         let path = prepare_code_at(&installed, &source, &cache).unwrap();
         assert_eq!(prepare_code_at(&installed, &source, &cache).unwrap(), path);
         fs::write(path.join("worker/entry.exe"), b"tampered").unwrap();

@@ -3,10 +3,16 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import frameworkDefaults from '../../../../../config/framework/defaults.json';
 import type {
+  AppAssetDownloadResult,
+  CatalogCheckReport,
+  CatalogDownloadModuleResponse,
+  DownloadProgressEvent,
   InstallCandidatesResponse,
   PackageCatalog,
   PackageInstance,
   PackageUpdatesScan,
+  ProbeSourceResult,
+  RemotePluginSource,
   SwitchVersionsResponse,
   SwitchVersionTarget,
 } from './packages';
@@ -26,6 +32,29 @@ export type { StageVisual } from './stage-visuals';
 export interface PackageUpdateSettings {
   autoPrompt: boolean;
   scanDirectories: string[];
+  remoteCheckEnabled?: boolean;
+  checkIntervalHours?: number;
+  officialCatalogUrl?: string | null;
+  includePrerelease?: boolean;
+  sources?: RemotePluginSource[];
+  dismissedAppVersion?: string | null;
+  dismissedModuleVersions?: Record<string, string>;
+}
+
+export function clonePackageUpdateSettings(
+  value?: Partial<PackageUpdateSettings> | null,
+): Required<PackageUpdateSettings> {
+  return {
+    autoPrompt: value?.autoPrompt ?? true,
+    scanDirectories: [...(value?.scanDirectories ?? [])],
+    remoteCheckEnabled: value?.remoteCheckEnabled ?? true,
+    checkIntervalHours: value?.checkIntervalHours ?? 6,
+    officialCatalogUrl: value?.officialCatalogUrl ?? null,
+    includePrerelease: value?.includePrerelease ?? false,
+    sources: (value?.sources ?? []).map((src) => ({ ...src })),
+    dismissedAppVersion: value?.dismissedAppVersion ?? null,
+    dismissedModuleVersions: { ...(value?.dismissedModuleVersions ?? {}) },
+  };
 }
 
 export interface Settings {
@@ -73,8 +102,37 @@ export interface HostAdapter {
   saveSettings(settings: Settings): Promise<Settings>;
   saveAppearance(settings: Settings): Promise<Settings>;
   savePackageUpdates(autoPrompt: boolean): Promise<Settings>;
+  saveRemoteUpdates?(options: {
+    remoteCheckEnabled: boolean;
+    checkIntervalHours: number;
+    includePrerelease: boolean;
+    officialCatalogUrl: string | null;
+  }): Promise<Settings>;
   addPackageScanDir(): Promise<Settings>;
   removePackageScanDir(path: string): Promise<Settings>;
+  checkCatalogUpdates?(force?: boolean): Promise<CatalogCheckReport>;
+  probeCatalogSource?(url: string): Promise<ProbeSourceResult>;
+  addCatalogSource?(url: string, name?: string | null): Promise<Settings>;
+  removeCatalogSource?(sourceId: string): Promise<Settings>;
+  toggleCatalogSource?(sourceId: string, enabled: boolean): Promise<Settings>;
+  dismissCatalogUpdate?(targetType: 'app' | 'module', version: string, moduleId?: string | null): Promise<Settings>;
+  clearDismissedUpdates?(): Promise<Settings>;
+  downloadCatalogModule?(options: {
+    downloadId: string;
+    sourceId: string;
+    moduleId: string;
+    version: string;
+    allowSourceOverride?: boolean;
+  }): Promise<CatalogDownloadModuleResponse>;
+  downloadCatalogAppAsset?(options: {
+    downloadId: string;
+    version: string;
+    assetKind: 'setup' | 'portable';
+  }): Promise<AppAssetDownloadResult>;
+  cancelCatalogDownload?(downloadId: string): Promise<boolean>;
+  revealCatalogAppAsset?(path: string): Promise<void>;
+  openCatalogExternal?(url: string): Promise<void>;
+  subscribeCatalogDownloadProgress?(callback: (event: DownloadProgressEvent) => void): Promise<() => void>;
   selectCompanion(modelId: string | null): Promise<Settings>;
   configureCompanion?(config: CompanionStageConfig): Promise<Settings>;
   listCustomCompanions?(): Promise<CompanionModel[]>;
@@ -155,8 +213,42 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     saveAppearance: ({ theme, uiStyle, frostedGlass = false, stageVisual = 'orbit', closeToTray }) =>
       request('settings_save_appearance', { theme, uiStyle, frostedGlass, stageVisual, closeToTray }),
     savePackageUpdates: (autoPrompt) => request('settings_save_package_updates', { autoPrompt }),
+    saveRemoteUpdates: ({ remoteCheckEnabled, checkIntervalHours, includePrerelease, officialCatalogUrl }) =>
+      request('settings_save_remote_updates', {
+        remoteCheckEnabled,
+        checkIntervalHours,
+        includePrerelease,
+        officialCatalogUrl,
+      }),
     addPackageScanDir: () => request('modules_add_scan_dir'),
     removePackageScanDir: (path) => request('modules_remove_scan_dir', { path }),
+    checkCatalogUpdates: (force = false) => request('catalog_check_updates', { force }),
+    probeCatalogSource: (url) => request('catalog_probe_source', { url }),
+    addCatalogSource: (url, name = null) => request('catalog_add_source', { url, name }),
+    removeCatalogSource: (sourceId) => request('catalog_remove_source', { sourceId }),
+    toggleCatalogSource: (sourceId, enabled) => request('catalog_toggle_source', { sourceId, enabled }),
+    dismissCatalogUpdate: (targetType, version, moduleId = null) =>
+      request('catalog_dismiss_update', { targetType, moduleId, version }),
+    clearDismissedUpdates: () => request('catalog_clear_dismissed'),
+    downloadCatalogModule: ({ downloadId, sourceId, moduleId, version, allowSourceOverride = false }) =>
+      request('catalog_download_module', {
+        downloadId,
+        sourceId,
+        moduleId,
+        version,
+        allowSourceOverride,
+      }),
+    downloadCatalogAppAsset: ({ downloadId, version, assetKind }) =>
+      request('catalog_download_app_asset', { downloadId, version, assetKind }),
+    cancelCatalogDownload: (downloadId) => request('catalog_cancel_download', { downloadId }),
+    revealCatalogAppAsset: (path) => request('catalog_reveal_app_asset', { path }),
+    openCatalogExternal: (url) => request('catalog_open_external', { url }),
+    subscribeCatalogDownloadProgress: (callback) =>
+      events
+        ? events('catalog-download-progress', (payload) => {
+            if (payload && typeof payload === 'object') callback(payload as DownloadProgressEvent);
+          })
+        : Promise.resolve(() => {}),
     selectCompanion: (modelId) => request('companion_select', { modelId }),
     configureCompanion: (config) => request('companion_configure', { config }),
     listCustomCompanions: () => request('companion_list_custom'),

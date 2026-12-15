@@ -1,0 +1,58 @@
+name: Publish Plugin Catalog
+
+on:
+  release:
+    types: [published, edited, deleted, released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-catalog
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.14.1'
+      - name: Build and verify official catalog.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/catalog.mjs build \
+            --repo "${{ github.repository }}" \
+            --out _catalog_site/catalog.json \
+            --html _catalog_site/index.html
+          node scripts/catalog.mjs verify _catalog_site/catalog.json
+          touch _catalog_site/.nojekyll
+      - name: Publish static catalog to gh-pages
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TMP_DIR="$(mktemp -d)"
+          cp -r _catalog_site/. "$TMP_DIR/"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages --depth=1
+            git checkout -B gh-pages origin/gh-pages
+            find . -maxdepth 1 ! -name '.git' ! -name '.' ! -name '..' -exec rm -rf {} +
+          else
+            git checkout --orphan gh-pages
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp -r "$TMP_DIR/." .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Catalog unchanged; nothing to push."
+          else
+            git commit -m "chore(catalog): publish official MokuDesk plugin catalog"
+            git push origin gh-pages
+          fi

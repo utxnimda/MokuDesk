@@ -74,6 +74,8 @@ pub struct Installed {
     pub manifest: Manifest,
     pub digest: String,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_source_id: Option<String>,
     pub files: BTreeMap<String, String>,
 }
 
@@ -163,7 +165,7 @@ fn valid_version(value: &str) -> bool {
                 && part.bytes().all(|b| b.is_ascii_digit())
         })
 }
-fn valid_digest(value: &str) -> bool {
+pub(super) fn valid_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -558,6 +560,17 @@ impl Store {
         origin: &str,
         expected: Option<&str>,
     ) -> Result<Receipt, String> {
+        self.import_package_with_origin(path, origin, expected, None, None)
+    }
+
+    pub fn import_package_with_origin(
+        &mut self,
+        path: &Path,
+        origin: &str,
+        expected: Option<&str>,
+        expected_identity: Option<(&str, &str)>,
+        origin_source_id: Option<String>,
+    ) -> Result<Receipt, String> {
         if !local_absolute_file(path) || !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
             return Err("PACKAGE_SOURCE_INVALID: select a local package file".into());
         }
@@ -609,6 +622,14 @@ impl Store {
             receipt.module_id = Some(manifest.id.clone());
             receipt.version = Some(manifest.version.clone());
             manifest.validate()?;
+            if let Some((exp_id, exp_ver)) = expected_identity {
+                if manifest.id != exp_id || manifest.version != exp_ver {
+                    return Err(format!(
+                        "PACKAGE_IDENTITY_MISMATCH: expected {exp_id}@{exp_ver}, archive declared {}@{}",
+                        manifest.id, manifest.version
+                    ));
+                }
+            }
             if let Some(existing) = self.state.versions.iter().find(|item| {
                 item.manifest.id == manifest.id && item.manifest.version == manifest.version
             }) {
@@ -625,6 +646,7 @@ impl Store {
                 manifest,
                 digest,
                 source: origin.into(),
+                origin_source_id,
                 files,
             };
             let destination = self.path(&installed);

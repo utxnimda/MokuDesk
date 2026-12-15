@@ -10,12 +10,14 @@ import PackagesPage from './components/PackagesPage.vue';
 import PackageUpdatesDialog from './components/PackageUpdatesDialog.vue';
 import VersionPage from './components/VersionPage.vue';
 import { buildVersion } from './core/release';
-import { DEFAULT_SETTINGS, errorMessage, host as desktopHost, type HostAdapter, type HostInfo, type Settings, type StageVisual, type Theme, type UIStyle } from './core/host';
+import { clonePackageUpdateSettings, DEFAULT_SETTINGS, errorMessage, host as desktopHost, type HostAdapter, type HostInfo, type Settings, type StageVisual, type Theme, type UIStyle } from './core/host';
 import {
   EMPTY_CATALOG,
   canOpenPackage,
   deriveSwitchCandidates,
   packageKey,
+  type CatalogCheckReport,
+  type DownloadProgressEvent,
   type InstallCandidate,
   type InstallCandidateResult,
   type PackageCatalog,
@@ -39,14 +41,12 @@ const props = defineProps<{ adapter?: HostAdapter; companions?: CompanionCatalog
 const host = props.adapter ?? desktopHost;
 const currentPage = ref('workspace');
 const settingsInitialSection = ref<string>('style');
+const packagesInitialTab = ref<'installed' | 'library'>('installed');
 const info = ref<HostInfo | null>(null);
 const settings = ref<Settings>({
   ...DEFAULT_SETTINGS,
   personalization: clonePersonalization(DEFAULT_SETTINGS.personalization),
-  packageUpdates: {
-    autoPrompt: DEFAULT_SETTINGS.packageUpdates.autoPrompt,
-    scanDirectories: [...DEFAULT_SETTINGS.packageUpdates.scanDirectories],
-  },
+  packageUpdates: clonePackageUpdateSettings(DEFAULT_SETTINGS.packageUpdates),
 });
 const theme = ref<Theme>('system');
 const uiStyle = ref<UIStyle>(DEFAULT_SETTINGS.uiStyle);
@@ -87,6 +87,11 @@ const catalog = ref<PackageCatalog>(EMPTY_CATALOG);
 const catalogLoading = ref(false);
 const scanReport = ref<PackageUpdatesScan | null>(null);
 const scanningUpdates = ref(false);
+const remoteReport = ref<CatalogCheckReport | null>(null);
+const checkingRemoteUpdates = ref(false);
+const downloadProgress = ref<Record<string, DownloadProgressEvent>>({});
+let remoteStartupTimer: ReturnType<typeof setTimeout> | null = null;
+let remoteIntervalTimer: ReturnType<typeof setInterval> | null = null;
 const updateNotice = ref('');
 const updateDialogOpen = ref(false);
 const updateDialogMode = ref<'install' | 'switch'>('install');
@@ -128,8 +133,23 @@ function onWindowFocus() {
   void runUpdateScan(false);
 }
 window.addEventListener('focus', onWindowFocus);
+const pendingRemoteModuleUpdates = computed(() =>
+  (remoteReport.value?.availableUpdates ?? []).filter((u) => !u.dismissed).length,
+);
+const pendingPackagesBadge = computed(() => {
+  const localNew = (scanReport.value?.installCandidates ?? []).filter((c) => c.compatible).length;
+  const switchable = deriveSwitchCandidates(catalog.value).filter((c) => c.recommended).length;
+  return pendingRemoteModuleUpdates.value + localNew + switchable;
+});
+const pendingAppUpdate = computed(() => {
+  const app = remoteReport.value?.appUpdate;
+  return app && app.hasUpdate && !app.dismissed ? app : null;
+});
+
 onUnmounted(() => {
   unmounted = true;
+  if (remoteStartupTimer) clearTimeout(remoteStartupTimer);
+  if (remoteIntervalTimer) clearInterval(remoteIntervalTimer);
   petPortraits?.dispose();
   settingsRequest++;
   systemTheme.removeEventListener('change', applyTheme);
@@ -191,10 +211,7 @@ function updateSettings(value: Settings) {
       frostedGlass: value.frostedGlass ?? false,
       stageVisual: value.stageVisual ?? 'orbit',
       personalization: clonePersonalization(value.personalization),
-      packageUpdates: {
-        autoPrompt: value.packageUpdates?.autoPrompt ?? true,
-        scanDirectories: [...(value.packageUpdates?.scanDirectories ?? [])],
-      },
+      packageUpdates: clonePackageUpdateSettings(value.packageUpdates),
     };
     if (!preserveTheme) theme.value = value.theme;
     if (!preserveStyle) uiStyle.value = value.uiStyle;
@@ -419,12 +436,44 @@ function handleManualImported(moduleIds: string[]) {
     openSwitchPrompt(moduleIds, false);
   }
 }
+async function checkRemoteUpdates(force: boolean) {
+  if (!host.available || !host.checkCatalogUpdates || checkingRemoteUpdates.value) return;
+  if (!force && (info.value?.moduleSmoke || !settingsReady.value || settings.value.packageUpdates?.remoteCheckEnabled === false)) {
+    return;
+  }
+  checkingRemoteUpdates.value = true;
+  try {
+    const report = await host.checkCatalogUpdates(force);
+    if (!unmounted) remoteReport.value = report;
+  } catch (error) {
+    if (force) packageError.value = `插件库更新检查失败：${errorMessage(error)}`;
+  } finally {
+    checkingRemoteUpdates.value = false;
+  }
+}
+async function dismissAppBanner() {
+  const app = pendingAppUpdate.value;
+  if (!app || !host.dismissCatalogUpdate) return;
+  try {
+    const saved = await host.dismissCatalogUpdate('app', app.latestVersion, null);
+    updateSettings(saved);
+    void checkRemoteUpdates(false);
+  } catch { /* ignore */ }
+}
+function openPluginLibrary() {
+  packagesInitialTab.value = 'library';
+  navigate('packages');
+  if (!remoteReport.value && settings.value.packageUpdates?.remoteCheckEnabled !== false) {
+    void checkRemoteUpdates(false);
+  }
+}
 function openUpdateSettings() {
   settingsInitialSection.value = 'updates';
   navigate('settings');
 }
 function navigate(page: string) {
   if (page !== 'settings') settingsInitialSection.value = 'style';
+  if (page !== 'packages') packagesInitialTab.value = 'installed';
   if (currentPage.value === 'settings' && page !== 'settings' && host.available) {
     theme.value = settings.value.theme;
     uiStyle.value = settings.value.uiStyle;
@@ -479,6 +528,21 @@ onMounted(async () => {
         if (unmounted) dispose(); else unsubscribe.push(dispose);
       } catch (error) { companionError.value = '自定义桌宠订阅失败：' + errorMessage(error); }
     }
+    if (host.subscribeCatalogDownloadProgress) {
+      try {
+        const dispose = await host.subscribeCatalogDownloadProgress((ev) => {
+          if (unmounted) return;
+          if (ev.phase === 'done' || ev.phase === 'cancelled' || ev.phase === 'failed') {
+            const next = { ...downloadProgress.value };
+            delete next[ev.downloadId];
+            downloadProgress.value = next;
+          } else {
+            downloadProgress.value = { ...downloadProgress.value, [ev.downloadId]: ev };
+          }
+        });
+        if (unmounted) dispose(); else unsubscribe.push(dispose);
+      } catch { /* non-fatal progress event subscription */ }
+    }
     await refreshCustomCompanions();
   }
   await loadDesktopState();
@@ -503,6 +567,17 @@ onMounted(async () => {
     catch (error) { infoError.value = `前端就绪通知失败：${errorMessage(error)}`; }
     if (!info.value?.moduleSmoke && settingsReady.value && settings.value.packageUpdates?.autoPrompt) {
       void runUpdateScan(false);
+    }
+    if (!info.value?.moduleSmoke && settingsReady.value && settings.value.packageUpdates?.remoteCheckEnabled !== false) {
+      // Delay initial static catalog check by 10s so startup stays instant; respects host 6h ETag cache.
+      remoteStartupTimer = setTimeout(() => {
+        if (!unmounted) void checkRemoteUpdates(false);
+      }, 10_000);
+      remoteIntervalTimer = setInterval(() => {
+        if (!unmounted && settings.value.packageUpdates?.remoteCheckEnabled !== false && (settings.value.packageUpdates?.checkIntervalHours ?? 6) > 0) {
+          void checkRemoteUpdates(false);
+        }
+      }, 30 * 60 * 1000);
     }
   }
 });
@@ -608,7 +683,7 @@ function onShellPointerMove(event: PointerEvent) {
       <button v-if="isTopBarStyle && navCanScrollLeft" class="nav-scroll-arrow is-left" aria-label="向左滚动导航" @click="scrollTopNav(-1)"><ChevronLeft :size="15" /></button>
       <div ref="navScrollRef" class="sidebar-scroll" @scroll="syncNavOverflow" @wheel="onTopNavWheel">
       <div class="navigation-label">工作空间</div>
-      <nav class="navigation" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" class="nav-item" :class="{ active: currentPage === item.id }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)"><component :is="item.icon" :size="18" :stroke-width="1.65" /><span>{{ item.label }}</span><ChevronRight v-if="currentPage === item.id" :size="14" class="nav-arrow" /></button></nav>
+      <nav class="navigation" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" class="nav-item" :class="{ active: currentPage === item.id }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)"><component :is="item.icon" :size="18" :stroke-width="1.65" /><span>{{ item.label }}</span><span v-if="item.id === 'packages' && pendingPackagesBadge > 0" class="nav-update-badge" :title="`${pendingPackagesBadge} 项可用更新`">{{ pendingPackagesBadge }}</span><span v-else-if="item.id === 'version' && pendingAppUpdate" class="nav-update-dot" :title="`发现 MokuDesk v${pendingAppUpdate.latestVersion}`"></span><ChevronRight v-if="currentPage === item.id" :size="14" class="nav-arrow" /></button></nav>
       <template v-if="modules.length"><div class="navigation-label module-nav-label">功能模块</div><nav class="navigation" aria-label="功能模块"><button v-for="module in modules" :key="module.id" class="nav-item" :class="{ active: currentPage === module.id }" :aria-current="currentPage === module.id ? 'page' : undefined" @click="navigate(module.id)"><Blocks :size="18" :stroke-width="1.65" /><span>{{ module.label }}</span></button></nav></template>
       </div>
       <button v-if="isTopBarStyle && navCanScrollRight" class="nav-scroll-arrow is-right" aria-label="向右滚动导航" @click="scrollTopNav(1)"><ChevronRight :size="15" /></button>
@@ -632,11 +707,21 @@ function onShellPointerMove(event: PointerEvent) {
         <div v-if="packageError" class="alert alert-error" role="alert"><strong>功能目录或实例操作失败</strong><span>{{ packageError }}</span><button class="button button-quiet button-small" :disabled="catalogLoading" @click="refreshCatalog">重新读取功能目录</button></div>
         <div v-if="runtimeError" class="alert alert-error" role="alert"><strong>功能运行记录</strong><span>{{ runtimeError }}</span><div class="button-row"><button class="button button-quiet button-small" @click="navigate('packages')">查看功能管理</button><button class="button button-quiet button-small" @click="runtimeError = ''">知道了</button></div></div>
         <div v-if="updateNotice" class="alert alert-success update-inline-banner" role="status"><span>{{ updateNotice }}</span><button class="button button-quiet button-small" @click="updateNotice = ''">知道了</button></div>
+        <div v-if="pendingAppUpdate && currentPage !== 'version' && !selectedModule && !isZenActive && settings.packageUpdates?.autoPrompt !== false" class="alert update-inline-banner" role="status">
+          <div>
+            <strong>发现 MokuDesk 新版本 v{{ pendingAppUpdate.latestVersion }}</strong>
+            <span>当前版本 v{{ pendingAppUpdate.currentVersion }}。前往「版本与更新」可查看更新日志并校验下载。</span>
+          </div>
+          <div class="button-row">
+            <button class="button button-primary button-small" @click="navigate('version')">查看新版本</button>
+            <button class="button button-quiet button-small" @click="dismissAppBanner">忽略此版本</button>
+          </div>
+        </div>
         <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :palette="resolvedTheme" :stage-visual="stageVisual" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :companion-opacity="personalization.pet.opacity" :zen="workspaceZen" @navigate="navigate" @toggle-zen="setWorkspaceZen($event)" @select-visual="selectWorkspaceVisual" />
         <DiagnosticsPage v-else-if="currentPage === 'diagnostics'" :host="host" :info="info" @refresh="refreshInfo" />
-        <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-frosted="previewFrosted" @preview-stage-visual="previewStageVisual" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" />
-        <VersionPage v-else-if="currentPage === 'version'" :host-version="info?.appVersion" />
-        <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" @changed="updateCatalog" @refresh="refreshCatalog" @open="navigate" @scan-updates="runUpdateScan(true)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
+        <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :checking-remote="checkingRemoteUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-frosted="previewFrosted" @preview-stage-visual="previewStageVisual" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" @check-remote-updates="checkRemoteUpdates($event)" @open-plugin-library="openPluginLibrary" />
+        <VersionPage v-else-if="currentPage === 'version'" :host-version="info?.appVersion" :host="host" :app-update="remoteReport?.appUpdate ?? null" :checking="checkingRemoteUpdates" :remote-enabled="settings.packageUpdates?.remoteCheckEnabled !== false" :downloads="downloadProgress" @check-updates="checkRemoteUpdates($event)" @settings-changed="updateSettings" />
+        <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" :remote-report="remoteReport" :checking-remote="checkingRemoteUpdates" :remote-enabled="settings.packageUpdates?.remoteCheckEnabled !== false" :downloads="downloadProgress" :initial-tab="packagesInitialTab" @changed="updateCatalog" @settings-changed="updateSettings" @refresh="refreshCatalog" @open="navigate" @scan-updates="runUpdateScan(true)" @check-remote-updates="checkRemoteUpdates($event)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
         <PackageFrame v-for="module in mountedModules" v-show="currentPage === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :frosted="frostedGlass" :stage-visual="stageVisual" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
         <footer v-if="!selectedModule && !isZenActive" class="main-footer"><span>MOKUDESK / PERSONAL TOOLKIT</span><span>清晰的边界 · 按需的能力</span></footer>
       </main>
@@ -667,4 +752,15 @@ button.sidebar-version:hover { color: var(--sidebar-strong-hover, #dbe8fb); }
 button.sidebar-version .version-number { color: var(--sidebar-version-number, #9baec8); }
 button.sidebar-version.has-changes .version-dot { background: var(--sidebar-dirty, #dfad6f); }
 button.sidebar-version.has-changes > span:nth-child(2) { color: var(--sidebar-dirty, #dfad6f); }
+.nav-update-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent, #fff); font-size: 10px; font-weight: 650;
+  margin-left: auto;
+}
+.nav-update-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow, var(--accent));
+  margin-left: auto;
+}
 </style>

@@ -21,6 +21,13 @@
   },
   "packageUpdates": {
     "autoPrompt": true,
-    "scanDirectories": []
+    "scanDirectories": [],
+    "remoteCheckEnabled": true,
+    "checkIntervalHours": 6,
+    "officialCatalogUrl": null,
+    "includePrerelease": false,
+    "sources": [],
+    "dismissedAppVersion": null,
+    "dismissedModuleVersions": {}
   }
 }

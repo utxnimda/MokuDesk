@@ -2,6 +2,13 @@
 
 <!-- Generated from config/version.json by scripts/version.mjs. Do not edit directly. -->
 
+## 1.7.0 — 2026-12-15
+
+新增官方静态插件库、双模式个人插件源与非静默版本自动检测，顺带支持 MokuDesk 宿主版本更新提醒与 SHA-256 校验下载。
+
+- **页签包与版本管理 0.4.0**（调整，`core.module-packages`）：新增官方插件库自动静态索引与个人链接源（支持静态 catalog.json 与 GitHub 仓库地址）、来源归属防劫持绑定、ETag 增量检测、实时进度可取消下载及四重安全核验，支持一键关闭回归纯离线。
+- **版本与更新追踪 0.2.0**（调整，`core.versioning`）：新增 MokuDesk 官方宿主版本自动检测、更新日志预览、SHA-256 校验下载安装包/便携包与忽略版本管理。
+
 ## 1.6.0 — 2026-12-15
 
 新增「暮霭柔暗」柔和深色主题，接入 T3 Code 开源多 Agent 控制面页签，增强桌宠气泡布局与虚拟伙伴封面预算控制。

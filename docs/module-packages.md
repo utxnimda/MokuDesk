@@ -1,6 +1,6 @@
 # 本地模块包契约（`.ndpkg`）
 
-MokuDesk 全部业务页签均遵循统一版本化 `.ndpkg` 契约，支持本地导入、多版本共存与安全切换（不包含在线市场或静默远程更新）。
+MokuDesk 全部业务页签均遵循统一版本化 `.ndpkg` 契约，支持本地导入、官方静态插件库、个人链接源、多版本共存与安全切换（仅做非静默版本检测，绝不后台静默下载或静默安装；可在设置中一键关闭联网检测退回纯离线模式）。
 
 ---
 
@@ -53,6 +53,11 @@ worker/_internal/...
   - 扫描 `module-packages/inbox`、应用 `packages` 目录及用户在「设置 → 包体与更新」登记的本地目录（最多 32 个）。
   - 仅提示比当前更高版本的兼容新包，执行安装时重新复核 SHA-256；篡改包体以 `PACKAGE_DIGEST_MISMATCH` 拒绝。
   - 安装与切换分步确认，用户可随时在设置中关闭自动弹窗提示。
+- **静态插件库（官方 / 个人源）与非静默版本检测**
+  - **官方源**：主仓库通过 `.github/workflows/publish-catalog.yml` 与 `scripts/catalog.mjs` 在发布 Release 后自动聚合宿主与 `config/distribution.json` 中的 `publicModules`，生成 `schemaVersion: 1` 的静态 `catalog.json` 并推送至 `gh-pages`（默认地址 `https://utxnimda.github.io/MokuDesk/catalog.json`，内置 `raw.githubusercontent.com` 回退，并支持设置自定义镜像 URL）。
+  - **个人源**：在「功能管理 → 插件库」支持通过两种链接添加：标准静态 `catalog.json`（仅允许 `https://`，本机调试允许 `127.0.0.1`/`localhost`）或 GitHub 仓库地址（如 `https://github.com/owner/repo` / `github:owner/repo`，自动解析 Releases 中的 `.ndpkg` 与 `SHA256SUMS.txt`/`manifest.json`）。
+  - **来源归属绑定（Source Pinning）**：已安装的包记录 `originSourceId`，防止个人源中同名模块 ID 自动向官方已装模块推送更新；不同源在 UI 中独立浏览，不混排。
+  - **检测与校验边界**：默认开启（启动 10 秒后延迟检查 + 默认 6 小时 TTL 缓存 + `If-None-Match` ETag 条件请求），并顺带检测 MokuDesk 宿主新版本；发现更新仅展示徽章与非侵入提醒（支持「忽略此版本」）。仅当用户显式点击下载后，由 Rust 宿主执行可取消的流式下载，并强制核验字节上限、SHA-256、ZIP 安全边界与包内 `manifest.id/version` 身份一致性后才原子入库。可在「设置 → 包体与更新」随时关闭联网检测退回纯离线模式。
 
 ---
 
