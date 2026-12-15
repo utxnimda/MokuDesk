@@ -59,11 +59,21 @@ const detailId = useId();
 const status = computed(() => frame.value.phase === 'failed' ? '资源加载失败' : frame.value.phase !== 'playing' && frame.value.action !== 'idle' && frame.value.action !== 'still' ? '正在准备动作' : actionLabel(frame.value.action));
 const interactionHint = computed(() => props.smart ? '点击聊天，拖动可移动' :
   primaryAction.value && allowAnimation.value ? `点击${actionLabel(primaryAction.value)}，可拖动` : '可拖动');
-const dimensions = computed(() => ({
-  '--pet-size': companionSize(props.size) + 'px',
-  '--pet-width': Math.max(props.smart ? 436 : 296, companionSize(props.size) + 80) + 'px',
-  '--pet-opacity': String(companionOpacity(props.opacity) / 100),
-}));
+const dimensions = computed(() => {
+  const op = companionOpacity(props.opacity);
+  const ratio = op / 100;
+  // Compensate mild vibrance & contrast loss when rendering semi-transparently over complex wallpapers/windows
+  const deficit = 1 - ratio;
+  const saturate = (1 + deficit * 0.24).toFixed(3);
+  const contrast = (1 + deficit * 0.08).toFixed(3);
+  return {
+    '--pet-size': companionSize(props.size) + 'px',
+    '--pet-width': Math.max(props.smart ? 436 : 296, companionSize(props.size) + 80) + 'px',
+    '--pet-opacity': String(ratio),
+    '--pet-saturate': saturate,
+    '--pet-contrast': contrast,
+  };
+});
 const greetings = ['我在这里，慢慢来。', '今天也给自己留一点空间。', '一起把小事做好。'];
 let greetingIndex = 0;
 let bubbleTimer: ReturnType<typeof setTimeout> | undefined;

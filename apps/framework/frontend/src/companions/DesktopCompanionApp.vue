@@ -139,7 +139,7 @@ onMounted(() => {
   window.addEventListener('resize', onWindowResize);
   if (rootRef.value && typeof MutationObserver !== 'undefined') {
     domObserver = new MutationObserver(() => { scheduleHitMaskSync(18); });
-    domObserver.observe(rootRef.value, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['src', 'data-action', 'data-playback-phase', 'data-mode', 'data-shape', 'data-side', 'data-layout', 'data-expanded'] });
+    domObserver.observe(rootRef.value, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['src', 'data-action', 'data-playback-phase', 'data-mode', 'data-shape', 'data-side', 'data-layout', 'data-expanded', 'data-frosted'] });
   }
   void connect();
 });

@@ -57,6 +57,14 @@ pub struct Preferences {
     bubble_style: Option<BubbleStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bubble_layout: Option<BubbleLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat_opacity: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat_frosted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel_width: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel_height: Option<u16>,
     interval_minutes: u8,
     levels: BTreeMap<String, String>,
 }
@@ -64,6 +72,9 @@ impl Preferences {
     fn validate(&self) -> Result<(), String> {
         if !(3..=60).contains(&self.bubble_seconds)
             || self.interval_minutes > 120
+            || self.chat_opacity.is_some_and(|v| !(35..=100).contains(&v))
+            || self.panel_width.is_some_and(|v| !(310..=920).contains(&v))
+            || self.panel_height.is_some_and(|v| !(260..=1200).contains(&v))
             || self.mute_until > 9_007_199_254_740_991
             || self.muted_sources.len() > 32
             || self
@@ -106,6 +117,27 @@ fn read_config(path: &Path) -> Result<Option<Saved>, String> {
     Ok(Some(saved))
 }
 
+#[derive(Clone, Debug)]
+struct PanelPrefs {
+    fullscreen: bool,
+    frosted: bool,
+    saved_size: Option<(u16, u16)>,
+}
+
+impl PanelPrefs {
+    fn from_saved(saved: &Saved) -> Self {
+        let saved_size = match (saved.settings.panel_width, saved.settings.panel_height) {
+            (Some(w), Some(h)) => Some((w, h)),
+            _ => None,
+        };
+        Self {
+            fullscreen: saved.settings.fullscreen,
+            frosted: saved.settings.chat_frosted.unwrap_or(false),
+            saved_size,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Active {
     config: Option<Saved>,
@@ -116,6 +148,7 @@ struct Active {
 #[derive(Default)]
 pub struct Runtime {
     active: AsyncMutex<Active>,
+    panel_prefs: Mutex<Option<PanelPrefs>>,
     wake: Notify,
     presentation: Mutex<Value>,
     panel_read: std::sync::atomic::AtomicBool,
@@ -123,6 +156,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    fn set_panel_prefs(&self, config: Option<&Saved>) {
+        if let Ok(mut guard) = self.panel_prefs.lock() {
+            *guard = config.map(PanelPrefs::from_saved);
+        }
+    }
     pub fn wake(&self) {
         self.wake.notify_one();
     }
@@ -147,14 +185,18 @@ impl Runtime {
             && current["panel"]["view"] == view
             && current["panel"]["snapshot"]["v"] == 1)
     }
-    // Serialize opening the panel with clearing an obsolete or disabled provider.
+    // Read panel display prefs without blocking on in-flight companion.snapshot / companion.send RPCs.
     pub async fn with_panel<T>(
         &self,
-        show: impl FnOnce(bool) -> Result<T, String>,
+        show: impl FnOnce(bool, bool, Option<(u16, u16)>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let active = self.active.lock().await;
-        let config = active.config.as_ref().ok_or(companion_panel::SUPPRESSED)?;
-        show(config.settings.fullscreen)
+        let prefs = self
+            .panel_prefs
+            .lock()
+            .map_err(|_| "COMPANION_STATE_LOCK")?
+            .clone()
+            .ok_or(companion_panel::SUPPRESSED)?;
+        show(prefs.fullscreen, prefs.frosted, prefs.saved_size)
     }
 }
 
@@ -231,6 +273,7 @@ pub async fn smart_request(
     let provider = manager.companion_provider(stored.as_ref().map(|s| s.provider.as_str()))?;
     let Some(provider) = provider else {
         if active.config.take().is_some() {
+            runtime.set_panel_prefs(None);
             active.topic = None;
             active.sources.clear();
             active.media.clear();
@@ -251,12 +294,14 @@ pub async fn smart_request(
                 return Err("COMPANION_PROVIDER_CHANGED".into());
             }
             settings.validate()?;
+            let frosted = settings.chat_frosted.unwrap_or(false);
             let config = Saved {
                 provider: provider.clone(),
                 schema_version: 1,
                 settings,
             };
             settings::write_config(&path, &config)?;
+            companion_panel::sync_backdrop(&app, frosted);
             saved = Some(config);
         }
         Request::Preview { provider: expected } => {
@@ -287,6 +332,8 @@ pub async fn smart_request(
             if message.to_string().len() > 32000 {
                 return Err("MESSAGE_TOO_LARGE".into());
             }
+            // Release active mutex before awaiting worker RPC so UI panel open / polling never stall.
+            drop(active);
             let result = manager
                 .companion_request(&provider, true, paused, "companion.send", message)
                 .await?;
@@ -297,6 +344,7 @@ pub async fn smart_request(
             if !active.sources.contains(&url) {
                 return Err("COMPANION_SOURCE_EXPIRED".into());
             }
+            drop(active);
             return manager
                 .companion_request(
                     &provider,
@@ -315,8 +363,10 @@ pub async fn smart_request(
         active.topic = None;
         active.sources.clear();
         active.media.clear();
+        runtime.set_panel_prefs(None);
         clear(&app, runtime)?;
     }
+    runtime.set_panel_prefs(next.as_ref());
     active.config = next;
     if active.config.is_some() {
         runtime.wake.notify_one();
@@ -337,15 +387,17 @@ pub fn start(app: tauri::AppHandle) {
             return;
         };
         while !state.exiting.load(Ordering::SeqCst) {
-            let mut active = runtime.active.lock().await;
-            let Some(config) = active.config.clone() else {
-                drop(active);
+            let (config, topic) = {
+                let active = runtime.active.lock().await;
+                (active.config.clone(), active.topic.clone())
+            };
+            let Some(config) = config else {
                 runtime.wake.notified().await;
                 continue;
             };
             let mut params =
                 json!({"tick":!state.companion_smoke && !state.module_smoke && !state.smoke_test});
-            if let Some(topic) = &active.topic {
+            if let Some(topic) = &topic {
                 params["topicId"] = json!(topic);
             }
             let result = manager
@@ -357,8 +409,13 @@ pub fn start(app: tauri::AppHandle) {
                     params,
                 )
                 .await;
+            let mut active = runtime.active.lock().await;
+            let still_same = active
+                .config
+                .as_ref()
+                .is_some_and(|c| c.provider == config.provider);
             let (update, delay) = match result {
-                Ok(snapshot) => {
+                Ok(snapshot) if still_same => {
                     active.media = media_ids(&snapshot);
                     active.sources = snapshot["events"]
                         .as_array()
@@ -385,8 +442,13 @@ pub fn start(app: tauri::AppHandle) {
                         }
                     }
                 }
+                Ok(_) => {
+                    drop(active);
+                    continue;
+                }
                 Err(e) if e == "COMPANION_PROVIDER_CHANGED" => {
                     active.config = None;
+                    runtime.set_panel_prefs(None);
                     active.topic = None;
                     active.sources.clear();
                     active.media.clear();
@@ -397,7 +459,9 @@ pub fn start(app: tauri::AppHandle) {
                 }
                 Err(e) => {
                     state.diagnostics.record("warn", "companion.snapshot", &e);
-                    active.media.clear();
+                    if still_same {
+                        active.media.clear();
+                    }
                     (json!({"error":e}), 15000)
                 }
             };
@@ -496,7 +560,7 @@ fn permits(surface: &str, action: &str) -> bool {
         ),
         "panel" => matches!(
             action,
-            "chat" | "feed" | "topic" | "send" | "read" | "source" | "pin" | "close" | "main"
+            "chat" | "feed" | "topic" | "send" | "read" | "source" | "pin" | "close" | "main" | "appearance"
         ),
         "menu" => matches!(
             action,
@@ -504,6 +568,39 @@ fn permits(surface: &str, action: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+fn valid_panel_appearance(action: &Value) -> bool {
+    let Some(fields) = action.as_object() else {
+        return false;
+    };
+    if !fields
+        .keys()
+        .all(|k| matches!(k.as_str(), "type" | "chatOpacity" | "chatFrosted" | "panelWidth" | "panelHeight"))
+    {
+        return false;
+    }
+    let opacity_ok = fields.get("chatOpacity").is_none_or(|v| {
+        v.as_u64()
+            .is_some_and(|n| (35..=100).contains(&n))
+    });
+    let frosted_ok = fields.get("chatFrosted").is_none_or(Value::is_boolean);
+    let width_ok = fields.get("panelWidth").is_none_or(|v| {
+        v.as_u64()
+            .is_some_and(|n| (310..=920).contains(&n))
+    });
+    let height_ok = fields.get("panelHeight").is_none_or(|v| {
+        v.as_u64()
+            .is_some_and(|n| (260..=1200).contains(&n))
+    });
+    opacity_ok
+        && frosted_ok
+        && width_ok
+        && height_ok
+        && (fields.contains_key("chatOpacity")
+            || fields.contains_key("chatFrosted")
+            || fields.contains_key("panelWidth")
+            || fields.contains_key("panelHeight"))
 }
 
 // A pet can forward text with a displayed event ID. Only the main controller can
@@ -635,6 +732,9 @@ pub async fn smart_surface(
                     return Err("请在桌宠可见时发送 1 至 4000 个字符。".into());
                 }
             }
+            if action["type"] == "appearance" && !valid_panel_appearance(&action) {
+                return Err("COMPANION_ACTION_NOT_ALLOWED".into());
+            }
             if key == "menu" {
                 let generation = action["generation"]
                     .as_u64()
@@ -707,10 +807,28 @@ mod tests {
             bubble_seconds: 8,
             bubble_style: None,
             bubble_layout: None,
+            chat_opacity: None,
+            chat_frosted: None,
+            panel_width: None,
+            panel_height: None,
             interval_minutes: 10,
             levels: KINDS.iter().map(|&k| (k.into(), "record".into())).collect(),
         };
         assert!(p.validate().is_ok());
+        assert!(permits("panel", "appearance"));
+        assert!(!permits("pet", "appearance"));
+        assert!(valid_panel_appearance(&json!({"type":"appearance","chatOpacity":72,"chatFrosted":true})));
+        assert!(!valid_panel_appearance(&json!({"type":"appearance","chatOpacity":20})));
+        assert!(!valid_panel_appearance(&json!({"type":"appearance","extra":1})));
+        p.chat_opacity = Some(34);
+        assert!(p.validate().is_err());
+        p.chat_opacity = Some(101);
+        assert!(p.validate().is_err());
+        p.chat_opacity = Some(72);
+        p.chat_frosted = Some(true);
+        assert!(p.validate().is_ok());
+        p.chat_opacity = None;
+        p.chat_frosted = None;
         let mut old = serde_json::to_value(&p).unwrap();
         assert!(old.get("bubbleStyle").is_none());
         assert!(old.get("bubbleLayout").is_none());

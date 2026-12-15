@@ -5,28 +5,34 @@ import ts from 'typescript';
 import * as Vue from 'vue';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import GeneralAISettings from '../../apps/framework/frontend/src/components/GeneralAISettings.vue';
+import LumenSelect from '../../apps/framework/frontend/src/components/LumenSelect.vue';
 import type { HostAdapter } from '../../apps/framework/frontend/src/core/host';
 
-beforeAll(() => {
-  vi.stubGlobal('Document', class {});
-  vi.stubGlobal('ShadowRoot', class {});
-  const filename = resolve('apps/framework/frontend/src/components/GeneralAISettings.vue');
+function attachClientRender(component: object, relPath: string, id: string) {
+  const filename = resolve(relPath);
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-  const bindings = compileScript(descriptor, { id: 'GeneralAISettings' }).bindings;
+  const bindings = compileScript(descriptor, { id }).bindings;
   const { code, errors } = compileTemplate({
     source: descriptor.template!.content,
     filename,
-    id: 'GeneralAISettings',
+    id,
     compilerOptions: { bindingMetadata: bindings, hoistStatic: false },
   });
   if (errors.length) throw new Error(errors.join('\n'));
   const js = ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const exports = {};
-  new Function('require', 'exports', js.outputText)((id: string) => {
-    if (id !== 'vue') throw new Error(id);
+  new Function('require', 'exports', js.outputText)((mod: string) => {
+    if (mod !== 'vue') throw new Error(mod);
     return Vue;
   }, exports);
-  Object.assign(GeneralAISettings, exports);
+  Object.assign(component, exports);
+}
+
+beforeAll(() => {
+  vi.stubGlobal('Document', class {});
+  vi.stubGlobal('ShadowRoot', class {});
+  attachClientRender(GeneralAISettings, 'apps/framework/frontend/src/components/GeneralAISettings.vue', 'GeneralAISettings');
+  attachClientRender(LumenSelect, 'apps/framework/frontend/src/components/LumenSelect.vue', 'LumenSelect');
 });
 
 class StubEl {
@@ -87,8 +93,16 @@ async function mountSettings(callWorker: (method: string, params: Record<string,
   return root;
 }
 
+function hasLabelAncestor(el: StubEl, prefix: string): boolean {
+  let cur = el.parent;
+  while (cur) {
+    if (cur.tag === 'label' && cur.label.startsWith(prefix)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
 const field = (root: StubEl, label: string) => root.nodes.find(el =>
-  (el.tag === 'input' || el.tag === 'select') && el.parent?.label.startsWith(label));
+  (el.tag === 'input' || el.tag === 'select') && hasLabelAncestor(el, label));
 const button = (root: StubEl, label: string) => root.nodes.find(el => el.tag === 'button' && el.label === label)!;
 const submit = (root: StubEl) => root.nodes.find(el => el.tag === 'form')!.submit();
 

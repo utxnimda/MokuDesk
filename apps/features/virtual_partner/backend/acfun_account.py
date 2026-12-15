@@ -255,17 +255,58 @@ def _detect_image_mime(raw: bytes) -> str | None:
     return None
 
 
-def fetch_acfun_cover_data_url(pic_url: object) -> str:
-    """Safely download an AcFun cover thumbnail as a data: URL for CSP-safe inline display."""
-    if not isinstance(pic_url, str):
-        return ''
-    url = pic_url.strip()
-    if url.startswith('//'):
-        url = 'https:' + url
-    if url.startswith('http://'):
-        url = 'https://' + url[7:]
-    if not url.startswith('https://') or len(url) > 1024 or any(c in url for c in '\r\n '):
-        return ''
+def _extract_acfun_cover_url(row: dict) -> str:
+    """Extract cover URL from AcFun video rank or article feed row (including nested coverImgInfo)."""
+    for key in ('coverUrl', 'videoCover'):
+        val = row.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    img_info = row.get('coverImgInfo')
+    if isinstance(img_info, dict):
+        thumb = img_info.get('thumbnailImageCdnUrl')
+        if isinstance(thumb, str) and thumb.strip():
+            return thumb.strip()
+        for sub_key in ('thumbnailImage', 'smallSharedImage', 'originImage'):
+            sub = img_info.get(sub_key)
+            if isinstance(sub, dict) and isinstance(sub.get('cdnUrls'), list):
+                for entry in sub['cdnUrls']:
+                    if isinstance(entry, dict) and isinstance(entry.get('url'), str) and entry['url'].strip():
+                        return entry['url'].strip()
+    cdn_urls = row.get('coverCdnUrls')
+    if isinstance(cdn_urls, list):
+        for entry in cdn_urls:
+            if isinstance(entry, dict) and isinstance(entry.get('url'), str) and entry['url'].strip():
+                return entry['url'].strip()
+    return ''
+
+
+_GENERIC_ACFUN_COVER_MARKERS = (
+    'SFRyjz5hd3-6FZJbu-UNNZjq-mEvAfi-YJnUJz.png',
+    'cover_4229a15d1a703b38a41aade7b02a828f.png',
+    'defaultAvatar',
+)
+
+
+def _is_generic_acfun_cover(url: str) -> bool:
+    if not url:
+        return True
+    return any(marker in url for marker in _GENERIC_ACFUN_COVER_MARKERS)
+
+
+def _acfun_cover_candidates(url: str, host: str) -> list[str]:
+    """Prefer WebP/JPEG CDN-resized 480x270 thumbnails so large PNG covers shrink from ~280 KiB to ~25 KiB."""
+    if host.endswith(('.aixifan.com', '.acfun.cn')):
+        base = url.split('?', 1)[0]
+        webp = f'{base}?imageView2/1/w/480/h/270/format/webp/q/80'
+        jpg = f'{base}?imageView2/1/w/480/h/270/format/jpg/q/82'
+        out = [webp, jpg]
+        if url not in out:
+            out.append(url)
+        return out
+    return [url]
+
+
+def _download_acfun_cover_once(url: str) -> str:
     try:
         parsed = urlsplit(url)
     except ValueError:
@@ -320,6 +361,87 @@ def fetch_acfun_cover_data_url(pic_url: object) -> str:
             finally:
                 conn.close()
     except (OSError, http.client.HTTPException, TimeoutError):
+        return ''
+
+
+def fetch_acfun_cover_data_url(pic_url: object) -> str:
+    """Safely download an AcFun cover thumbnail as a data: URL for CSP-safe inline display."""
+    if not isinstance(pic_url, str):
+        return ''
+    url = pic_url.strip()
+    if url.startswith('//'):
+        url = 'https:' + url
+    if url.startswith('http://'):
+        url = 'https://' + url[7:]
+    if not url.startswith('https://') or len(url) > 1024 or any(c in url for c in '\r\n '):
+        return ''
+    try:
+        host = (urlsplit(url).hostname or '').lower()
+    except ValueError:
+        return ''
+    if not host or not any(host.endswith(suf) for suf in _COVER_HOST_SUFFIXES):
+        return ''
+    for candidate in _acfun_cover_candidates(url, host):
+        data_url = _download_acfun_cover_once(candidate)
+        if data_url:
+            return data_url
+    return ''
+
+
+def fetch_acfun_page_cover_url(ac_id: int, content_type: str = 'video') -> str:
+    """Extract canonical cover URL from an AcFun /a/ac... or /v/ac... page when feed/target lacked one."""
+    if type(ac_id) is not int or ac_id <= 0:
+        return ''
+    prefix = 'a' if content_type == 'article' else 'v'
+    path = f'/{prefix}/ac{ac_id}'
+    deadline = time.monotonic() + 8.0
+    try:
+        with _connect(_WWW_HOST, deadline) as sock:
+            conn = http.client.HTTPSConnection(_WWW_HOST)
+            conn.sock = sock
+            try:
+                conn.request('GET', path, headers={
+                    'User-Agent': _USER_AGENT,
+                    'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                    'Accept-Encoding': 'identity',
+                })
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    return ''
+                raw = resp.read(512 * 1024)
+            finally:
+                conn.close()
+        html = raw.decode('utf-8', 'ignore')
+        fallback_generic = ''
+        for pattern in (
+            r'"thumbnailImageCdnUrl"\s*:\s*"(https?://[^"]+)"',
+            r'"coverUrl"\s*:\s*"(https?://[^"]+)"',
+            r'"videoCover"\s*:\s*"(https?://[^"]+)"',
+        ):
+            for m in re.finditer(pattern, html):
+                found = m.group(1).replace('\\u002F', '/').replace('\\/', '/')
+                try:
+                    host = (urlsplit(found).hostname or '').lower()
+                except ValueError:
+                    host = ''
+                if not host or not any(host.endswith(suf) for suf in _COVER_HOST_SUFFIXES):
+                    continue
+                if not _is_generic_acfun_cover(found):
+                    return found
+                if not fallback_generic:
+                    fallback_generic = found
+        # For articles whose official cover is AcFun's generic placeholder, use the first real uploaded article image
+        if content_type == 'article':
+            for m in re.finditer(
+                r'https?://(?:imgs\.aixifan\.com|tx-free-imgs\.acfun\.cn)/newUpload/[A-Za-z0-9_./-]+\.(?:png|jpe?g|webp)',
+                html,
+                flags=re.I,
+            ):
+                found = m.group(0)
+                if not _is_generic_acfun_cover(found):
+                    return found
+        return fallback_generic
+    except (OSError, http.client.HTTPException, TimeoutError, AcfunAccountError):
         return ''
 
 
@@ -694,7 +816,7 @@ class AcfunAccount:
                 'description': _clean_text(row.get('contentDesc'), 1200),
                 'durationText': format_duration_ms(row.get('durationMillis')),
                 'views': row.get('viewCount', row.get('playCount')),
-                'coverUrl': str(row.get('coverUrl') or row.get('videoCover') or ''),
+                'coverUrl': _extract_acfun_cover_url(row),
                 'feedSource': 'AcFun 热门视频榜',
             })
             if len(items) >= cap:
@@ -735,7 +857,7 @@ class AcfunAccount:
                 'author': _clean_text(row.get('userName'), 100) or 'AcFun 专栏作者',
                 'description': _clean_text(row.get('description'), 1200) or (f'分区：{realm}' if realm else ''),
                 'durationText': realm or '文章区',
-                'coverUrl': str(row.get('coverUrl') or ''),
+                'coverUrl': _extract_acfun_cover_url(row),
                 'feedSource': 'AcFun 文章区',
             })
             if len(items) >= cap:

@@ -9,6 +9,7 @@ import {
   type SwitchVersionResult,
   type SwitchVersionTarget,
 } from '../core/packages';
+import LumenSelect from './LumenSelect.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -303,17 +304,14 @@ function triggerSwitchSelected() {
             <div class="update-version-flow">
               <span>{{ item.currentVersion ? `当前 v${item.currentVersion}` : '未选择版本' }}</span>
               <ArrowRight :size="12" aria-hidden="true" />
-              <select
+              <LumenSelect
                 v-if="item.availableVersions.length > 1"
                 v-model="chosenVersions[item.moduleId]"
-                class="update-version-select"
+                size="sm"
+                :options="item.availableVersions.map((ver) => ({ value: ver.digest, label: `v${ver.version}` }))"
                 :aria-label="`选择 ${item.label} 的目标版本`"
                 :disabled="busy"
-              >
-                <option v-for="ver in item.availableVersions" :key="ver.digest" :value="ver.digest">
-                  v{{ ver.version }}
-                </option>
-              </select>
+              />
               <strong v-else>v{{ item.latestVersion }}</strong>
               <label v-if="!item.enabled" class="update-enable-check">
                 <input v-model="enableOnSwitch[item.moduleId]" type="checkbox" :disabled="busy" />

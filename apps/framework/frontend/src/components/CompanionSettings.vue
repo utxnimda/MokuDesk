@@ -273,7 +273,7 @@ async function removeCustom(modelId: string, label: string) {
               <strong><Eye :size="14" />宠物透明度</strong>
               <span class="opacity-value-badge">{{ draftOpacity }}%</span>
             </div>
-            <small>降低透明度后可在阅读文档或写代码时柔和透出底层窗口，操作栏与对话气泡仍保持清晰可读（桌面与工作台同步生效）。</small>
+            <small>控制宠物形象的柔和透底程度（降低透明度时自动补偿色彩层次，悬停、拖动或聊天时平滑恢复 100% 清晰度）。冒泡聊天栏与独立小窗的透明和磨砂可在下方「智能陪伴」中独立组合调节。</small>
             <div class="opacity-control-row">
               <span class="opacity-bound" aria-hidden="true">25%</span>
               <input

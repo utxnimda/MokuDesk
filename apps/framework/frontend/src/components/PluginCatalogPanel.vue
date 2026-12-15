@@ -29,6 +29,7 @@ import {
   type ProbeSourceResult,
   type SourceCatalogView,
 } from '../core/packages';
+import LumenSelect, { type LumenSelectOption } from './LumenSelect.vue';
 
 const props = defineProps<{
   host: HostAdapter;
@@ -117,6 +118,13 @@ function selectedVersionFor(mod: CatalogModuleView): CatalogVersionView | null {
 
 function setVersionFor(mod: CatalogModuleView, version: string) {
   chosenVersions.value = { ...chosenVersions.value, [moduleKey(mod)]: version };
+}
+
+function versionOptionsFor(mod: CatalogModuleView): LumenSelectOption[] {
+  return mod.versions.map((ver) => ({
+    value: ver.version,
+    label: `v${ver.version}${ver.channel === 'beta' ? ' (Beta)' : ''}${ver.installed ? ' · 已安装' : ''}${!ver.compatible ? ' · 不兼容' : ''}`,
+  }));
 }
 
 function progressFor(mod: CatalogModuleView): DownloadProgressEvent | null {
@@ -560,19 +568,17 @@ async function cancelDownload(mod: CatalogModuleView) {
 
         <template v-if="selectedVersionFor(mod)">
           <div class="catalog-version-bar">
-            <label class="catalog-version-picker">
+            <div class="catalog-version-picker">
               <span>版本</span>
-              <select
-                :value="selectedVersionFor(mod)?.version"
+              <LumenSelect
+                size="sm"
+                :model-value="selectedVersionFor(mod)?.version ?? ''"
+                :options="versionOptionsFor(mod)"
                 :aria-label="`选择 ${mod.label} 的版本`"
                 :disabled="Boolean(activeDownloadIds[moduleKey(mod)])"
-                @change="setVersionFor(mod, ($event.target as HTMLSelectElement).value)"
-              >
-                <option v-for="ver in mod.versions" :key="ver.version" :value="ver.version">
-                  v{{ ver.version }}{{ ver.channel === 'beta' ? ' (Beta)' : '' }}{{ ver.installed ? ' · 已安装' : '' }}{{ !ver.compatible ? ' · 不兼容' : '' }}
-                </option>
-              </select>
-            </label>
+                @update:model-value="setVersionFor(mod, $event)"
+              />
+            </div>
             <div class="catalog-version-meta">
               <span>{{ formatBytes(selectedVersionFor(mod)!.bytes) }}</span>
               <span>hostApi {{ selectedVersionFor(mod)!.hostApi }}</span>
@@ -767,10 +773,6 @@ async function cancelDownload(mod: CatalogModuleView) {
   border: 1px solid var(--border); background: var(--surface-soft);
 }
 .catalog-version-picker { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); }
-.catalog-version-picker select {
-  padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--surface); color: var(--text); font-size: 12px;
-}
 .catalog-version-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
 .meta-verified { display: inline-flex; align-items: center; gap: 3px; color: var(--success-text); }
 .meta-unverified { color: var(--error-text); }

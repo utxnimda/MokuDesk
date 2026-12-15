@@ -8,6 +8,7 @@ import { STAGE_VISUAL_PRESETS } from '../core/stage-visuals';
 import { UI_STYLE_PRESETS } from '../core/ui-styles';
 import CompanionSettings from './CompanionSettings.vue';
 import GeneralAISettings from './GeneralAISettings.vue';
+import LumenSelect from './LumenSelect.vue';
 import StageDynamicGraphic from './StageDynamicGraphic.vue';
 import { clonePersonalization, type Personalization } from '../core/personalization';
 import type { CompanionCatalog } from '../companions/contracts';
@@ -234,8 +235,8 @@ async function toggleRemoteEnabled(event: Event) {
   if (enabled) emit('checkRemoteUpdates', false);
 }
 
-async function changeCheckInterval(event: Event) {
-  const hours = Number((event.target as HTMLSelectElement).value);
+async function changeCheckInterval(value: string) {
+  const hours = Number(value);
   await saveRemotePref({ checkIntervalHours: hours }, '已更新自动检测周期。');
 }
 
@@ -449,15 +450,15 @@ async function clearDismissed() {
           <strong>自动检查周期</strong>
           <small>启动后延迟 10 秒首次检查，并按此周期利用 ETag 缓存增量检查。</small>
         </span>
-        <select
-          class="settings-select"
+        <LumenSelect
+          class="settings-select-wrap"
           aria-label="自动检查周期"
-          :value="draft.packageUpdates.checkIntervalHours ?? 6"
+          align="right"
+          :model-value="draft.packageUpdates.checkIntervalHours ?? 6"
+          :options="intervalOptions"
           :disabled="!host.available || !settingsReady || updateBusy || draft.packageUpdates.remoteCheckEnabled === false"
-          @change="changeCheckInterval"
-        >
-          <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
+          @update:model-value="changeCheckInterval"
+        />
       </div>
 
       <label class="setting-row">
@@ -659,10 +660,7 @@ async function clearDismissed() {
 .stage-visual-title strong { font-size: 13px; font-weight: 620; }
 .stage-visual-title small { font-size: 9.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--muted); letter-spacing: 0.4px; }
 .stage-visual-desc { font-size: 11px; color: var(--muted); line-height: 1.55; }
-.settings-select {
-  padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border);
-  background: var(--surface-soft); color: var(--text); font-size: 12px; min-width: 150px;
-}
+.settings-select-wrap { min-width: 168px; }
 .mirror-row { padding: 14px 0; border-top: 1px solid var(--border); }
 .mirror-field { display: flex; flex-direction: column; gap: 6px; }
 .mirror-field strong { font-size: 13px; color: var(--text); }

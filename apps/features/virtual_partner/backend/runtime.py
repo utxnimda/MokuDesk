@@ -12,7 +12,9 @@ from . import bilibili, cognition, compliance
 from .acfun_account import (
     AcfunAccount,
     AcfunAccountError,
+    _is_generic_acfun_cover,
     fetch_acfun_cover_data_url,
+    fetch_acfun_page_cover_url,
     open_canonical_acfun_url,
     parse_acfun_target,
 )
@@ -1094,7 +1096,12 @@ class PartnerRuntime:
             duration_text=picked_item.get("durationText", ""),
             feed_source=reason,
         )
-        cover_data_url = fetch_acfun_cover_data_url(picked_item.get("coverUrl")) if picked_item.get("coverUrl") else ""
+        raw_cover_url = picked_item.get("coverUrl") or ""
+        if not raw_cover_url or _is_generic_acfun_cover(raw_cover_url):
+            page_cover = fetch_acfun_page_cover_url(ac_id, picked_item["contentType"])
+            if page_cover:
+                raw_cover_url = page_cover
+        cover_data_url = fetch_acfun_cover_data_url(raw_cover_url) if raw_cover_url else ""
 
         target = self._draft_target_safe()
         reflection = None
@@ -1651,7 +1658,7 @@ class PartnerRuntime:
         if existing:
             return {"episode": ep, "coverDataUrl": existing}
         if ep.get("kind") == "acfun" or (ep.get("meta") or {}).get("platform") == "acfun":
-            return {"episode": ep, "coverDataUrl": ""}
+            return self.acfun_cover(episode_id)
         ep, ctype, bvid, aid, _ = self._require_bili_episode(episode_id)
         if ctype == "article" and aid:
             info = self.bili_account.read_article(aid)
@@ -1672,6 +1679,31 @@ class PartnerRuntime:
                 if info.get("aid") and not meta.get("aid"):
                     meta["aid"] = info["aid"]
                 return meta
+            ep = self.brain.update_episode_meta(episode_id, patch)
+        return {"episode": ep, "coverDataUrl": cover}
+
+    def acfun_cover(self, episode_id: str) -> dict:
+        ep = self.brain.get_episode(episode_id)
+        if not ep:
+            raise ProtocolError("NOT_FOUND", "找不到这条情景记忆。")
+        meta = ep.get("meta") or {}
+        existing = meta.get("coverDataUrl") or ""
+        if existing:
+            return {"episode": ep, "coverDataUrl": existing}
+        ctype = meta.get("contentType") or "video"
+        ac_id = meta.get("acId")
+        if type(ac_id) is not int or ac_id <= 0:
+            parsed = parse_acfun_target(ep.get("sourceRef") or ep.get("sourceUrl") or "")
+            if parsed is not None:
+                ctype, ac_id = parsed
+        if ctype == "moment" or type(ac_id) is not int or ac_id <= 0:
+            return {"episode": ep, "coverDataUrl": ""}
+        cover_url = fetch_acfun_page_cover_url(ac_id, ctype)
+        cover = fetch_acfun_cover_data_url(cover_url) if cover_url else ""
+        if cover:
+            def patch(m: dict) -> dict:
+                m["coverDataUrl"] = cover
+                return m
             ep = self.brain.update_episode_meta(episode_id, patch)
         return {"episode": ep, "coverDataUrl": cover}
 

@@ -77,7 +77,10 @@ export function buildCompanionHitMask(root: HTMLElement): CompanionHitMask | nul
   const rawBits = new Uint8Array(byteLen);
   const bubble = root.querySelector<HTMLElement>('.companion-bubble');
   const shape = bubble?.querySelector<SVGSVGElement>('svg.silhouette');
-  const path = shape?.querySelector('path');
+  // Never match <path> inside <defs><clipPath>, whose getScreenCTM() is unscaled or null in WebView2.
+  const path = shape?.querySelector<SVGPathElement>('path[data-bubble-outline]')
+    ?? shape?.querySelector<SVGPathElement>(':scope > g > path')
+    ?? shape?.querySelector<SVGPathElement>('path');
   const outline = path?.getAttribute('d');
   let paintedShape = false;
 
@@ -106,7 +109,7 @@ export function buildCompanionHitMask(root: HTMLElement): CompanionHitMask | nul
     // Transparent corners and the tiny thought dots stay click-through.
     if (path && outline && typeof Path2D !== 'undefined') {
       const matrix = path.getScreenCTM();
-      if (matrix) {
+      if (matrix && Math.abs(matrix.a) > 0.01 && Math.abs(matrix.d) > 0.01) {
         const { a, b, c, d, e, f } = matrix;
         ctx.setTransform(a * sx, b * sy, c * sx, d * sy, e * sx, f * sy);
         ctx.fill(new Path2D(outline));

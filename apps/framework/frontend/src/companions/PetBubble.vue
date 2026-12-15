@@ -5,7 +5,7 @@ import {
   Compass, CornerUpLeft, Footprints, Hand, Laptop, MessageCircle, Utensils, X,
 } from '@lucide/vue';
 import type { CompanionTransientAction } from './contracts';
-import type { BubbleLayout, SmartAction, SmartPet } from './smart';
+import { clampChatOpacity, type BubbleLayout, type SmartAction, type SmartPet } from './smart';
 import BubbleShape from './BubbleShape.vue';
 import { horizontalSpace, placeBubble, tailX, type BubbleSide } from './bubble-position';
 
@@ -22,6 +22,15 @@ const mode = ref<Mode | null>(null);
 const quick = computed(() => props.smart.quick);
 const notice = computed(() => props.smart.bubble);
 const layout = computed<BubbleLayout>(() => props.smart.bubbleLayout ?? 'expanded');
+const chatOpacity = computed(() => clampChatOpacity(props.smart.chatOpacity));
+const chatFrosted = computed(() => Boolean(props.smart.chatFrosted));
+const effectiveBubbleOpacity = computed(() => {
+  const base = chatOpacity.value;
+  if ((hovered.value || focused.value) && base < 88) {
+    return Math.min(96, base + 10);
+  }
+  return base;
+});
 const heading = computed(() => {
   if (mode.value === 'feed') return '外出见闻';
   if (mode.value === 'interact') return '互动';
@@ -268,10 +277,11 @@ onBeforeUnmount(() => { clearTimeout(ackTimer); clearTimeout(timeout); clearTime
 <template>
   <section v-if="display" ref="surface" class="companion-bubble pet-speech" :data-mode="display" :data-shape="shape"
     :data-side="side" :data-layout="layout" :data-expanded="expandedInPlace ? 'true' : 'false'"
+    :data-frosted="chatFrosted ? 'true' : 'false'"
     :style="{ '--tail-x': origin }" aria-label="伙伴气泡" tabindex="-1"
     @pointerenter="hovered = true" @pointerleave="hovered = false" @focusin="focused = true" @focusout="focused = false"
     @keydown.stop="onKey" @contextmenu.stop>
-    <BubbleShape class="silhouette" :shape="shape" :side="side" />
+    <BubbleShape class="silhouette" :shape="shape" :side="side" :opacity="effectiveBubbleOpacity" :frosted="chatFrosted" />
     <div v-if="display === 'status'" class="activity">
       <button v-if="smart.status" @click="open(smart.statusId ? 'feed' : 'chat', smart.statusId)">
         <Compass v-if="smart.statusId" :size="14" /><MessageCircle v-else :size="14" />
@@ -414,6 +424,15 @@ onBeforeUnmount(() => { clearTimeout(ackTimer); clearTimeout(timeout); clearTime
 .silhouette {
   position: absolute; inset: 0; width: 100%; height: calc(100% * 170 / 146); z-index: -1;
   filter: drop-shadow(0 3px 6px color-mix(in srgb, var(--text) 14%, transparent));
+  transition: filter .18s ease;
+}
+.pet-speech[data-frosted='true'] .silhouette {
+  filter: drop-shadow(0 6px 16px color-mix(in srgb, var(--accent) 18%, rgba(0, 0, 0, 0.24)));
+}
+.pet-speech[data-frosted='true'] .composer {
+  background: color-mix(in srgb, var(--surface) 44%, transparent);
+  backdrop-filter: blur(10px) saturate(140%);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }
 .pet-speech[data-shape='cloud'] {
   width: min(416px, calc(100% - 12px));

@@ -322,8 +322,8 @@ class CompanionBridge:
             return {"opened": result["opened"]}
         if action == "cover":
             cover = episode["meta"].get("coverDataUrl") or ""
-            if not cover and not acfun:
-                result = self.runtime.bili_cover(episode_id)
+            if not cover:
+                result = (self.runtime.acfun_cover if acfun else self.runtime.bili_cover)(episode_id)
                 cover = result["coverDataUrl"]
                 media = _media(result["episode"]).get("media", media)
             if not isinstance(cover, str) or len(cover) > 246_000 or (

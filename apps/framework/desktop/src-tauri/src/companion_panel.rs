@@ -109,24 +109,40 @@ pub fn desktop_context(app: &tauri::AppHandle) -> Result<Value, String> {
 
 type Bounds = PhysicalRect<i32, u32>;
 
+const DEFAULT_WIDTH_DIP: f64 = 390.0;
+const DEFAULT_HEIGHT_DIP: f64 = 540.0;
+const MIN_WIDTH_DIP: f64 = 310.0;
+const MIN_HEIGHT_DIP: f64 = 260.0;
+const MAX_WIDTH_DIP: f64 = 920.0;
+const MAX_HEIGHT_DIP: f64 = 1200.0;
+
 // Work area, anchor and retained position are all physical. Only the requested panel is in DIPs.
 fn layout(
     work: &Bounds,
     scale: f64,
     anchor: &Bounds,
     fixed: Option<PhysicalPosition<i32>>,
+    preferred_dip: Option<(f64, f64)>,
 ) -> Result<Bounds, String> {
+    let (req_w, req_h) = match preferred_dip {
+        Some((w, h)) if w.is_finite() && h.is_finite() => (
+            w.clamp(MIN_WIDTH_DIP, MAX_WIDTH_DIP),
+            h.clamp(MIN_HEIGHT_DIP, MAX_HEIGHT_DIP),
+        ),
+        _ => (DEFAULT_WIDTH_DIP, DEFAULT_HEIGHT_DIP),
+    };
     if !scale.is_finite()
         || scale <= 0.0
-        || 540.0 * scale > f64::from(i32::MAX)
+        || req_h * scale > f64::from(i32::MAX)
+        || req_w * scale > f64::from(i32::MAX)
         || work.size.width == 0
         || work.size.height == 0
     {
         return Err("Invalid companion panel monitor geometry.".into());
     }
     let size = PhysicalSize::new(
-        ((390.0 * scale).ceil() as u32).min(work.size.width),
-        ((540.0 * scale).ceil() as u32).min(work.size.height),
+        ((req_w * scale).ceil() as u32).min(work.size.width),
+        ((req_h * scale).ceil() as u32).min(work.size.height),
     );
     let left = i64::from(work.position.x);
     let top = i64::from(work.position.y);
@@ -230,6 +246,113 @@ fn place(
     Ok(())
 }
 
+#[cfg(windows)]
+#[repr(C)]
+struct AccentPolicy {
+    accent_state: u32,
+    accent_flags: u32,
+    gradient_color: u32,
+    animation_id: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: u32,
+    pv_data: *mut core::ffi::c_void,
+    cb_data: usize,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleA(lp_module_name: *const u8) -> *mut core::ffi::c_void;
+    fn GetProcAddress(
+        h_module: *mut core::ffi::c_void,
+        lp_proc_name: *const u8,
+    ) -> *const core::ffi::c_void;
+}
+
+#[cfg(windows)]
+type SetWindowCompositionAttributeFn = unsafe extern "system" fn(
+    windows_sys::Win32::Foundation::HWND,
+    *mut WindowCompositionAttribData,
+) -> i32;
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+/// Toggle native Windows 10/11 Acrylic frosted backdrop on the companion panel HWND.
+/// Independent of CSS opacity so transparency and frosted glass are never mutually exclusive.
+#[cfg(windows)]
+fn apply_backdrop(panel: &WebviewWindow, frosted: bool) {
+    let Ok(hwnd) = panel.hwnd() else {
+        return;
+    };
+    // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DONOTROUND = 1; DWMWCP_ROUND = 2
+    // Match Win11 system corner rounding when Acrylic is enabled so corners never bleed blur.
+    let corner: u32 = if frosted { 2 } else { 1 };
+    // SAFETY: hwnd is a valid host-owned WebviewWindow handle; corner is a 4-byte stack u32.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd.0,
+            33,
+            (&corner as *const u32).cast::<core::ffi::c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+    // WCA_ACCENT_POLICY = 19; ACCENT_DISABLED = 0; ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+    // Using alpha=0x01 in gradient_color activates hardware DWM blur while letting CSS control exact theme tint & opacity.
+    let mut policy = if frosted {
+        AccentPolicy {
+            accent_state: 4,
+            accent_flags: 2,
+            gradient_color: 0x0100_0000,
+            animation_id: 0,
+        }
+    } else {
+        AccentPolicy {
+            accent_state: 0,
+            accent_flags: 0,
+            gradient_color: 0,
+            animation_id: 0,
+        }
+    };
+    let mut data = WindowCompositionAttribData {
+        attrib: 19,
+        pv_data: (&mut policy as *mut AccentPolicy).cast::<core::ffi::c_void>(),
+        cb_data: std::mem::size_of::<AccentPolicy>(),
+    };
+    // SAFETY: resolve runtime-only user32 export SetWindowCompositionAttribute safely; no-op if unavailable.
+    unsafe {
+        let module = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        if !module.is_null() {
+            let proc = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
+            if !proc.is_null() {
+                let func: SetWindowCompositionAttributeFn = core::mem::transmute(proc);
+                let _ = func(hwnd.0, &mut data);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_backdrop(_panel: &WebviewWindow, _frosted: bool) {}
+
+pub fn sync_backdrop(app: &tauri::AppHandle, frosted: bool) {
+    if let Some(panel) = app.get_webview_window(LABEL) {
+        apply_backdrop(&panel, frosted);
+    }
+}
+
 pub fn hide(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(panel) = app.get_webview_window(LABEL) {
         place(&panel, None, false, false)?;
@@ -242,6 +365,8 @@ fn show(
     automatic: bool,
     pinned: bool,
     protect_fullscreen: bool,
+    frosted: bool,
+    saved_size: Option<(u16, u16)>,
 ) -> Result<(), String> {
     let visible = companion::state(app)?.visible;
     protection(app)?.check(automatic, protect_fullscreen, visible)?;
@@ -262,9 +387,17 @@ fn show(
         .map_err(|e| e.to_string())?
         .or(app.primary_monitor().map_err(|e| e.to_string())?)
         .ok_or("No monitor available for the companion panel.")?;
+    let scale = monitor.scale_factor();
+    // Preserve live resized dimensions during the session, falling back to saved user size or default.
+    let preferred_dip = existing
+        .as_ref()
+        .and_then(|w| w.outer_size().ok())
+        .filter(|sz| sz.width > 0 && sz.height > 0 && scale > 0.0)
+        .map(|sz| (f64::from(sz.width) / scale, f64::from(sz.height) / scale))
+        .or_else(|| saved_size.map(|(w, h)| (f64::from(w), f64::from(h))));
     let bounds = layout(
         monitor.work_area(),
-        monitor.scale_factor(),
+        scale,
         &Bounds {
             position: anchor.outer_position().map_err(|e| e.to_string())?,
             size: anchor.outer_size().map_err(|e| e.to_string())?,
@@ -273,6 +406,7 @@ fn show(
             .map(|w| w.outer_position())
             .transpose()
             .map_err(|e| e.to_string())?,
+        preferred_dip,
     )?;
     let top = pinned
         || app
@@ -282,6 +416,12 @@ fn show(
             .personalization
             .pet
             .always_on_top;
+    let init_w = preferred_dip
+        .map(|(w, _)| w.clamp(MIN_WIDTH_DIP, MAX_WIDTH_DIP))
+        .unwrap_or(DEFAULT_WIDTH_DIP);
+    let init_h = preferred_dip
+        .map(|(_, h)| h.clamp(MIN_HEIGHT_DIP, MAX_HEIGHT_DIP))
+        .unwrap_or(DEFAULT_HEIGHT_DIP);
     let panel = match existing {
         Some(window) => window,
         None => tauri::WebviewWindowBuilder::new(
@@ -290,12 +430,14 @@ fn show(
             tauri::WebviewUrl::App("index.html?window=companion-panel".into()),
         )
         .title("MokuDesk · 智能陪伴")
-        .inner_size(390.0, 540.0)
+        .inner_size(init_w, init_h)
+        .min_inner_size(MIN_WIDTH_DIP, MIN_HEIGHT_DIP)
+        .max_inner_size(MAX_WIDTH_DIP, MAX_HEIGHT_DIP)
         .decorations(false)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .shadow(false)
-        .resizable(false)
+        .resizable(true)
         .minimizable(false)
         .maximizable(false)
         .focused(false)
@@ -310,7 +452,54 @@ fn show(
         protect_fullscreen,
         companion::state(app)?.visible,
     )?;
+    apply_backdrop(&panel, frosted);
     place(&panel, Some(bounds), automatic, top)
+}
+
+fn parse_resize_hit_test(action: &str) -> Option<usize> {
+    // Win32 WM_NCHITTEST hit-test codes for native frameless window resizing.
+    match action {
+        "resize:w" => Some(10),  // HTLEFT
+        "resize:e" => Some(11),  // HTRIGHT
+        "resize:n" => Some(12),  // HTTOP
+        "resize:nw" => Some(13), // HTTOPLEFT
+        "resize:ne" => Some(14), // HTTOPRIGHT
+        "resize:s" => Some(15),  // HTBOTTOM
+        "resize:sw" => Some(16), // HTBOTTOMLEFT
+        "resize:se" => Some(17), // HTBOTTOMRIGHT
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn start_native_resize(window: &WebviewWindow, hit_test: usize) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_NCLBUTTONDOWN};
+    #[link(name = "user32")]
+    extern "system" {
+        fn ReleaseCapture() -> i32;
+    }
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: hwnd is a valid live host-owned WebviewWindow; GetCursorPos writes current screen
+    // coordinates into stack POINT so WM_NCLBUTTONDOWN anchors both horizontal & vertical drag accurately.
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let lparam = (((pt.y as u16) as isize) << 16) | ((pt.x as u16) as isize);
+        let _ = ReleaseCapture();
+        if PostMessageW(hwnd.0, WM_NCLBUTTONDOWN, hit_test, lparam) == 0 {
+            return Err(format!(
+                "Cannot start companion panel resize: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn start_native_resize(_window: &WebviewWindow, _hit_test: usize) -> Result<(), String> {
+    Ok(())
 }
 
 fn validate_action(label: &str, body: &tauri::ipc::InvokeBody, action: &str) -> Result<(), String> {
@@ -318,6 +507,7 @@ fn validate_action(label: &str, body: &tauri::ipc::InvokeBody, action: &str) -> 
         "show" => &["main"],
         "hide" => &["main", LABEL],
         "drag" => &[LABEL],
+        _ if parse_resize_hit_test(action).is_some() => &[LABEL],
         _ => return Err("Unknown companion panel action.".into()),
     };
     validate_command_request(label, allowed, body, &["action", "automatic", "pinned"])
@@ -340,6 +530,12 @@ pub async fn companion_panel_window(
         }
         return window.start_dragging().map_err(|e| e.to_string());
     }
+    if let Some(hit_test) = parse_resize_hit_test(&action) {
+        if !window.is_visible().map_err(|e| e.to_string())? {
+            return Err("The companion panel is hidden.".into());
+        }
+        return start_native_resize(&window, hit_test);
+    }
     if action == "hide" {
         let _guard = state.companion_show_lock.lock().await;
         return hide(&app);
@@ -347,7 +543,9 @@ pub async fn companion_panel_window(
     let _guard = state.companion_show_lock.lock().await;
     state
         .smart
-        .with_panel(|protect| show(&app, automatic, pinned, protect))
+        .with_panel(|protect, frosted, saved_size| {
+            show(&app, automatic, pinned, protect, frosted, saved_size)
+        })
         .await
 }
 
@@ -365,7 +563,7 @@ mod tests {
     #[test]
     fn inactive_provider_cannot_reopen_panel() {
         let runtime = crate::smart::Runtime::default();
-        let result = tauri::async_runtime::block_on(runtime.with_panel(|_| Ok(())));
+        let result = tauri::async_runtime::block_on(runtime.with_panel(|_, _, _| Ok(())));
         assert_eq!(result.unwrap_err(), SUPPRESSED);
     }
 
@@ -386,24 +584,26 @@ mod tests {
     #[test]
     fn panel_follows_pet_and_flips_with_negative_origins_and_dpi() {
         let work = bounds(-1920, -180, 1920, 1040);
-        let left = layout(&work, 1.5, &bounds(-1900, -100, 300, 380), None).unwrap();
+        let left = layout(&work, 1.5, &bounds(-1900, -100, 300, 380), None, None).unwrap();
         assert_eq!(left.size, PhysicalSize::new(585, 810));
         assert_eq!(left.position, PhysicalPosition::new(-1588, -180));
-        let right = layout(&work, 1.5, &bounds(-320, 500, 300, 380), None).unwrap();
+        let right = layout(&work, 1.5, &bounds(-320, 500, 300, 380), None, None).unwrap();
         assert_eq!(right.position, PhysicalPosition::new(-917, 50));
+        let custom = layout(&work, 1.0, &bounds(-320, 500, 300, 380), None, Some((520.0, 680.0))).unwrap();
+        assert_eq!(custom.size, PhysicalSize::new(520, 680));
     }
 
     #[test]
     fn pinned_panel_keeps_position_unless_work_area_shrinks() {
         let anchor = bounds(400, 400, 240, 300);
         let saved = PhysicalPosition::new(90, 64);
-        let placed = layout(&bounds(0, 0, 1280, 720), 1.0, &anchor, Some(saved)).unwrap();
+        let placed = layout(&bounds(0, 0, 1280, 720), 1.0, &anchor, Some(saved), None).unwrap();
         assert_eq!(placed.position, saved);
-        let clamped = layout(&bounds(0, 10, 300, 440), 2.0, &anchor, Some(saved)).unwrap();
+        let clamped = layout(&bounds(0, 10, 300, 440), 2.0, &anchor, Some(saved), None).unwrap();
         assert_eq!(clamped.position, PhysicalPosition::new(0, 10));
         assert_eq!(clamped.size, PhysicalSize::new(300, 440));
-        assert!(layout(&anchor, f64::NAN, &anchor, None).is_err());
-        assert!(layout(&bounds(0, 0, 0, 440), 1.0, &anchor, None).is_err());
+        assert!(layout(&anchor, f64::NAN, &anchor, None, None).is_err());
+        assert!(layout(&bounds(0, 0, 0, 440), 1.0, &anchor, None, None).is_err());
     }
 
     #[test]
@@ -418,6 +618,10 @@ mod tests {
         assert!(!allowed(LABEL, "show"));
         assert!(!allowed("main", "drag"));
         assert!(allowed(LABEL, "drag"));
+        assert!(!allowed("main", "resize:se"));
+        assert!(allowed(LABEL, "resize:se"));
+        assert!(allowed(LABEL, "resize:w"));
+        assert!(!allowed(LABEL, "resize:invalid"));
         assert!(allowed("main", "hide"));
         assert!(allowed(LABEL, "hide"));
         assert!(!allowed("companion", "show"));

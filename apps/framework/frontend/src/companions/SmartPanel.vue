@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
-  ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, Compass, ExternalLink, GripHorizontal,
-  MessageCircle, MessagesSquare, Pin, PinOff, Send, Sparkles, X,
+  ArrowLeft, ArrowUpRight, ChevronRight, Compass, ExternalLink, GripHorizontal,
+  MessageCircle, MessagesSquare, Pin, PinOff, Send, SlidersHorizontal, Sparkles, X,
 } from '@lucide/vue';
 import { isChat } from './feedback';
-import type { RequestMedia, SmartEvent, SmartSend, SmartSnapshot, SmartView } from './smart';
+import { CHAT_OPACITY_MAX, CHAT_OPACITY_MIN, clampChatOpacity, type PanelResizeDirection, type RequestMedia, type SmartEvent, type SmartSend, type SmartSnapshot, type SmartView } from './smart';
 import { createPanelMedia } from './panel-media';
 import SmartMediaCard from './SmartMediaCard.vue';
+import LumenSelect from '../components/LumenSelect.vue';
 
 const props = defineProps<{
   snapshot: SmartSnapshot | null;
@@ -20,6 +21,8 @@ const props = defineProps<{
   sentRequestId: string;
   visible?: boolean;
   requestMedia?: RequestMedia;
+  chatOpacity?: number;
+  chatFrosted?: boolean;
 }>();
 const emit = defineEmits<{
   view: [view: SmartView];
@@ -28,7 +31,9 @@ const emit = defineEmits<{
   send: [payload: SmartSend];
   source: [url: string];
   pin: [enabled: boolean];
+  appearance: [patch: { chatOpacity?: number; chatFrosted?: boolean }];
   drag: [];
+  resize: [direction: PanelResizeDirection];
   close: [];
   openMain: [];
 }>();
@@ -42,9 +47,70 @@ function closePanel() {
   mediaSession.playing.value = undefined;
   emit('close');
 }
-watch(() => props.visible, visible => { if (!visible) mediaSession.clear(); });
+watch(() => props.visible, visible => {
+  if (!visible) {
+    mediaSession.clear();
+    appearanceOpen.value = false;
+  } else if (chat.value) {
+    scrollToMessage(props.selectedId);
+  }
+});
 const topicId = computed(() => props.snapshot?.topicId || '');
 const topicTitle = computed(() => props.snapshot?.topics.find(topic => topic.id === topicId.value)?.title || '未命名话题');
+const topicOptions = computed(() =>
+  (props.snapshot?.topics ?? []).map(topic => ({
+    value: topic.id,
+    label: `${unreadTopics.value.has(topic.id) ? '● ' : ''}${topic.title || '未命名话题'}`,
+  })),
+);
+
+const appearanceOpen = ref(false);
+const draggingOpacity = ref(false);
+const draftOpacity = ref(clampChatOpacity(props.chatOpacity));
+const draftFrosted = ref(Boolean(props.chatFrosted));
+watch(() => props.chatOpacity, value => {
+  if (!draggingOpacity.value) draftOpacity.value = clampChatOpacity(value);
+});
+watch(() => props.chatFrosted, value => {
+  draftFrosted.value = Boolean(value);
+});
+let opacityTimer: ReturnType<typeof setTimeout> | undefined;
+const sliderPct = computed(() => ((draftOpacity.value - CHAT_OPACITY_MIN) / (CHAT_OPACITY_MAX - CHAT_OPACITY_MIN)) * 100);
+const panelStyle = computed(() => {
+  const ratio = draftOpacity.value / 100;
+  // Frosted mode sits above live Win11 Acrylic blur so a slightly airier tint lets the blur shine through
+  const bgPct = Math.round((draftFrosted.value ? ratio * 0.78 : ratio) * 100);
+  const cardPct = Math.round(Math.min(0.96, Math.max(0.56, ratio * 0.94)) * 100);
+  const composerPct = Math.round(Math.min(0.97, Math.max(0.62, ratio * 0.96)) * 100);
+  return {
+    '--panel-bg-pct': `${bgPct}%`,
+    '--panel-card-pct': `${cardPct}%`,
+    '--panel-composer-pct': `${composerPct}%`,
+    '--panel-alpha': String(ratio),
+  };
+});
+function onPanelOpacityInput(event: Event) {
+  draggingOpacity.value = true;
+  const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
+  draftOpacity.value = next;
+  if (opacityTimer) return;
+  opacityTimer = setTimeout(() => {
+    opacityTimer = undefined;
+    emit('appearance', { chatOpacity: draftOpacity.value });
+  }, 90);
+}
+function onPanelOpacityCommit(event: Event) {
+  draggingOpacity.value = false;
+  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
+  const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
+  draftOpacity.value = next;
+  emit('appearance', { chatOpacity: next });
+}
+function togglePanelFrosted() {
+  const next = !draftFrosted.value;
+  draftFrosted.value = next;
+  emit('appearance', { chatFrosted: next });
+}
 const reply = computed(() => props.snapshot?.reply);
 const streaming = computed(() => ['running', 'cancelling'].includes(reply.value?.status || ''));
 const feed = computed(() => {
@@ -81,6 +147,24 @@ const earlierUnread = computed(() => {
 const messageList = ref<HTMLElement>();
 const feedList = ref<HTMLElement>();
 const editor = ref<HTMLTextAreaElement>();
+const composerHeight = ref<number>(48);
+let composerDrag: { startY: number; startH: number; pointerId: number } | null = null;
+function startComposerResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  composerDrag = { startY: event.clientY, startH: composerHeight.value, pointerId: event.pointerId };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+function moveComposerResize(event: PointerEvent) {
+  if (!composerDrag || composerDrag.pointerId !== event.pointerId) return;
+  const delta = composerDrag.startY - event.clientY;
+  composerHeight.value = Math.max(42, Math.min(240, Math.round(composerDrag.startH + delta)));
+}
+function endComposerResize(event: PointerEvent) {
+  if (!composerDrag || composerDrag.pointerId !== event.pointerId) return;
+  const target = event.currentTarget as HTMLElement;
+  if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  composerDrag = null;
+}
 const sourceName = (source?: string) => source === 'bilibili' ? 'B 站' : source === 'acfun' ? 'AcFun' : source;
 const timestamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -210,24 +294,54 @@ onMounted(() => {
   window.addEventListener('focus', markVisible);
 });
 onUnmounted(() => {
+  if (opacityTimer) clearTimeout(opacityTimer);
   document.removeEventListener('visibilitychange', markVisible);
   window.removeEventListener('focus', markVisible);
 });
 </script>
 
 <template>
-  <section class="smart-panel" aria-label="智能陪伴小窗" @keydown.esc.stop="!$event.isComposing && closePanel()">
+  <section class="smart-panel" :data-frosted="draftFrosted ? 'true' : 'false'" :style="panelStyle"
+    aria-label="智能陪伴小窗" @keydown.esc.stop="!$event.isComposing && (appearanceOpen ? (appearanceOpen = false) : closePanel())">
     <header>
       <div class="handle" title="拖动窗口" @mousedown.left.prevent="emit('drag')">
         <Sparkles class="spark" :size="18" />
         <strong>{{ snapshot?.name || '智能陪伴' }}</strong><GripHorizontal :size="15" />
       </div>
+      <button type="button" title="通透与磨砂设置" aria-label="通透与磨砂设置" :aria-pressed="appearanceOpen" @click="appearanceOpen = !appearanceOpen">
+        <SlidersHorizontal :size="15" />
+      </button>
       <button type="button" title="打开主界面" aria-label="打开主界面" @click="emit('openMain')"><ArrowUpRight :size="16" /></button>
       <button type="button" :title="pinned ? '取消固定' : '固定位置'" aria-label="固定位置" :aria-pressed="pinned" @click="emit('pin', !pinned)">
         <PinOff v-if="pinned" :size="15" /><Pin v-else :size="15" />
       </button>
       <button type="button" title="收起小窗" aria-label="收起小窗" @click="closePanel"><X :size="17" /></button>
     </header>
+
+    <div v-if="appearanceOpen" class="appearance-bar" role="region" aria-label="小窗通透与磨砂">
+      <div class="appearance-row">
+        <label class="frost-toggle">
+          <span>磨砂玻璃</span>
+          <input type="checkbox" class="switch mini-switch" aria-label="小窗磨砂玻璃" :checked="draftFrosted" @change="togglePanelFrosted" />
+        </label>
+        <div class="appearance-slider-row">
+          <span class="slider-title">不透明度</span>
+          <input
+            type="range"
+            class="panel-opacity-range"
+            aria-label="聊天栏不透明度"
+            :min="CHAT_OPACITY_MIN"
+            :max="CHAT_OPACITY_MAX"
+            step="1"
+            :value="draftOpacity"
+            :style="{ '--slider-pct': sliderPct + '%' }"
+            @input="onPanelOpacityInput"
+            @change="onPanelOpacityCommit"
+          />
+          <span class="slider-val">{{ draftOpacity }}%</span>
+        </div>
+      </div>
+    </div>
 
     <div v-if="failure" class="error" role="alert">{{ failure }}</div>
     <div v-if="!snapshot" class="empty" role="status">{{ failure ? '请在主界面检查伙伴状态' : '正在连接伙伴…' }}</div>
@@ -239,16 +353,18 @@ onUnmounted(() => {
         <button type="button" :aria-pressed="!chat" @click="changeView('feed')">
           <Compass :size="15" />见闻<span v-if="feedUnread" class="count">{{ feedUnread }}</span>
         </button>
-        <label v-if="chat && snapshot.topics.length" class="topic" :title="topicTitle">
-          <span aria-hidden="true">{{ topicTitle }}</span>
-          <select :value="topicId" aria-label="当前话题" :disabled="busy"
-            @change="emit('topic', ($event.target as HTMLSelectElement).value)">
-            <option v-for="topic in snapshot.topics" :key="topic.id" :value="topic.id">
-              {{ unreadTopics.has(topic.id) ? '● ' : '' }}{{ topic.title || '未命名话题' }}
-            </option>
-          </select>
-          <ChevronDown :size="13" />
-        </label>
+        <div v-if="chat && snapshot.topics.length" class="topic-wrap" :title="topicTitle">
+          <LumenSelect
+            compact
+            size="sm"
+            align="right"
+            aria-label="当前话题"
+            :model-value="topicId"
+            :options="topicOptions"
+            :disabled="busy"
+            @update:model-value="emit('topic', $event)"
+          />
+        </div>
       </nav>
       <template v-if="chat">
         <div ref="messageList" class="scroll messages" role="log" aria-label="对话记录" @scroll.passive="markVisible">
@@ -274,11 +390,21 @@ onUnmounted(() => {
           <div v-else-if="reply?.status === 'failed'" class="error" role="alert">{{ reply.error || '回答失败，请稍后重试。' }}</div>
         </div>
         <div class="composer">
+          <div
+            class="composer-resizer"
+            title="上下拖动调整输入框高度"
+            aria-hidden="true"
+            @pointerdown.stop="startComposerResize"
+            @pointermove="moveComposerResize"
+            @pointerup="endComposerResize"
+            @pointercancel="endComposerResize"
+          ><span></span></div>
           <div v-if="draft.reference" class="reference">
             <span>{{ draft.reference.title }}</span>
             <button type="button" title="移除见闻" aria-label="移除见闻" @click="draft.reference = undefined"><X :size="13" /></button>
           </div>
           <textarea ref="editor" v-model="draft.text" rows="2" maxlength="4000" :disabled="!topicId"
+            :style="{ height: composerHeight + 'px' }"
             aria-label="消息内容" placeholder="输入消息…" @keydown="keydown" />
           <div class="send-row">
             <small>Enter 发送 · Shift + Enter 换行</small>
@@ -334,23 +460,87 @@ onUnmounted(() => {
         </template>
       </div>
     </template>
+    <!-- Frameless 8-way native window resize handles -->
+    <div class="resize-edge is-n" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'n')"></div>
+    <div class="resize-edge is-s" aria-hidden="true" @mousedown.left.prevent="emit('resize', 's')"></div>
+    <div class="resize-edge is-e" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'e')"></div>
+    <div class="resize-edge is-w" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'w')"></div>
+    <div class="resize-corner is-nw" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'nw')"></div>
+    <div class="resize-corner is-ne" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'ne')"></div>
+    <div class="resize-corner is-sw" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'sw')"></div>
+    <div class="resize-corner is-se" title="拖动调整大小" aria-hidden="true" @mousedown.left.prevent="emit('resize', 'se')"></div>
   </section>
 </template>
 
 <style scoped>
 .smart-panel {
+  position: relative;
   display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;
   overflow: hidden; border-radius: 15px; border: 1px solid var(--control-border);
-  background: var(--bg-ambient); color: var(--text); font-size: 13px; line-height: 1.6;
+  background:
+    radial-gradient(ellipse at 14% 8%, color-mix(in srgb, var(--accent) calc(var(--panel-bg-pct, 100%) * 0.14), transparent), transparent 55%),
+    color-mix(in srgb, var(--bg) var(--panel-bg-pct, 100%), transparent);
+  color: var(--text); font-size: 13px; line-height: 1.6;
+  transition: background .18s ease, border-radius .15s ease, box-shadow .18s ease;
 }
+.smart-panel[data-frosted='true'] {
+  /* Align seamlessly with Windows 11 DWMWCP_ROUND corners so native Acrylic never bleeds past corners */
+  border-radius: 9px;
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--control-border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 28%, transparent);
+  backdrop-filter: saturate(150%);
+}
+.appearance-bar {
+  flex: none; display: flex; flex-direction: column; gap: 6px;
+  margin: 6px 12px 2px; padding: 8px 11px; border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--surface) var(--panel-composer-pct, 92%), transparent);
+  backdrop-filter: blur(14px) saturate(150%);
+}
+.appearance-row, .appearance-slider-row, .frost-toggle {
+  display: flex; align-items: center; gap: 8px;
+}
+.appearance-row { justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.frost-toggle { flex: none; font-size: 12px; font-weight: 550; color: var(--text); cursor: pointer; gap: 6px; }
+.mini-switch { transform: scale(0.84); transform-origin: left center; margin: 0; }
+.appearance-slider-row { flex: 1 1 150px; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.slider-title { flex: none; }
+.slider-val { flex: none; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 620; }
+.panel-opacity-range {
+  -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 5px; border-radius: 999px; cursor: pointer; outline: none;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent) var(--slider-pct, 100%), var(--border) var(--slider-pct, 100%), var(--border) 100%);
+}
+.panel-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: #ffffff; border: 2px solid var(--accent); box-shadow: 0 2px 6px var(--accent-glow);
+}
+.resize-edge, .resize-corner { position: absolute; z-index: 20; user-select: none; }
+.resize-edge.is-n { top: 0; left: 10px; right: 10px; height: 4px; cursor: ns-resize; }
+.resize-edge.is-s { bottom: 0; left: 10px; right: 14px; height: 5px; cursor: ns-resize; }
+.resize-edge.is-w { left: 0; top: 10px; bottom: 10px; width: 4px; cursor: ew-resize; }
+.resize-edge.is-e { right: 0; top: 10px; bottom: 14px; width: 4px; cursor: ew-resize; }
+.resize-corner { width: 10px; height: 10px; }
+.resize-corner.is-nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-corner.is-ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-corner.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize-corner.is-se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.resize-corner.is-se::after {
+  content: "";
+  position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px;
+  border-right: 1.5px solid color-mix(in srgb, var(--muted) 48%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--muted) 48%, transparent);
+  border-bottom-right-radius: 2px;
+  transition: border-color .15s ease;
+}
+.resize-corner.is-se:hover::after { border-color: var(--accent); }
 header, .handle, nav, button, .reference, .send-row, .tools, small { display: flex; align-items: center; gap: 6px; }
-header { user-select: none; flex: none; gap: 2px; padding: 8px 10px 0 16px; }
+header { user-select: none; flex: none; gap: 2px; padding: 10px 12px 0 16px; }
 .handle { flex: 1; min-width: 0; padding: 5px 12px 5px 0; font-size: 15px; gap: 9px; cursor: move; }
 .handle > svg { color: var(--muted); flex: none; }
 .handle > .spark { color: var(--accent-hover); }
 .handle strong, .reference span, .summary strong { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 button { border: 0; border-radius: 8px; padding: 6px; color: var(--muted); background: transparent; justify-content: center; }
-button:hover:not(:disabled), header button[aria-pressed=true], .topic:hover { color: var(--accent-hover); background: var(--accent-soft); }
+button:hover:not(:disabled), header button[aria-pressed=true] { color: var(--accent-hover); background: var(--accent-soft); }
 header button { width: 30px; height: 30px; }
 header button:last-child:hover { background: var(--error-bg); color: var(--error-text); }
 nav { flex: none; padding: 0 14px; border-bottom: 1px solid var(--border); gap: 14px; }
@@ -363,29 +553,59 @@ nav button[aria-pressed=true]::after {
 }
 .count, .live, b { color: var(--accent-hover); font-size: 11px; line-height: 1.4; font-weight: 650; }
 .count, .live { background: var(--accent-soft); border-radius: 10px; padding: 2px 6px; }
-.topic {
-  position: relative; display: flex; align-items: center; gap: 5px; margin-left: auto;
-  min-width: 0; max-width: 44%; padding: 4px 8px; border-radius: 8px; color: var(--text);
-  font: inherit; line-height: 20px; background: var(--surface-soft); border: 1px solid var(--border);
-}
-.topic span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topic svg { flex: none; color: var(--muted); }
-.topic:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
-.topic select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; }
-option { color: var(--text); background: var(--bg); }
+.topic-wrap { margin-left: auto; min-width: 0; max-width: 48%; display: flex; align-items: center; }
 .scroll {
-  min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: 12px 14px;
-  scrollbar-width: thin; scrollbar-color: var(--control-border) transparent;
+  min-height: 0; flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  /* 4px right margin (clears 4px resize-edge.is-e!) + 6px scrollbar gutter + 4px right padding = 14px, exact match with .composer margin: 14px */
+  margin-right: 4px;
+  padding: 12px 4px 12px 14px;
+  scrollbar-gutter: stable;
 }
-.messages { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-article { flex: none; overflow-wrap: anywhere; }
-.messages article { width: fit-content; max-width: 91%; padding: 9px 12px; border-radius: 4px 14px 14px; background: var(--surface); }
-.messages .with-media { width: 91%; }
+.scroll::-webkit-scrollbar { width: 6px; }
+.scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.scroll::-webkit-scrollbar-track { background: transparent; }
+.scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--control-border) 68%, transparent);
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+.scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 62%, transparent);
+  background-clip: content-box;
+}
+.messages { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
+article { flex: none; overflow-wrap: anywhere; box-sizing: border-box; }
+.messages article {
+  width: 100%; max-width: 100%; padding: 10px 13px; border-radius: 6px 14px 14px 14px;
+  background: color-mix(in srgb, var(--surface) var(--panel-card-pct, 92%), transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+.messages .with-media { width: 100%; }
 article p { margin: 4px 0 0; white-space: pre-wrap; line-height: 1.72; }
-.messages article.mine { align-self: flex-end; background: var(--accent-soft); border-radius: 14px 4px 14px 14px; }
+.messages article.mine {
+  width: fit-content; max-width: 90%; align-self: flex-end;
+  background: color-mix(in srgb, var(--accent-soft) 92%, color-mix(in srgb, var(--surface) var(--panel-card-pct, 92%), transparent));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 14px 6px 14px 14px;
+}
 .mine p { margin: 0; }
-.composer { flex: none; margin: 0 12px 12px; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--surface); }
-.composer:focus-within { border-color: var(--accent); background: var(--surface); }
+.composer {
+  position: relative; flex: none; margin: 8px 14px 12px; padding: 4px 10px 8px;
+  border: 1px solid var(--control-border); border-radius: 12px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--surface) var(--panel-composer-pct, 94%), transparent);
+}
+.composer:focus-within { border-color: var(--accent); }
+.composer-resizer {
+  display: flex; justify-content: center; align-items: center; height: 10px; margin: -2px -6px 2px;
+  cursor: ns-resize; touch-action: none; user-select: none;
+}
+.composer-resizer span {
+  width: 32px; height: 3px; border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+  transition: background-color .15s ease, width .15s ease;
+}
+.composer-resizer:hover span { width: 46px; background: var(--accent); }
 .reference { padding-left: 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-hover); font-size: 12px; }
 .reference button { margin-left: auto; padding: 4px; }
 .smart-panel .composer textarea {
@@ -419,7 +639,6 @@ button.action:hover:not(:disabled) { color: var(--on-accent); background: var(--
 @media (max-height: 406px) {
   header { padding-top: 3px; }
   nav button { padding-block: 5px; }
-  textarea { height: 35px; }
   .composer { padding: 4px 8px; }
 }
 @media (max-width: 320px) {

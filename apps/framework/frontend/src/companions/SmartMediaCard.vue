@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ExternalLink, Film, Image as ImageIcon, Play, RotateCcw, X } from '@lucide/vue';
+import { ExternalLink, Film, Play, RotateCcw, X } from '@lucide/vue';
 import type { SmartMedia } from './smart';
 import { viewLabel, type PanelMedia } from './panel-media';
 
@@ -133,14 +133,22 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <template v-else>
-      <button class="poster" type="button" :disabled="opening" :aria-label="label + ' ' + media.title"
+      <button class="poster" :class="{ 'is-article-fallback': !video && !cover }" type="button" :disabled="opening" :aria-label="label + ' ' + media.title"
         :title="label + ' · ' + media.title" @click="play">
         <img v-if="cover" :src="cover" alt="" @error="cover = ''; coverFailed = true" />
+        <div v-else-if="!video" class="article-poster" :data-source="media.source || 'generic'">
+          <div class="article-poster-top">
+            <span class="article-pill">{{ media.source === 'acfun' ? 'AcFun 文章' : media.source === 'bilibili' ? 'B 站专栏' : '文章' }}</span>
+            <ExternalLink v-if="!compact" :size="13" class="article-ext" />
+          </div>
+          <strong class="article-poster-title">{{ media.title }}</strong>
+          <span v-if="!compact && author" class="article-poster-author">{{ author }}</span>
+        </div>
         <template v-else>
-          <component :is="video ? Film : ImageIcon" :size="compact ? 18 : 24" />
-          <span v-if="!compact">{{ coverFailed ? '封面加载失败' : video ? '视频' : '文章' }}</span>
+          <Film :size="compact ? 18 : 24" />
+          <span v-if="!compact">{{ coverFailed ? '封面加载失败' : '视频' }}</span>
         </template>
-        <span class="badge"><Play v-if="video" :size="compact ? 12 : 16" fill="currentColor" /><ExternalLink v-else :size="14" /></span>
+        <span v-if="video || cover" class="badge"><Play v-if="video" :size="compact ? 12 : 16" fill="currentColor" /><ExternalLink v-else :size="14" /></span>
         <span v-if="video && (duration || media.duration)" class="time">{{ duration || media.duration }}</span>
       </button>
       <strong v-if="chat">{{ media.title }}</strong>
@@ -166,6 +174,46 @@ button:hover { background: var(--accent-soft); color: var(--accent-hover); }
 }
 .poster { flex-direction: column; }
 .poster:hover { border-color: var(--accent); box-shadow: 0 3px 10px var(--accent-glow); }
+.poster.is-article-fallback {
+  align-items: stretch; justify-content: stretch; text-align: left;
+  background:
+    radial-gradient(ellipse at 92% 10%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 62%),
+    radial-gradient(ellipse at 8% 92%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 58%),
+    linear-gradient(145deg, var(--surface) 0%, var(--surface-soft) 100%);
+}
+.article-poster {
+  position: relative; width: 100%; height: 100%; box-sizing: border-box;
+  padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+}
+.media.compact .article-poster { padding: 7px 8px; gap: 3px; }
+.article-poster[data-source='acfun'] {
+  background:
+    radial-gradient(ellipse at 94% 12%, rgba(253, 76, 93, 0.24), transparent 60%),
+    linear-gradient(145deg, color-mix(in srgb, var(--surface) 92%, #fd4c5d 8%), var(--surface-soft));
+}
+.article-poster[data-source='bilibili'] {
+  background:
+    radial-gradient(ellipse at 94% 12%, rgba(0, 161, 214, 0.24), transparent 60%),
+    linear-gradient(145deg, color-mix(in srgb, var(--surface) 92%, #00a1d6 8%), var(--surface-soft));
+}
+.article-poster-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.article-pill {
+  font-size: 10.5px; font-weight: 650; line-height: 1.3; padding: 2px 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-hover);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.article-poster[data-source='acfun'] .article-pill {
+  background: rgba(253, 76, 93, 0.16); color: #ff7a88; border-color: rgba(253, 76, 93, 0.34);
+}
+.media.compact .article-pill { font-size: 9px; padding: 1px 5px; }
+.article-ext { color: var(--muted); flex: none; }
+.article-poster-title {
+  font-size: 13.5px; line-height: 1.45; font-weight: 650; color: var(--text);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.media.compact .article-poster-title { font-size: 10.5px; -webkit-line-clamp: 2; line-height: 1.35; }
+.article-poster-author { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 img, video { position: absolute; inset: 0; width: 100%; height: 100%; }
 img { object-fit: cover; }
 video { object-fit: contain; }

@@ -2,7 +2,7 @@ import { onMounted, onUnmounted, provide, reactive, shallowRef, watch, type Inje
 import { errorMessage, type HostAdapter } from '../core/host';
 import { Feedback, isChat, validSnapshot } from './feedback';
 import { emptyReceipt, quickMessage, quickPet } from './pet-quick';
-import { smartDefaults, type PanelState, type SmartAction, type SmartContext, type SmartEvent, type SmartSettings, type SmartSnapshot, type SmartSurfaceKey, type SmartUpdate, type SmartView } from './smart';
+import { clampChatOpacity, clampPanelSize, smartDefaults, type PanelState, type SmartAction, type SmartContext, type SmartEvent, type SmartSettings, type SmartSnapshot, type SmartSurfaceKey, type SmartUpdate, type SmartView } from './smart';
 
 interface Config { provider:string; settings:SmartSettings|null }
 interface SmartControls {
@@ -17,7 +17,7 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
   if(!port)return;
   const state=reactive<SmartControls>({
     provider:'',settings:smartDefaults(),summary:'',busy:false,failure:'',
-    show(view){enqueue(()=>open(view))},
+    show(view){void openImmediate({type:view})},
     openProvider(){if(state.provider)navigate(state.provider)},
     save(settings){enqueue(()=>save(settings))},
     preview(){enqueue(async()=>{
@@ -62,6 +62,8 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
       return;
     }
     panel.theme=theme.value;
+    panel.chatOpacity=clampChatOpacity(p.chatOpacity);
+    panel.chatFrosted=Boolean(p.chatFrosted);
     panel.visible=ctx.panelVisible && !ctx.locked;
     panel.unread=[...feedback.unread.keys()];
     // Keep unread records navigable if they have fallen out of the plugin's recent slice.
@@ -86,6 +88,8 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
     } : {
       bubbleStyle:p.bubbleStyle ?? 'auto',
       bubbleLayout:p.bubbleLayout ?? 'expanded',
+      chatOpacity:clampChatOpacity(p.chatOpacity),
+      chatFrosted:Boolean(p.chatFrosted),
       count:0,latest:'',thinking:false,wave:'',status:'',statusId:'',bubble:null,
       ...(syncHint ? { syncHint } : {}),
     };
@@ -184,6 +188,12 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
         return;
       case 'pause':return save({...state.settings,paused:!state.settings.paused});
       case 'mute':return save({...state.settings,muteUntil:action.until??0});
+      case 'appearance':return save({
+        ...state.settings,
+        ...(action.chatOpacity !== undefined ? { chatOpacity: clampChatOpacity(action.chatOpacity) } : {}),
+        ...(action.chatFrosted !== undefined ? { chatFrosted: Boolean(action.chatFrosted) } : {}),
+        ...clampPanelSize(action.panelWidth, action.panelHeight),
+      });
       case 'sync':
         if(!snapshot)return refresh();
         break;
@@ -227,11 +237,60 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
     }
     await publish();
   }
+  function fastOpenAction(action: SmartAction): boolean {
+    return (
+      !action.inPanel &&
+      (action.type === 'chat' || action.type === 'feed' || action.type === 'open' || action.type === 'live')
+    );
+  }
+  async function openImmediate(action: SmartAction) {
+    if (!port || !state.settings.enabled || disposed) return;
+    const id = action.id || '';
+    const item = snapshot ? feedback.find(id, snapshot) : undefined;
+    const view: SmartView =
+      action.type === 'feed' || action.type === 'live'
+        ? 'feed'
+        : action.type === 'open'
+          ? (!item || isChat(item) ? 'chat' : 'feed')
+          : 'chat';
+    const target = action.type === 'live' ? (snapshot?.live ?? undefined) : item;
+    panel.view = view;
+    panel.selectedId = target?.id || '';
+    panel.failure = '';
+    panelCreated = true;
+    feedback.fold();
+    try {
+      // Publish latest cached snapshot & reveal window immediately without waiting for in-flight quickSend/snapshot RPCs.
+      await publish();
+      await port.window('show', false, panel.pinned);
+      ctx.panelVisible = true;
+      await publish();
+    } catch (e) {
+      if (!disposed) {
+        state.failure = errorMessage(e);
+        panel.failure = state.failure;
+        try { await publish(); } catch { /* ignore */ }
+      }
+      return;
+    }
+    if (view === 'chat' && target?.topicId && target.topicId !== snapshot?.topicId) {
+      enqueue(async () => {
+        await setTopic(target.topicId!);
+        await publish();
+      });
+    }
+  }
   onMounted(()=>{
     enqueue(async()=>{
       for(const listen of [
         ()=>port.listen<SmartUpdate>('smart-snapshot',s=>enqueue(()=>receive(s))),
-        ()=>port.listen<SmartAction>('smart-action',a=>enqueue(()=>act(a))),
+        ()=>port.listen<SmartAction>('smart-action',a=>{
+          if (fastOpenAction(a)) {
+            void openImmediate(a);
+          } else {
+            enqueue(()=>act(a));
+          }
+        }),
         ()=>host.subscribePackagesChanged(()=>enqueue(refresh)),
       ]) {
         const release=await listen();

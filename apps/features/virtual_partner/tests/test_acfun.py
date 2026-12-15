@@ -185,6 +185,7 @@ class AcfunTests(unittest.TestCase):
         self.addCleanup(service.close)
 
         with patch("apps.features.virtual_partner.backend.acfun_account._http_json", side_effect=fake_http), \
+             patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_page_cover_url", return_value=""), \
              patch("apps.features.virtual_partner.backend.acfun_account.time.sleep", return_value=None), \
              patch("apps.features.virtual_partner.backend.runtime.random.random", return_value=0.8):
             self.account.save_cookie("acPasstoken=tok; auth_key=1001")
@@ -216,3 +217,44 @@ class AcfunTests(unittest.TestCase):
                 "SELECT behavior_id, status FROM behavior_logs WHERE behavior_id = 'acfun_explore'"
             ).fetchall()
         self.assertTrue(any(row[1] == "completed" for row in logs))
+
+    def test_acfun_article_nested_cover_extraction_and_lazy_cover_backfill(self):
+        from apps.features.virtual_partner.backend.acfun_account import _acfun_cover_candidates, _extract_acfun_cover_url
+        sample_row = {
+            "articleId": 49088106,
+            "title": "石器各等级挂机点",
+            "userName": "皇阿玛附体",
+            "realmName": "游戏杂谈",
+            "coverImgInfo": {
+                "thumbnailImageCdnUrl": "https://imgs.aixifan.com/sample_cover.png",
+            },
+        }
+        self.assertEqual(_extract_acfun_cover_url(sample_row), "https://imgs.aixifan.com/sample_cover.png")
+        cands = _acfun_cover_candidates("https://imgs.aixifan.com/sample_cover.png", "imgs.aixifan.com")
+        self.assertEqual(cands[0], "https://imgs.aixifan.com/sample_cover.png?imageView2/1/w/480/h/270/format/webp/q/80")
+        self.assertEqual(cands[1], "https://imgs.aixifan.com/sample_cover.png?imageView2/1/w/480/h/270/format/jpg/q/82")
+        self.assertEqual(cands[2], "https://imgs.aixifan.com/sample_cover.png")
+
+        with patch("apps.features.virtual_partner.backend.acfun_account._http_json", return_value=({"result": 0, "data": [sample_row]}, [])):
+            articles = self.account.discover_articles(limit=5)
+        self.assertEqual(len(articles), 1)
+        self.assertEqual(articles[0]["coverUrl"], "https://imgs.aixifan.com/sample_cover.png")
+
+        # Verify lazy backfill on an existing AcFun article episode missing coverDataUrl
+        brain = PartnerBrain(self.root)
+        service = PartnerService(brain, FakeConnection("{}"), None, self.account)
+        self.addCleanup(service.close)
+        ep = brain.add_episode(
+            kind="acfun",
+            title="石器各等级挂机点",
+            summary="游戏杂谈",
+            source_url="https://www.acfun.cn/a/ac49088106",
+            source_ref="ac49088106",
+            meta={"platform": "acfun", "contentType": "article", "acId": 49088106, "coverDataUrl": ""},
+        )
+        fake_cover = "data:image/png;base64,iVBORw0KGgo="
+        with patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_page_cover_url", return_value="https://imgs.aixifan.com/sample_cover.png"), \
+             patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_cover_data_url", return_value=fake_cover):
+            res = service.bili_cover({"episodeId": ep["id"]})
+        self.assertEqual(res["coverDataUrl"], fake_cover)
+        self.assertEqual(brain.get_episode(ep["id"])["meta"]["coverDataUrl"], fake_cover)

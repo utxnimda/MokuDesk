@@ -1,4 +1,4 @@
-import { smartKinds, type SmartEvent, type SmartPet, type SmartSnapshot, type SmartContext, type SmartSettings } from './smart';
+import { clampChatOpacity, smartKinds, type SmartEvent, type SmartPet, type SmartSnapshot, type SmartContext, type SmartSettings } from './smart';
 
 const priority = ['reply','assigned','error','draft','proactive','share','thought','receipt','memory','outing'];
 export const isChat = (e:SmartEvent) => e.kind === 'proactive' || e.kind === 'reply';
@@ -112,6 +112,8 @@ export class Feedback {
     return {
       bubbleStyle:p.bubbleStyle ?? 'auto',
       bubbleLayout:p.bubbleLayout ?? 'expanded',
+      chatOpacity:clampChatOpacity(p.chatOpacity),
+      chatFrosted:Boolean(p.chatFrosted),
       count:blocked?0:this.unread.size, latest:[...this.unread.keys()].at(-1)||'',
       wave:blocked?'':this.wave, thinking:!blocked && !p.privacy && (!!live || chatBusy),
       status:blocked||(!item&&!chatBusy)?'':p.privacy?'伙伴活动中':chatBusy?'正在思考':

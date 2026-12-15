@@ -479,7 +479,11 @@ async function copyUrl() {
         >
           <div class="vp-article-cover-wrap">
             <img v-if="coverUrl" :src="coverUrl" :alt="episode.title" class="vp-thumb-img" />
-            <div v-else class="vp-thumb-placeholder"><span>{{ isAcfun ? 'AcFun 稿件' : 'B 站专栏文章' }}</span></div>
+            <div v-else class="vp-article-fallback" :data-source="isAcfun ? 'acfun' : 'bilibili'">
+              <span class="vp-article-fallback-pill">{{ isAcfun ? 'AcFun 文章' : 'B 站专栏' }}</span>
+              <strong class="vp-article-fallback-title">{{ episode.title }}</strong>
+              <span v-if="episode.meta?.author" class="vp-article-fallback-author">{{ episode.meta.author }}</span>
+            </div>
             <span v-if="episode.meta?.durationText" class="vp-thumb-duration">{{ episode.meta.durationText }}</span>
           </div>
           <div class="vp-article-bar">

@@ -24,6 +24,7 @@ import {
   type AppUpdateView,
   type DownloadProgressEvent,
 } from '../core/packages';
+import LumenSelect from './LumenSelect.vue';
 
 const props = defineProps<{
   version?: BuildVersion;
@@ -45,6 +46,10 @@ const featureId = ref('');
 const historyElement = ref<HTMLElement | null>(null);
 const history = computed(() => filterReleaseHistory(version.value.releases, featureId.value));
 const featuresById = computed(() => new Map(version.value.features.map((feature) => [feature.id, feature])));
+const featureFilterOptions = computed(() => [
+  { value: '', label: '全部功能' },
+  ...version.value.features.map((feature) => ({ value: feature.id, label: `${feature.name} · ${feature.id}` })),
+]);
 const mismatch = computed(() => props.hostVersion && version.value.appVersion !== 'unknown' && props.hostVersion !== version.value.appVersion);
 const gitState = computed(() => version.value.git.dirty === true ? '未提交构建' : version.value.git.dirty === false ? '工作区干净' : '工作区状态未知');
 
@@ -258,7 +263,7 @@ async function dismissAppVersion() {
     </section>
 
     <section ref="historyElement" class="panel history-panel" aria-label="功能迭代记录">
-      <div class="panel-heading"><div class="panel-title"><History :size="17" /><h3>迭代记录</h3></div><label class="history-filter">筛选功能<select v-model="featureId" aria-label="筛选功能迭代记录"><option value="">全部功能</option><option v-for="feature in version.features" :key="feature.id" :value="feature.id">{{ feature.name }} · {{ feature.id }}</option></select></label></div>
+      <div class="panel-heading"><div class="panel-title"><History :size="17" /><h3>迭代记录</h3></div><div class="history-filter"><span>筛选功能</span><LumenSelect v-model="featureId" :options="featureFilterOptions" aria-label="筛选功能迭代记录" size="sm" align="right" /></div></div>
       <p class="history-count" aria-live="polite">{{ featureId ? `「${featuresById.get(featureId)?.name ?? featureId}」` : '全部功能' }} · {{ history.length }} 个应用版本</p>
       <ol v-if="history.length" class="release-list"><li v-for="release in history" :key="release.version" class="release-entry"><header class="release-heading"><Tag :size="15" /><h4>v{{ release.version }}</h4><time :datetime="release.date">{{ release.date }}</time><span v-if="release.version === version.appVersion" class="current-release">当前版本记录</span></header><p class="release-summary">{{ release.summary }}</p><ul class="change-list"><li v-for="(change, index) in release.changes" :key="`${change.featureId}-${index}`"><span class="change-type" :class="`change-${change.type}`">{{ CHANGE_LABELS[change.type] }}</span><div><div class="change-feature"><strong>{{ featuresById.get(change.featureId)?.name ?? change.featureId }}</strong><span>v{{ change.version }}</span><code>{{ change.featureId }}</code></div><p>{{ change.description }}</p></div></li></ul></li></ol>
       <p v-else class="empty-version-data">{{ featureId ? '此功能尚无迭代记录。' : '此构建未附带迭代记录。' }}</p>

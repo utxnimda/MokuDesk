@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { errorMessage, type HostAdapter } from '../core/host';
+import LumenSelect from './LumenSelect.vue';
 
 type Provider = 'api' | 'cursor' | 'codex';
 interface AISettings {
@@ -179,16 +180,13 @@ onMounted(read);
     <p v-if="!host.available" class="inline-note">请在 MokuDesk 桌面应用中配置模型连接。</p>
     <p v-else-if="busy && !current" role="status">正在读取连接…</p>
     <form v-if="current" @submit.prevent="save(false)">
-      <label>连接方式<select v-model="provider" :disabled="busy || testing"><option value="api">OpenAI 兼容 API</option><option value="cursor">Cursor ACP</option><option value="codex">Codex ACP</option></select></label>
+      <label>连接方式<LumenSelect :model-value="provider" :options="[{ value: 'api', label: 'OpenAI 兼容 API' }, { value: 'cursor', label: 'Cursor ACP' }, { value: 'codex', label: 'Codex ACP' }]" aria-label="连接方式" :disabled="busy || testing" @update:model-value="provider = $event as 'api' | 'cursor' | 'codex'" /></label>
       <template v-if="provider === 'api'">
         <label>API 基础地址<input v-model="baseUrl" type="url" required :disabled="busy || testing" placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
         <label>API Key<input v-model="key" type="password" autocomplete="new-password" maxlength="8192" :required="!keepsKey" :disabled="busy || testing" :placeholder="keepsKey ? '已保存，留空沿用' : '填写此地址的密钥'" /></label>
         <div class="proxy-row">
           <label>网络代理
-            <select v-model="proxyMode" :disabled="busy || testing">
-              <option value="direct">直连</option>
-              <option value="manual">手动代理</option>
-            </select>
+            <LumenSelect :model-value="proxyMode" :options="[{ value: 'direct', label: '直连' }, { value: 'manual', label: '手动代理' }]" aria-label="网络代理" :disabled="busy || testing" @update:model-value="proxyMode = $event as 'direct' | 'manual'" />
           </label>
           <label v-if="proxyMode === 'manual'">代理地址
             <input v-model="proxyAddress" inputmode="url" required autocomplete="off" spellcheck="false"
