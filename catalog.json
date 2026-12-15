@@ -1,0 +1,323 @@
+{
+  "schemaVersion": 1,
+  "catalogId": "mokudesk-official",
+  "title": "MokuDesk 官方插件库",
+  "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
+  "generatedAt": 1797319483,
+  "app": {
+    "latest": "1.7.0",
+    "publishedAt": 1797319466,
+    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.7.0",
+    "changelog": "## MokuDesk 1.7.0\n发布日期：2026-12-15 · 提交：`1182dc06f5e9f1bc1a95147a18ea0a50d23cacdc`\n### 主要更新\n- **新增官方静态插件库与个人插件源**（`core.module-packages` `0.4.0`）\n- **官方插件库**：主仓库在发布 Release 后由 GitHub Actions 自动聚合公开模块与宿主版本，生成 `catalog.json` 静态索引并发布至 `gh-pages`（支持自定义镜像地址与自动回退）。\n- **双模式个人插件源**：在「功能管理 → 插件库」支持通过 **静态 `catalog.json` 链接** 或直接粘贴 **GitHub 仓库地址**（如 `https://github.com/owner/repo` / `github:owner/repo`）添加个人源，添加前支持实时探测验证。\n- **安…",
+    "assets": [
+      {
+        "kind": "portable",
+        "target": "windows-x64",
+        "fileName": "MokuDesk_1.7.0_windows-x64_portable.zip",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_windows-x64_portable.zip",
+        "bytes": 38938120,
+        "sha256": "d6d773542c72346e30936ce8c2c14971aad0c25a0abb8548781146f02b55b7fc"
+      },
+      {
+        "kind": "setup",
+        "target": "windows-x64",
+        "fileName": "MokuDesk_1.7.0_x64-setup.exe",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_x64-setup.exe",
+        "bytes": 34843626,
+        "sha256": "89bc063c69734ede55099f9a1cf84a1bd5757c9ae0143da99204dc3160c996d1"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "id": "nimda-workspace",
+      "label": "作品管理器",
+      "summary": "本地作品资料与媒体归档管理器，支持多版本收录、查重核对与 AI 工作流协同。",
+      "author": "MokuDesk",
+      "category": "media",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/media-manager.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.9.2",
+          "channel": "stable",
+          "publishedAt": 1797115398,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "nimda-workspace-0.9.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.9.2/nimda-workspace-0.9.2.ndpkg",
+          "bytes": 24828712,
+          "sha256": "e70b35ff10a37ef61fd32ec2f29cb8a1095934c5deea80a5b4fa57c5b818f511",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.9.2",
+          "changelog": "## 作品管理器 0.9.2\n适用于 Windows x64 的独立 MokuDesk 页签。下载 `nimda-workspace-0.9.2.ndpkg`，在「功能管理」中导入、选择并启用。已有用户可继续使用原数据工作区。包内不含个人作品库、媒体文件或站点凭据。\n### 本版更新\n- 支持跟随宿主外观，也可以使用作品管理器自己的风格。\n- 通过 DSH 桥接或本地 MCP 使用作品建档、收集登记和目录归档三份技能。归档前可核对已有版本、来源、压制组与目标磁盘。\n- 归档预览列出拟新增的库项。技能会先询问未明确指定的新增项，检查组名简称冲突，并单独确认跨盘时如何处理原件。\n- 共通特典随正片保留，音乐资源暂存到 CD 目录，不单独登记收集。\n### 使用与校验\n宿主接口为 `hostApi 2`，数据格式为 `dataSchema 1`。在 DSH 中使用时，请重新授权并同步作品管理器工具。其他本地 Agent 的接入步骤见…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "virtual-partner",
+      "label": "虚拟伙伴",
+      "summary": "支持记忆体系、日常聊天、外出见闻与桌面智能陪伴联动的虚拟伙伴页签。",
+      "author": "MokuDesk",
+      "category": "companion",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/virtual-partner.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "1.12.3",
+          "channel": "stable",
+          "publishedAt": 1797311594,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.12.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.3/virtual-partner-1.12.3.ndpkg",
+          "bytes": 11128734,
+          "sha256": "efa8cf7a9bcf8d3870a00818d1048f28a1d87eea0af5fb62b9ece7bb6fb15deb",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.12.3",
+          "changelog": "## 虚拟伙伴页签模块 1.12.3\n发布日期：2026-12-15 · 提交：`92f002e79041fe0134b5514a53c81725f4ba298e` · 兼容宿主：`hostApi: 1`\n### 更新内容\n- 为聊天初始化与记忆总览 RPC 响应增加 600 KiB 内联封面预算裁剪，防止大量历史媒体卡片导致单帧响应超过宿主 2 MiB RPC 上限。\n- 超出内联预算的历史卡片改为按需懒加载封面，并补齐 AcFun 媒体卡片的封面按需获取兼容。\n### 安装方法\n下载 `virtual-partner-1.12.3.ndpkg`，在 MokuDesk 的「设置 → 页签包 → 导入页签包」中导入更新，同时可对照 `SHA256SUMS.txt` 校验摘要。",
+          "yanked": false
+        },
+        {
+          "version": "1.12.1",
+          "channel": "stable",
+          "publishedAt": 1797183617,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.12.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.1/virtual-partner-1.12.1.ndpkg",
+          "bytes": 11263671,
+          "sha256": "4fdb9bd909728bfd8e37ef0fb4992d6ea2c6fb2bee32379fcb70a78364958e02",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.12.1",
+          "changelog": "推荐搭配 [MokuDesk 1.5.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.5.0) 使用。\n- 在宿主的「设置 → 宠物陪伴」中开启智能陪伴后，无需打开伙伴页签，桌宠也能按已有配置接收搭话、回复、互动回执和外出见闻。\n- 在头像旁直接回复。需要完整记录时，手动展开独立对话窗。\n- 聊天和见闻可以显示媒体封面、时长和来源提供的播放量。B 站视频支持在小窗中播放，AcFun 内容可打开原网页。\n下载 `virtual-partner-1.12.1.ndpkg` 后在功能管理中导入。适用于 Windows x64，`hostApi: 1`，`dataSchema: 2`。使用旧版数据时请先确认数据格式兼容。",
+          "yanked": false
+        },
+        {
+          "version": "1.10.1",
+          "channel": "stable",
+          "publishedAt": 1797115074,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.10.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.10.1/virtual-partner-1.10.1.ndpkg",
+          "bytes": 11247526,
+          "sha256": "ae8096736dd39ab2da81c9f3f0ebba36a163598ea64da496a3b5a5c04926d7cf",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.10.1",
+          "changelog": "## 虚拟伙伴 1.10.1\n适用于 Windows x64 的独立 MokuDesk 页签。下载 `virtual-partner-1.10.1.ndpkg`，在「功能管理」中导入、选择并启用。\n### 本版更新\n- 聊天输入区的模型选择器支持按名称搜索，方便在较长的模型列表中切换。\n- 点击伙伴动态卡片左上角的标签即可筛选同类动态，清除筛选后恢复原分类。\n- 伙伴主动搭话直接进入聊天记录，消息旁标注「主动」或「回答」。开启动态分栏后也能看到主动消息。\n### 兼容性与校验\n宿主接口为 `hostApi 1`，数据格式沿用 1.9.0 的 `dataSchema 2`。旧版用户请先核对数据兼容性并备份。\n详见[虚拟伙伴使用说明](https://github.com/utxnimda/MokuDesk/blob/modules/virtual-partner/v1.10.1/docs/virtual-partner.md)。…",
+          "yanked": false
+        },
+        {
+          "version": "1.9.0",
+          "channel": "stable",
+          "publishedAt": 1796978145,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.9.0.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.9.0/virtual-partner-1.9.0.ndpkg",
+          "bytes": 11106794,
+          "sha256": "7468b8e96ecaa98e626e94fc9398d83d45c4c492aa9d2c4ef1b92109a98e3e89",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.9.0",
+          "changelog": "## 虚拟伙伴（`virtual-partner`）1.9.0\n- **平台与契约**：Windows x64、`hostApi: 1`、`dataSchema: 2`\n- **源码提交**：`1f94fef7c10888e1b229b17294cdd768c13f4e0c`（clean）\n### 主要更新\n- 接入 `@opendesk/module-sdk` 外观协商与 `lumen-kit.css` 共享视觉套件，透出宿主 WebGL2 动态光场；\n- 顶栏、侧栏与对话卡片同步 4 套配色与深度磨砂玻璃效果，主按钮统一接入 UE5 能量扫光动效。\n### 附件校验（SHA-256）\n- `virtual-partner-1.9.0.ndpkg`（`11,106,794 bytes`）：`7468b8e96ecaa98e626e94fc9398d83d45c4c492aa9d2c4ef1b92109a98e3e89`",
+          "yanked": false
+        },
+        {
+          "version": "1.7.7",
+          "channel": "stable",
+          "publishedAt": 1796873772,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.7.7.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.7.7/virtual-partner-1.7.7.ndpkg",
+          "bytes": 11097588,
+          "sha256": "c196215eadc191e8114912dbda415c7a981a3dd2e82b6b75caa5553cd699848d",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.7.7",
+          "changelog": "## 虚拟伙伴 1.7.7（MokuDesk 独立页签包）\n适用于 Windows x64 **MokuDesk v1.0.0**（`hostApi: 1`、`dataSchema: 2`）。\n### 核心功能\n- **三层统一记忆体**：核心记忆块、语义事实、情景时间线与自主行为心跳引擎。\n- **B 站 & AcFun 外出互动**：支持扫码与 Cookie Windows DPAPI 加密登录、投蕉、点赞、收藏、合规评论回复、发动态与内嵌视频播放；主对话流带完整发言者头像/行为栏与平台角标。\n- **通用 AI 连接**：复用宿主共享 AI 凭据与自主模型选择。\n### 安装与校验\n1. 下载 `virtual-partner-1.7.7.ndpkg`，在 MokuDesk「功能管理 → 导入 .ndpkg」中导入启用，或放入 `%AppData%\\net.nimda.opendesk\\module-packages\\i…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "deepseek-harness",
+      "label": "DeepSeek Harness",
+      "summary": "本地托管并反向代理 DeepSeek Harness（DSH），提供宿主风格融合、独立窗口与跨页签 MCP 协同。",
+      "author": "MokuDesk",
+      "category": "ai-dev",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/deepseek-harness.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.6.2",
+          "channel": "stable",
+          "publishedAt": 1797311590,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.6.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.6.2/deepseek-harness-0.6.2.ndpkg",
+          "bytes": 15095113,
+          "sha256": "cafbef0e39d5c3848dfd84ef9c1f20275a50b0695926028692ad7ba414ab303b",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.6.2",
+          "changelog": "## DeepSeek Harness 页签模块 0.6.2\n发布日期：2026-12-15 · 提交：`92f002e79041fe0134b5514a53c81725f4ba298e` · 兼容宿主：`hostApi: 2`\n### 更新内容\n- 同步适配 MokuDesk `1.6.0` 新增的「暮霭柔暗（`dusk`）」柔和深色主题，包含内嵌代理页签与独立顶层窗口的实时跟随切换及主题注入调色板。\n### 安装方法\n下载 `deepseek-harness-0.6.2.ndpkg`，在 MokuDesk 的「设置 → 页签包 → 导入页签包」中导入更新，同时可对照 `SHA256SUMS.txt` 校验摘要。",
+          "yanked": false
+        },
+        {
+          "version": "0.6.1",
+          "channel": "stable",
+          "publishedAt": 1796978158,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.6.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.6.1/deepseek-harness-0.6.1.ndpkg",
+          "bytes": 15093816,
+          "sha256": "ed5de1cd92f7d63ca920fb4ce812fb5b48166e0047fb6c6377b97a9720ac9b9e",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.6.1",
+          "changelog": "## DeepSeek Harness（`deepseek-harness`）0.6.1\n- **平台与契约**：Windows x64、`hostApi: 2`、`webApp: true`、`dataSchema: 1`\n- **源码提交**：`1f94fef7c10888e1b229b17294cdd768c13f4e0c`（clean）\n### 主要更新\n- **双模式外观控制**：支持「跟随 MokuDesk 主页面风格」与「独立控制风格（含 DSH 原生、海盐极光、樱月星光、晴空晶白、曜石暗夜 + 独立深度磨砂）」，顶栏快捷浮窗与设置页均可实时无刷新切换；\n- **完整主框架效果穿透**：跟随主框架时透出宿主 WebGL2 动态光场，通过代理主题桥为内嵌 `dsh web` 注入对应语义色、毛玻璃容器与 UE5 扫光按钮；\n- **独立窗口运行完善**：独立桌面窗口自动沿用最近一次主框架风格并匹配窗口底色防闪黑，内…",
+          "yanked": false
+        },
+        {
+          "version": "0.5.3",
+          "channel": "stable",
+          "publishedAt": 1796876586,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.5.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.5.3/deepseek-harness-0.5.3.ndpkg",
+          "bytes": 15071880,
+          "sha256": "860b4095acd25b4fdbfa50b6c27166046ebe995e2d8aa2de7cb547b30ceb1dad",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.5.3",
+          "changelog": "## DeepSeek Harness 0.5.3（MokuDesk 独立页签包）\n适用于 Windows x64 **MokuDesk v1.0.0**（`hostApi: 2`、`webApp: true`、`dataSchema: 1`）。\n- **官方上游项目**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)\n- **配套增强源码仓**：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)\n### 核心特性\n- **完整承载原生 `dsh web`**：内置回环 HTTP/WebSocket 反向代理与服务端令牌换票，支持 Cordis 插件、MCP、Subagents、Plan 与定时任务；支持顶…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "t3-code",
+      "label": "T3 Code",
+      "summary": "开源多 Coding Agent 控制面，支持本地源码仓一键编译、全量 CLI 探测、宿主主题融合与跨页签 MCP 桥接。",
+      "author": "MokuDesk",
+      "category": "ai-dev",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/t3-code.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.3.0",
+          "channel": "stable",
+          "publishedAt": 1797311584,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "t3-code-0.3.0.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.3.0/t3-code-0.3.0.ndpkg",
+          "bytes": 15111735,
+          "sha256": "dfa74414f839298864cd9a5bd20d7fe31d27bc535f34559ddd57b5c8d942db12",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.3.0",
+          "changelog": "## T3 Code 页签模块 0.3.0（首个公开版本）\n发布日期：2026-12-15 · 提交：`92f002e79041fe0134b5514a53c81725f4ba298e` · 兼容宿主：`hostApi: 2`（MokuDesk `>= 1.6.0` 完整支持 `dusk` 主题，`>= 1.0.0` 可用）\n### 核心能力\n- **开源多 Coding Agent 控制面**：完整承载 [T3 Code](https://t3.codes/)，通过本地回环 HTTP/WebSocket 反向代理服务端自动完成浏览器会话配对与 Origin/Host 重写，无需手动复制 token 或扫码。\n- **自有源码仓编译与托管双模式**：\n- 支持填写本地 T3 Code 源码仓路径，一键执行依赖安装（`vp install`）、产物构建（`vp run --filter t3 build`）、顶栏「重建并重启」与…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "ue-launcher",
+      "label": "UE 启动器",
+      "summary": "Unreal Engine 工程与 Perforce 工作区启动器，支持版本发现、流映射核对与一键拉起。",
+      "author": "MokuDesk",
+      "category": "dev-tools",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/plugins/ue-launcher/README.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "channel": "stable",
+          "publishedAt": 1796978168,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "ue-launcher-0.2.0.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/ue-launcher/v0.2.0/ue-launcher-0.2.0.ndpkg",
+          "bytes": 9487091,
+          "sha256": "a427db7e2b384702f653c8c098e2505cfabc090a1bbc435a913c176fe8d5f8da",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/ue-launcher/v0.2.0",
+          "changelog": "## UE 启动器（`ue-launcher`）0.2.0\n- **平台与契约**：Windows x64、`hostApi: 2`、`webApp: true`、`dataSchema: 1`\n- **源码提交**：`1f94fef7c10888e1b229b17294cdd768c13f4e0c`（clean）\n### 主要更新\n- 接入 `@opendesk/module-sdk` 外观协商（透出宿主 WebGL2 动态光场）与 `lumen-kit.css` 共享视觉套件；\n- 工程面板、表单控件与主按钮全面同步 4 套配色、深度磨砂玻璃及 UE5 能量扫光动效。\n### 附件校验（SHA-256）\n- `ue-launcher-0.2.0.ndpkg`（`9,487,091 bytes`）：`a427db7e2b384702f653c8c098e2505cfabc090a1bbc435a913c176fe8d5f8d…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "companion-studio",
+      "label": "桌宠工坊",
+      "summary": "桌面宠物资源工坊，支持参考图/视频扣像、透明循环动效导出与自定义桌宠管理。",
+      "author": "MokuDesk",
+      "category": "companion",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/companion-assets.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.5.1",
+          "channel": "stable",
+          "publishedAt": 1797183620,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "companion-studio-0.5.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.5.1/companion-studio-0.5.1.ndpkg",
+          "bytes": 16256312,
+          "sha256": "5f83d6b7aca5432ad8fe0b89cea3abf1658cc0e376e24a032fc716ebc1a74a6a",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.5.1",
+          "changelog": "- 增加 4096 × 4096 透明 APNG 母版导出，可同时生成适合桌面播放的版本。\n- 改善裁切、边缘处理、预览和动画帧时长。保留 256、384、512 和 768 像素画布。\n- 在「生成方式」或「抠图边缘微调与调速」中选择输出画布。建议使用高分辨率源素材，画布大小不改变图像模型的请求规格。\n下载 `companion-studio-0.5.1.ndpkg` 后在功能管理中导入。适用于 Windows x64，`hostApi: 1`，`dataSchema: 1`。",
+          "yanked": false
+        },
+        {
+          "version": "0.3.0",
+          "channel": "stable",
+          "publishedAt": 1796978133,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "companion-studio-0.3.0.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.3.0/companion-studio-0.3.0.ndpkg",
+          "bytes": 16131699,
+          "sha256": "2f913e5aa146fafbc1c742007c561914639a2505f7d3964fe96525408482d39d",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.3.0",
+          "changelog": "## 桌宠工坊（`companion-studio`）0.3.0\n- **平台与契约**：Windows x64、`hostApi: 1`、`dataSchema: 1`\n- **源码提交**：`1f94fef7c10888e1b229b17294cdd768c13f4e0c`（clean）\n### 主要更新\n- 接入 `@opendesk/module-sdk` 外观协商与 `lumen-kit.css` 共享视觉套件，透出宿主 WebGL2 动态光场；\n- 顶栏与功能卡片同步 4 套配色与深度磨砂玻璃效果，主操作按钮统一接入 UE5 能量扫光动效。\n### 附件校验（SHA-256）\n- `companion-studio-0.3.0.ndpkg`（`16,131,699 bytes`）：`2f913e5aa146fafbc1c742007c561914639a2505f7d3964fe96525408482d39d`",
+          "yanked": false
+        },
+        {
+          "version": "0.1.2",
+          "channel": "stable",
+          "publishedAt": 1796873767,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "companion-studio-0.1.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.1.2/companion-studio-0.1.2.ndpkg",
+          "bytes": 16122837,
+          "sha256": "362b4e7127f01de10d899159e7470af23d5ea7a9671e232d1b75c20a5f0a2ff8",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.1.2",
+          "changelog": "## 桌宠工坊 0.1.2（MokuDesk 独立页签包）\n适用于 Windows x64 **MokuDesk v1.0.0**（`hostApi: 1`、`dataSchema: 1`）。\n### 核心功能\n- **单张立绘 / 参考视频直转透明循环 APNG**：支持通用 AI API、免费云端开源模型（智谱 `cogvideox-flash`、硅基流动 `FLUX.1-schnell` / `Wan2.1-I2V`、魔搭等，Key 经独立 Windows DPAPI 托管）或本地参考视频抠图封装。\n- **零成本验收与一键动态注册**：支持棋盘底 / 浅色底 / 深色底及 96 / 160 / 256 px 实时预览、免 AI 调整抠图容差，一键注册至 MokuDesk 三端桌宠列表。\n### 安装与校验\n1. 下载 `companion-studio-0.1.2.ndpkg`，在 MokuDesk「功能管理 → 导入…",
+          "yanked": false
+        }
+      ]
+    }
+  ]
+}
