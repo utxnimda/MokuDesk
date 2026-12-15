@@ -3,28 +3,28 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1797319483,
+  "generatedAt": 1797333356,
   "app": {
-    "latest": "1.7.0",
-    "publishedAt": 1797319466,
-    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.7.0",
-    "changelog": "## MokuDesk 1.7.0\n发布日期：2026-12-15 · 提交：`1182dc06f5e9f1bc1a95147a18ea0a50d23cacdc`\n### 主要更新\n- **新增官方静态插件库与个人插件源**（`core.module-packages` `0.4.0`）\n- **官方插件库**：主仓库在发布 Release 后由 GitHub Actions 自动聚合公开模块与宿主版本，生成 `catalog.json` 静态索引并发布至 `gh-pages`（支持自定义镜像地址与自动回退）。\n- **双模式个人插件源**：在「功能管理 → 插件库」支持通过 **静态 `catalog.json` 链接** 或直接粘贴 **GitHub 仓库地址**（如 `https://github.com/owner/repo` / `github:owner/repo`）添加个人源，添加前支持实时探测验证。\n- **安…",
+    "latest": "1.8.0",
+    "publishedAt": 1797333100,
+    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.8.0",
+    "changelog": "## MokuDesk 1.8.0\n发布日期：2026-12-15 · 提交：`fe23a159f62fda5a14f13045b8a2860c71a3cca8`\n### 主要更新\n- **全宿主统一自定义磨砂下拉框**（`core.personalization` `0.5.0`）\n- 新增共享 `LumenSelect` 组件并替换插件库、设置、版本与更新、包体切换弹窗、通用 AI 与智能陪伴小窗中的全部原生下拉框，原生适配全部 5 套主题配色（海盐极光 / 樱月星光 / 晴空晶白 / 暮霭柔暗 / 曜石暗夜），支持视口智能翻转与 `Esc`/失焦自动收起。\n- **桌面聊天栏透明 + 原生磨砂玻璃 & 自由缩放**（`core.companion` `0.7.0`）\n- 冒泡聊天栏与独立桌面聊天小窗支持**不互斥**的「不透明度（`35%–100%`）」与「磨砂玻璃」独立设置，小窗在 Windows 下启用原生 DWM…",
     "assets": [
       {
         "kind": "portable",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.7.0_windows-x64_portable.zip",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_windows-x64_portable.zip",
-        "bytes": 38938120,
-        "sha256": "d6d773542c72346e30936ce8c2c14971aad0c25a0abb8548781146f02b55b7fc"
+        "fileName": "MokuDesk_1.8.0_windows-x64_portable.zip",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.0/MokuDesk_1.8.0_windows-x64_portable.zip",
+        "bytes": 38943402,
+        "sha256": "b0312e18d9fc462abf37cf0eeba1dde28fa809fcfab60285abc6c3de7d7dc827"
       },
       {
         "kind": "setup",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.7.0_x64-setup.exe",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_x64-setup.exe",
-        "bytes": 34843626,
-        "sha256": "89bc063c69734ede55099f9a1cf84a1bd5757c9ae0143da99204dc3160c996d1"
+        "fileName": "MokuDesk_1.8.0_x64-setup.exe",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.0/MokuDesk_1.8.0_x64-setup.exe",
+        "bytes": 34830938,
+        "sha256": "fce2efb116abec051856ad14800e2e917b4a2cd7aeca9d6b83f8165aee63f43e"
       }
     ]
   },
@@ -65,6 +65,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/virtual-partner.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "1.12.6",
+          "channel": "stable",
+          "publishedAt": 1797333084,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.12.6.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.6/virtual-partner-1.12.6.ndpkg",
+          "bytes": 11132443,
+          "sha256": "8b53e4845623c42c2cc72134027b68abb8f47b6f45a591defc0913765a542409",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.12.6",
+          "changelog": "## 虚拟伙伴页签模块 1.12.6\n发布日期：2026-12-15 · 提交：`fe23a159f62fda5a14f13045b8a2860c71a3cca8` · 兼容宿主：`hostApi: 1`\n### 更新内容\n- **修复 AcFun 文章区封面获取**：解析文章接口嵌套字段 `coverImgInfo.thumbnailImageCdnUrl` 及 `cdnUrls`，不再漏失文章封面。\n- **WebP 缩略图压缩与正文首图提取**：对 `.aixifan.com` / `.acfun.cn` 图片优先拉取 480×270 WebP 缩略图，解决高分辨率 PNG 封面超 180 KiB 预算被丢弃的问题；当文章使用 AcFun 默认占位图时自动提取正文首张实拍/插图作为封面。\n- **旧记录按需补拉与纯文字杂志封面**：为 AcFun 历史记录补齐 `acfun_cover` 按需懒加载与持久化缓存，并为主界…",
+          "yanked": false
+        },
         {
           "version": "1.12.3",
           "channel": "stable",
