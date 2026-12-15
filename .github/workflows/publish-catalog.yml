@@ -40,6 +40,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           TMP_DIR="$(mktemp -d)"
           cp -r _catalog_site/. "$TMP_DIR/"
+          rm -rf _catalog_site
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch origin gh-pages --depth=1
             git checkout -B gh-pages origin/gh-pages
