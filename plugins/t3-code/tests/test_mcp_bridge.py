@@ -1,6 +1,7 @@
 """Tests for T3 Code Streamable HTTP MCP bridge auth, host meta-tools, and tool forwarding."""
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
@@ -88,6 +89,50 @@ class McpBridgeTests(unittest.TestCase):
                 result = json.loads(resp.read().decode("utf-8"))
                 self.assertFalse(result["result"]["isError"])
                 self.assertIn("happy", result["result"]["content"][0]["text"])
+        finally:
+            bridge.close()
+
+    def test_early_rejection_drains_split_post_body_without_connection_abort(self):
+        bridge = McpToolBridge(version="0.1.0")
+        try:
+            bridge.start()
+            payload = json.dumps({"jsonrpc": "2.0", "id": 99, "method": "ping", "pad": "x" * 8192}).encode("utf-8")
+            cases = [
+                ("/mcp", {"Content-Type": "application/json", "Content-Length": str(len(payload))}, 401),
+                (
+                    "/mcp",
+                    {
+                        "Host": "evil.local:80",
+                        "Authorization": f"Bearer {bridge.token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(payload)),
+                    },
+                    403,
+                ),
+                (
+                    "/wrong-path",
+                    {
+                        "Authorization": f"Bearer {bridge.token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(payload)),
+                    },
+                    404,
+                ),
+            ]
+            for path, headers, expected_status in cases:
+                conn = http.client.HTTPConnection("127.0.0.1", bridge.port, timeout=5)
+                try:
+                    conn.putrequest("POST", path, skip_host="Host" in headers)
+                    for key, value in headers.items():
+                        conn.putheader(key, value)
+                    conn.endheaders()
+                    time.sleep(0.02)
+                    conn.send(payload)
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, expected_status)
+                    self.assertIn("error", json.loads(resp.read().decode("utf-8")))
+                finally:
+                    conn.close()
         finally:
             bridge.close()
 

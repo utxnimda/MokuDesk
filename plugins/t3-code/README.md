@@ -1,6 +1,6 @@
 # T3 Code 页签（`t3-code`）
 
-独立的 MokuDesk `hostApi: 2`（`webApp: true`）页签包（当前版本 `0.3.0`），通过本地回环反向代理、源码仓编译调度与进程托管完整承载开源 Coding Agents 控制面 **[T3 Code](https://t3.codes/)**。
+独立的 MokuDesk `hostApi: 2`（`webApp: true`）页签包（当前版本 `0.3.1`），通过本地回环反向代理、源码仓编译调度与进程托管完整承载开源 Coding Agents 控制面 **[T3 Code](https://t3.codes/)**。
 
 - 官方上游仓库（MIT）：[pingdotgg/t3code](https://github.com/pingdotgg/t3code)
 - 推荐配套 Fork 仓：[utxnimda/t3code](https://github.com/utxnimda/t3code)

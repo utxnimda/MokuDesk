@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "t3-code",
   "label": "T3 Code",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",
@@ -10,7 +10,9 @@
   "worker": "worker/module-worker.exe",
   "standalone": {
     "entry": "worker/module-worker.exe",
-    "args": ["--standalone"]
+    "args": [
+      "--standalone"
+    ]
   },
   "methods": [
     "t3.status",

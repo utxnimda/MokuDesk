@@ -182,6 +182,40 @@ class McpToolBridge:
                     # Never emit bearer tokens or request details to stderr.
                     return
 
+                def _drain_request_body(self) -> None:
+                    """Consume bounded unread request body before early error responses.
+
+                    On Windows (Winsock), closing a TCP socket while unread POST body bytes
+                    remain in the receive buffer (or arrive right after close) emits TCP RST,
+                    causing clients to raise ConnectionAbortedError (WinError 10053) before
+                    reading the 401/403/404 response.
+                    """
+                    if getattr(self, "_body_drained", False):
+                        return
+                    self._body_drained = True
+                    try:
+                        length = int(self.headers.get("Content-Length") or "0")
+                    except ValueError:
+                        return
+                    if length <= 0 or length > MAX_MCP_BODY:
+                        return
+                    prev_timeout = self.connection.gettimeout()
+                    try:
+                        self.connection.settimeout(2.0)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = self.rfile.read(remaining)
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                    except OSError:
+                        pass
+                    finally:
+                        try:
+                            self.connection.settimeout(prev_timeout)
+                        except OSError:
+                            pass
+
                 def _send_json(self, code: int, payload: object | None) -> None:
                     body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
                     self.send_response(code)
@@ -194,14 +228,17 @@ class McpToolBridge:
                     self.end_headers()
                     if body:
                         self.wfile.write(body)
+                    self.wfile.flush()
 
                 def _authorized(self) -> bool:
                     expected_host = f"127.0.0.1:{bridge._port}"
                     if (self.headers.get("Host") or "").strip() != expected_host:
+                        self._drain_request_body()
                         self._send_json(403, {"error": "Invalid Host"})
                         return False
                     auth = (self.headers.get("Authorization") or "").strip()
                     if not secrets.compare_digest(auth, f"Bearer {bridge._token}"):
+                        self._drain_request_body()
                         self._send_json(401, {"error": "Unauthorized"})
                         return False
                     return True
@@ -256,9 +293,11 @@ class McpToolBridge:
                     self._send_json(204, None)
 
                 def do_POST(self) -> None:
+                    self._body_drained = False
                     if not self._authorized():
                         return
                     if self.path.split("?", 1)[0] != "/mcp":
+                        self._drain_request_body()
                         self._send_json(404, {"error": "Not Found"})
                         return
                     try:
@@ -270,6 +309,7 @@ class McpToolBridge:
                         self._send_json(413 if length > MAX_MCP_BODY else 400, {"error": "Invalid body size"})
                         return
                     raw = self.rfile.read(length)
+                    self._body_drained = True
                     try:
                         req = json.loads(raw.decode("utf-8"))
                     except (UnicodeDecodeError, json.JSONDecodeError):
