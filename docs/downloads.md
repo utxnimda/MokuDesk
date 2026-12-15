@@ -1,8 +1,9 @@
 # 下载索引（Windows x64）
 
-最新稳定宿主为 **[MokuDesk v1.5.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.5.0)**（`2026-12-14`）。
+最新稳定宿主为 **[MokuDesk v1.6.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.6.0)**（`2026-12-15`）。
 
 - 宿主安装包与便携包默认不随附业务页签，请按需下载下方 `.ndpkg` 插件导入启用。
+- 2026-12-15 已从 GitHub 回下载宿主 1.6.0、T3 Code 0.3.0、DeepSeek Harness 0.6.2 和虚拟伙伴 1.12.3 的全部 17 个附件，字节数与 SHA-256 均与本地发布清单一致。
 - 2026-12-14 已从 GitHub 回下载宿主 1.5.0、虚拟伙伴 1.12.1 和桌宠工坊 0.5.1 的全部 13 个附件，字节数与 SHA-256 均与本地发布清单一致。
 - 2026-12-13 发布的作品管理器 0.9.2 与虚拟伙伴 1.10.1 共 8 个附件均已从 GitHub 重新下载，字节大小和 SHA-256 与发布清单一致。
 
@@ -12,10 +13,13 @@
 
 | 版本 | 下载链接 | 说明 |
 |---|---|---|
-| **[MokuDesk 1.5.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.5.0)** | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/SHA256SUMS.txt) | 桌宠气泡聊天、独立小窗和媒体卡片 |
+| **[MokuDesk 1.6.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.6.0)** | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/SHA256SUMS.txt) | 「暮霭柔暗」柔和深色主题、桌宠气泡布局升级与 T3 Code 页签支持 |
+| [MokuDesk 1.5.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.5.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/SHA256SUMS.txt) | 桌宠气泡聊天、独立小窗和媒体卡片 |
 | [MokuDesk 1.2.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.2.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/MokuDesk_1.2.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/MokuDesk_1.2.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/SHA256SUMS.txt) | 3D 阿沐、深度磨砂、5 款动态图形与新版 SDK |
 | [MokuDesk 1.0.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.0.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/MokuDesk_1.0.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/MokuDesk_1.0.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/SHA256SUMS.txt) | 历史基线 |
 
+- `MokuDesk_1.6.0_x64-setup.exe`（`33,710,798 B`） · `80052d2486336f2d7ef14fbc1e6b04f44cd0704498b94233cec3ecb7952931e9`
+- `MokuDesk_1.6.0_windows-x64_portable.zip`（`37,462,463 B`） · `c3a2e8a3406560534f8059e7df932f1e63010782fdc88cdc931f854d4cc9600e`
 - `MokuDesk_1.5.0_x64-setup.exe`（`33,906,683 B`） · `eef93d3d4cb75bb4e0566c7052a3ba7809f50c1795fdc5b935af811c69bcc4e5`
 - `MokuDesk_1.5.0_windows-x64_portable.zip`（`37,572,414 B`） · `a9ab426670faccfd568fd7ef70b2897536c18fdd494cc48b7312aada7af1c257`
 - `MokuDesk_1.2.0_x64-setup.exe`（`33,576,932 B`）：`f9335ab2551d34eb29c6b59b5e84983e9c7f4cab487294f25c0c56eb6a7956d0`
@@ -27,19 +31,21 @@
 
 | 模块 | 最新版本 | 下载链接 | 契约 | 使用说明 |
 |---|---|---|---|---|
+| **T3 Code** (`t3-code`) | [0.3.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Ft3-code%2Fv0.3.0) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.3.0/t3-code-0.3.0.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.3.0/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [T3 Code 说明](t3-code.md) |
 | **作品管理器** (`nimda-workspace`) | [0.9.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.9.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.9.2/nimda-workspace-0.9.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.9.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
-| **虚拟伙伴** (`virtual-partner`) | [1.12.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.12.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.1/virtual-partner-1.12.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` | [虚拟伙伴](virtual-partner.md) |
+| **虚拟伙伴** (`virtual-partner`) | [1.12.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.12.3) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.12.3/virtual-partner-1.12.3.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.12.3/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` | [虚拟伙伴](virtual-partner.md) |
 | **桌宠工坊** (`companion-studio`) | [0.5.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.5.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.5.1/companion-studio-0.5.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.5.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [桌宠资源](companion-assets.md) |
-| **DeepSeek Harness** (`deepseek-harness`) | [0.6.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.1/deepseek-harness-0.6.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [DSH 说明](deepseek-harness.md) |
+| **DeepSeek Harness** (`deepseek-harness`) | [0.6.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.2/deepseek-harness-0.6.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.6.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [DSH 说明](deepseek-harness.md) |
 | **UE 启动器** (`ue-launcher`) | [0.2.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fue-launcher%2Fv0.2.0) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fue-launcher%2Fv0.2.0/ue-launcher-0.2.0.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fue-launcher%2Fv0.2.0/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` | [UE 启动器](../plugins/ue-launcher/README.md) |
 
 ### 独立插件包 SHA-256
 
+- `t3-code-0.3.0.ndpkg`（`15,111,735 B`） · `dfa74414f839298864cd9a5bd20d7fe31d27bc535f34559ddd57b5c8d942db12`
 - `nimda-workspace-0.9.2.ndpkg`（`24,828,712 B`） · `e70b35ff10a37ef61fd32ec2f29cb8a1095934c5deea80a5b4fa57c5b818f511`
-- `virtual-partner-1.12.1.ndpkg`（`11,263,671 B`） · `4fdb9bd909728bfd8e37ef0fb4992d6ea2c6fb2bee32379fcb70a78364958e02`
+- `virtual-partner-1.12.3.ndpkg`（`11,128,734 B`） · `efa8cf7a9bcf8d3870a00818d1048f28a1d87eea0af5fb62b9ece7bb6fb15deb`
 - `companion-studio-0.5.1.ndpkg`（`16,256,312 B`） · `5f83d6b7aca5432ad8fe0b89cea3abf1658cc0e376e24a032fc716ebc1a74a6a`
-- `deepseek-harness-0.6.1.ndpkg`（`15,093,816 B`）：`ed5de1cd92f7d63ca920fb4ce812fb5b48166e0047fb6c6377b97a9720ac9b9e`
-- `ue-launcher-0.2.0.ndpkg`（`9,487,091 B`）：`a427db7e2b384702f653c8c098e2505cfabc090a1bbc435a913c176fe8d5f8da`
+- `deepseek-harness-0.6.2.ndpkg`（`15,095,113 B`） · `cafbef0e39d5c3848dfd84ef9c1f20275a50b0695926028692ad7ba414ab303b`
+- `ue-launcher-0.2.0.ndpkg`（`9,487,091 B`） · `a427db7e2b384702f653c8c098e2505cfabc090a1bbc435a913c176fe8d5f8da`
 
 ---
 

@@ -2,7 +2,7 @@
 
 `deepseek-harness` 是 MokuDesk 的外部 Web App 集成页签（`hostApi: 2`、`webApp: true`）。
 
-- **独立页签下载**：[DeepSeek Harness 0.6.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.1)
+- **独立页签下载**：[DeepSeek Harness 0.6.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.6.2)
 - **官方上游（MIT）**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
 - **衍生增强仓（基于 `0.2.3-alpha.2`）**：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
 - **第三方声明**
@@ -14,7 +14,7 @@
 ## 1. 快速上手
 
 - **导入并启用**
-  - 在 MokuDesk 进入「功能管理 → 导入 .ndpkg」导入 `deepseek-harness-0.6.1.ndpkg`。
+  - 在 MokuDesk 进入「功能管理 → 导入 .ndpkg」导入 `deepseek-harness-0.6.2.ndpkg`。
   - 也可放入 `%AppData%\net.nimda.opendesk\module-packages\inbox\`，切回主程序一键安装。
 - **选择运行来源（需 Node.js `>= 24.9.0`）**
   - **预编译包方式**：在页签点击「安装 `@deepseek-ai/dsh` 到插件数据目录」，再点「启动」。

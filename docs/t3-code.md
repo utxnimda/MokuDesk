@@ -2,6 +2,7 @@
 
 `t3-code` 是 MokuDesk 的外部 Web App 集成页签（`hostApi: 2`、`webApp: true`），用于在 MokuDesk 工作台内无缝运行开源 Coding Agents 控制面 **[T3 Code](https://t3.codes/)**。
 
+- **独立页签下载**：[T3 Code 0.3.0](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Ft3-code%2Fv0.3.0)
 - **官方上游（MIT）**：[pingdotgg/t3code](https://github.com/pingdotgg/t3code)
 - **推荐配套 Fork 仓**：[utxnimda/t3code](https://github.com/utxnimda/t3code)
 - **第三方与商标合规声明**
