@@ -7,6 +7,8 @@ test('plugin-ops parses CLI flags and module aliases deterministically', () => {
   assert.deepEqual({ ...flags }, { id: 'dsh', type: 'minor', 'dry-run': true });
   assert.deepEqual(positionals, ['extra']);
   assert.equal(resolveModuleId('dsh'), 'deepseek-harness');
+  assert.equal(resolveModuleId('t3'), 't3-code');
+  assert.equal(resolveModuleId('t3code'), 't3-code');
   assert.equal(resolveModuleId('media-manager'), 'nimda-workspace');
   assert.equal(resolveModuleId('virtual-partner'), 'virtual-partner');
   assert.throws(() => resolveModuleId(''), /--id/);

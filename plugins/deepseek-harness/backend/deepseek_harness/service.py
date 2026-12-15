@@ -106,7 +106,7 @@ class DshService:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 pal = raw.get("palette")
-                if pal in ("ocean", "sakura", "light", "dark"):
+                if pal in ("ocean", "sakura", "light", "dusk", "dark"):
                     self._host_palette = pal
                 if isinstance(raw.get("frosted"), bool):
                     self._host_frosted = raw["frosted"]
@@ -169,7 +169,7 @@ class DshService:
         return self.proxy.set_theme(config.independentTheme, config.independentFrosted, transparent_host)
 
     def sync_host_theme(self, palette: str, frosted: bool = False) -> dict:
-        clean_palette = palette if palette in ("ocean", "sakura", "light", "dark") else "ocean"
+        clean_palette = palette if palette in ("ocean", "sakura", "light", "dusk", "dark") else "ocean"
         clean_frosted = bool(frosted)
         with self._lock:
             self._host_palette = clean_palette

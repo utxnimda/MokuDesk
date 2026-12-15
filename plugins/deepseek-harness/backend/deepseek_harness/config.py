@@ -19,7 +19,7 @@ DSH_SOURCES = ("auto", "custom")
 SOURCE_LAUNCH_MODES = ("built", "dev")
 HOME_MODES = ("isolated", "system", "custom")
 THEME_MODES = ("host", "independent")
-INDEPENDENT_THEMES = ("native", "ocean", "sakura", "light", "dark")
+INDEPENDENT_THEMES = ("native", "ocean", "sakura", "light", "dusk", "dark")
 
 ALLOWED_KEYS = frozenset({
     "schemaVersion",

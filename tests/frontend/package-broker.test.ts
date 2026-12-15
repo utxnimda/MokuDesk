@@ -20,7 +20,7 @@ describe('package transport isolation', () => {
     expect(isConnectMessage({ ...connect, protocol: 2 }, 'new')).toBe(false);
   });
   const appearances: Array<[Appearance, 'light' | 'dark']> = [
-    ['light', 'light'], ['dark', 'dark'], ['sakura', 'light'], ['ocean', 'light'],
+    ['light', 'light'], ['dark', 'dark'], ['dusk', 'dark'], ['sakura', 'light'], ['ocean', 'light'],
   ];
   it('covers every supported appearance with an explicit protocol 1 base', () => {
     expect(appearances.map(([appearance]) => appearance)).toEqual([...SUPPORTED_APPEARANCES]);

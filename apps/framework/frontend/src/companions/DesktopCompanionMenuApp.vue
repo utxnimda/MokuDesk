@@ -14,7 +14,7 @@ const mergedCatalog = computed(() => mergeCompanionCatalog(props.catalog, custom
 const context = ref<CompanionMenuContext | null>(null);
 const settings = ref<Settings | null>(null);
 const failure = ref(''); const loading = ref(true); const busy = ref(false);
-const smart=useSmartSurface<SmartMenu>(host,e=>{failure.value=errorMessage(e)});
+const smart=useSmartSurface<SmartMenu>(host,'menu',e=>{failure.value=errorMessage(e)});
 async function smartChoice(action:SmartAction) {
   if(!context.value||!host.smart||busy.value)return;
   busy.value=true;

@@ -517,3 +517,50 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertFalse(self.brain.checkin_delivered(run["requestId"]))
         self.assertEqual(next(item for item in self.brain.behaviors_state()["items"]
                               if item["id"] == "proactive_checkin")["lastStatus"], "failed")
+
+    def test_bootstrap_and_memory_overview_bound_inline_covers_below_transport_limit(self):
+        import io
+        from opendesk_worker.protocol import MAX_RESPONSE_BYTES, success_response, write_response
+
+        big_cover = "data:image/webp;base64," + ("A" * 180_000)
+        ep_ids = []
+        for idx in range(20):
+            is_acfun = idx % 2 == 1
+            ep = self.brain.add_episode(
+                kind="acfun" if is_acfun else "bilibili",
+                title=f"大容量封面情景 {idx}",
+                summary="包含大封面缩略图的自主见闻",
+                detail="正文详情",
+                source_url=f"https://www.acfun.cn/v/ac{1000 + idx}" if is_acfun else f"https://www.bilibili.com/video/BV1test0000{idx:02d}/",
+                source_ref=f"ac{1000 + idx}" if is_acfun else f"BV1test0000{idx:02d}",
+                meta={
+                    "platform": "acfun" if is_acfun else "bilibili",
+                    "contentType": "video",
+                    "acId": 1000 + idx if is_acfun else None,
+                    "bvid": None if is_acfun else f"BV1test0000{idx:02d}",
+                    "coverDataUrl": big_cover,
+                },
+            )
+            ep_ids.append(ep["id"])
+            self.brain.post_proactive_message(f"主动分享第 {idx} 条", episode_id=ep["id"])
+
+        boot = self.service.bootstrap({})
+        boot_buf = io.BytesIO()
+        write_response(boot_buf, success_response("boot-1", boot))
+        self.assertLess(len(boot_buf.getvalue()), MAX_RESPONSE_BYTES)
+
+        # Newest card keeps inline cover; oldest card omits inline cover from bulk payload
+        self.assertEqual(boot["messages"][-1]["episode"]["meta"].get("coverDataUrl"), big_cover)
+        self.assertNotIn("coverDataUrl", boot["messages"][0]["episode"]["meta"])
+
+        # Memory overview is also bounded below MAX_RESPONSE_BYTES
+        mem = self.service.memory_overview({})
+        mem_buf = io.BytesIO()
+        write_response(mem_buf, success_response("mem-1", mem))
+        self.assertLess(len(mem_buf.getvalue()), MAX_RESPONSE_BYTES)
+        self.assertEqual(mem["episodes"][0]["meta"].get("coverDataUrl"), big_cover)
+        self.assertNotIn("coverDataUrl", mem["episodes"][-1]["meta"])
+
+        # Both oldest Bilibili and oldest AcFun covers remain preserved in SQLite and lazy-load via bili_cover
+        self.assertEqual(self.service.bili_cover({"episodeId": ep_ids[0]})["coverDataUrl"], big_cover)
+        self.assertEqual(self.service.bili_cover({"episodeId": ep_ids[1]})["coverDataUrl"], big_cover)

@@ -111,6 +111,7 @@ export class Feedback {
     const chatBusy=s.reply?.status==='running'||s.reply?.status==='cancelling';
     return {
       bubbleStyle:p.bubbleStyle ?? 'auto',
+      bubbleLayout:p.bubbleLayout ?? 'expanded',
       count:blocked?0:this.unread.size, latest:[...this.unread.keys()].at(-1)||'',
       wave:blocked?'':this.wave, thinking:!blocked && !p.privacy && (!!live || chatBusy),
       status:blocked||(!item&&!chatBusy)?'':p.privacy?'伙伴活动中':chatBusy?'正在思考':
@@ -119,7 +120,7 @@ export class Feedback {
       bubble:bubble?{ id:bubble.id, seconds:p.bubbleSeconds,chat:!p.privacy && isChat(bubble),
         canAsk:!p.privacy && canDiscuss(bubble), kind:p.privacy ? undefined : bubble.kind,
         title:p.privacy?'智能陪伴':bubble.title.slice(0,36),
-        text:p.privacy?'有一条新提醒，点击查看。':bubble.text.slice(0,140) }:null,
+        text:p.privacy?'有一条新提醒，点击查看。':bubble.text.slice(0,360) }:null,
     };
   }
 }

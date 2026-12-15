@@ -7,7 +7,7 @@ import { useSmartSurface } from './smart-controller';
 
 const failure=ref('');
 function fail(error:unknown){failure.value=errorMessage(error)}
-const state=useSmartSurface<PanelState>(host,fail);
+const state=useSmartSurface<PanelState>(host,'panel',fail);
 const media: RequestMedia = async (episodeId, action) => {
   if (!host.smart || !state.value?.visible) throw new Error('请在小窗中重试。');
   return host.smart.surface({ type:'media', episodeId, action });

@@ -80,6 +80,7 @@ const themes = [
   { id: 'ocean', label: '海盐极光', description: '默认推荐 · 冰蓝天青光场与晶透玻璃' },
   { id: 'sakura', label: '樱月星光', description: '柔雾樱粉光场，搭配星月 阿沐更和谐' },
   { id: 'light', label: '晴空晶白', description: '高洁冰白纸感，极简低彩度专注办公' },
+  { id: 'dusk', label: '暮霭柔暗', description: '柔和暮蓝深灰光场，比曜石暗夜更明亮通透' },
   { id: 'dark', label: '曜石暗夜', description: '低眩光中性曜石黑，夜间舒适高对比' },
   { id: 'system', label: '跟随系统', description: '自动跟随 Windows 明暗模式切换' },
 ] satisfies Array<{ id: Theme; label: string; description: string }>;

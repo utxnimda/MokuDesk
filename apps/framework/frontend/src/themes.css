@@ -227,3 +227,63 @@
   --empty-icon: #38bdf8;
   color-scheme: dark;
 }
+
+:root[data-theme="dusk"],
+[data-theme-preview="dusk"] {
+  --bg: #1e2536;
+  --bg-ambient:
+    radial-gradient(ellipse at 16% 12%, rgba(96, 165, 250, 0.20), transparent 52%),
+    radial-gradient(ellipse at 86% 18%, rgba(129, 140, 248, 0.20), transparent 52%),
+    linear-gradient(180deg, #242d42 0%, #1c2333 100%);
+  --surface: rgba(38, 47, 68, 0.90);
+  --surface-soft: rgba(45, 55, 78, 0.90);
+  --text: #f3f6fc;
+  --muted: #bcc9de;
+  --border: rgba(191, 214, 248, 0.17);
+  --control-border: rgba(147, 197, 253, 0.36);
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.18);
+  --accent-gradient: linear-gradient(110deg, #3b82f6 0%, #6366f1 52%, #38bdf8 100%);
+  --accent-glow: rgba(96, 165, 250, 0.32);
+  --on-accent: #ffffff;
+  --sidebar: #242c40;
+  --sidebar-text: #dce6f5;
+  --sidebar-active: rgba(96, 165, 250, 0.20);
+  --sidebar-strong: #f8fafc;
+  --sidebar-muted: #b0c0d8;
+  --sidebar-label: #b0c0d8;
+  --sidebar-line: rgba(191, 214, 248, 0.15);
+  --sidebar-hover: rgba(96, 165, 250, 0.15);
+  --sidebar-hover-text: #ffffff;
+  --sidebar-selected-text: #eff6ff;
+  --sidebar-selected-border: rgba(147, 197, 253, 0.48);
+  --sidebar-arrow: #60a5fa;
+  --brand-mark-bg: rgba(44, 55, 79, 0.92);
+  --brand-mark-text: #93c5fd;
+  --brand-mark-border: rgba(147, 197, 253, 0.40);
+  --sidebar-note-icon: #b0c0d8;
+  --sidebar-note-text: #b0c0d8;
+  --sidebar-note-arrow: #b0c0d8;
+  --sidebar-version-text: #b0c0d8;
+  --sidebar-version-muted: #b0c0d8;
+  --sidebar-version-number: #bfdbfe;
+  --sidebar-strong-hover: #ffffff;
+  --sidebar-dirty: #fbbf24;
+  --success-bg: rgba(16, 185, 129, 0.22);
+  --success-text: #86efac;
+  --error-bg: rgba(244, 63, 94, 0.22);
+  --error-text: #fecdd3;
+  --hero-bg: rgba(39, 48, 70, 0.88);
+  --hero-line: rgba(147, 197, 253, 0.30);
+  --shadow: 0 12px 32px rgba(9, 14, 26, 0.30);
+  --focus: #60a5fa;
+  --selection: rgba(96, 165, 250, 0.34);
+  --secondary-bg: rgba(48, 59, 84, 0.92);
+  --art-back: #60a5fa;
+  --art-small: #a5b4fc;
+  --art-dot: #38bdf8;
+  --card-index: #93c5fd;
+  --empty-icon: #60a5fa;
+  color-scheme: dark;
+}

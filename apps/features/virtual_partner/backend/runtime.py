@@ -1644,10 +1644,15 @@ class PartnerRuntime:
         return {"opened": True, "url": url}
 
     def bili_cover(self, episode_id: str) -> dict:
-        ep, ctype, bvid, aid, _ = self._require_bili_episode(episode_id)
+        ep = self.brain.get_episode(episode_id)
+        if not ep:
+            raise ProtocolError("NOT_FOUND", "找不到这条情景记忆。")
         existing = (ep.get("meta") or {}).get("coverDataUrl") or ""
         if existing:
             return {"episode": ep, "coverDataUrl": existing}
+        if ep.get("kind") == "acfun" or (ep.get("meta") or {}).get("platform") == "acfun":
+            return {"episode": ep, "coverDataUrl": ""}
+        ep, ctype, bvid, aid, _ = self._require_bili_episode(episode_id)
         if ctype == "article" and aid:
             info = self.bili_account.read_article(aid)
         elif bvid:

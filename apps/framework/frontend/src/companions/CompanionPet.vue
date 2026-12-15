@@ -61,7 +61,7 @@ const interactionHint = computed(() => props.smart ? '点击聊天，拖动可�
   primaryAction.value && allowAnimation.value ? `点击${actionLabel(primaryAction.value)}，可拖动` : '可拖动');
 const dimensions = computed(() => ({
   '--pet-size': companionSize(props.size) + 'px',
-  '--pet-width': Math.max(296, companionSize(props.size) + 80) + 'px',
+  '--pet-width': Math.max(props.smart ? 436 : 296, companionSize(props.size) + 80) + 'px',
   '--pet-opacity': String(companionOpacity(props.opacity) / 100),
 }));
 const greetings = ['我在这里，慢慢来。', '今天也给自己留一点空间。', '一起把小事做好。'];

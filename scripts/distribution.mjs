@@ -13,13 +13,16 @@ export const MODULE_DEFINITIONS = Object.freeze({
   'deepseek-harness': Object.freeze({ sourcePath: 'plugins/deepseek-harness/integrations/opendesk', testFixture: false,
     externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/deepseek-harness', workDirectory: '.cache/deepseek-harness-build',
       pythonEnv: 'OPENDESK_DSH_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_PYTHON']), pythonConfig: 'dshPython', pythonConfigAliases: Object.freeze(['python']) }) }),
+  't3-code': Object.freeze({ sourcePath: 'plugins/t3-code/integrations/opendesk', testFixture: false,
+    externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/t3-code', workDirectory: '.cache/t3-code-build',
+      pythonEnv: 'OPENDESK_T3_CODE_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_PYTHON']), pythonConfig: 't3CodePython', pythonConfigAliases: Object.freeze(['python']) }) }),
   'nimda-workspace': Object.freeze({ sourcePath: 'plugins/media-manager/integrations/opendesk', testFixture: false,
     externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/media-manager', workDirectory: '.cache/media-manager-build',
       pythonEnv: 'OPENDESK_MEDIA_MANAGER_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_WORK_MANAGER_PYTHON']),
       pythonConfig: 'mediaManagerPython', pythonConfigAliases: Object.freeze(['workManagerPython']) }) }),
 });
 // CLI names may change independently of installed package identities.
-export const MODULE_BUILD_ALIASES = Object.freeze({ 'media-manager': 'nimda-workspace', dsh: 'deepseek-harness' });
+export const MODULE_BUILD_ALIASES = Object.freeze({ 'media-manager': 'nimda-workspace', dsh: 'deepseek-harness', t3: 't3-code', t3code: 't3-code' });
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const plainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

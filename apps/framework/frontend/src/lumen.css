@@ -182,6 +182,11 @@
               radial-gradient(ellipse at 82% 22%, #231a48 0%, transparent 54%),
               #0b0e15;
 }
+.lumen-backdrop.is-dusk {
+  background: radial-gradient(ellipse at 18% 18%, #264878 0%, transparent 56%),
+              radial-gradient(ellipse at 82% 22%, #3a3173 0%, transparent 54%),
+              #1e2536;
+}
 .lumen-canvas {
   display: block;
   width: 100%;
@@ -420,6 +425,82 @@
   color-scheme: dark;
 }
 
+/* ---- Soft Luminous Slate-Dusk Dark Mode (暮霭柔暗 — Lighter, airy deep palette) ---- */
+:root[data-ui-style="lumen"][data-theme="dusk"] {
+  --bg: #1e2536;
+  --surface: rgba(38, 47, 68, 0.90);
+  --surface-soft: rgba(45, 55, 78, 0.90);
+  --text: #f3f6fc;
+  --muted: #bcc9de;
+  --border: rgba(191, 214, 248, 0.17);
+  --control-border: rgba(147, 197, 253, 0.36);
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.18);
+  --accent-gradient: linear-gradient(110deg, #3b82f6 0%, #6366f1 52%, #38bdf8 100%);
+  --accent-glow: rgba(96, 165, 250, 0.32);
+  --on-accent: #ffffff;
+  --focus: #60a5fa;
+  --selection: rgba(96, 165, 250, 0.34);
+  --hero-bg: rgba(39, 48, 70, 0.88);
+  --hero-line: rgba(147, 197, 253, 0.30);
+  --secondary-bg: rgba(48, 59, 84, 0.92);
+  --empty-icon: #60a5fa;
+  --card-index: #93c5fd;
+  --shadow: 0 14px 36px rgba(9, 14, 26, 0.32);
+  --sidebar: rgba(36, 44, 64, 0.90);
+  --sidebar-text: #dce6f5;
+  --sidebar-strong: #f8fafc;
+  --sidebar-muted: #b0c0d8;
+  --sidebar-label: #b0c0d8;
+  --sidebar-line: rgba(191, 214, 248, 0.15);
+  --sidebar-hover: rgba(96, 165, 250, 0.15);
+  --sidebar-hover-text: #ffffff;
+  --sidebar-active: rgba(96, 165, 250, 0.20);
+  --sidebar-selected-text: #eff6ff;
+  --sidebar-selected-border: rgba(147, 197, 253, 0.48);
+  --sidebar-arrow: #60a5fa;
+  --brand-mark-text: #93c5fd;
+  --brand-mark-border: rgba(147, 197, 253, 0.40);
+  --sidebar-version-text: #b0c0d8;
+  --sidebar-version-number: #bfdbfe;
+  --sidebar-strong-hover: #ffffff;
+  --success-bg: rgba(16, 185, 129, 0.22);
+  --success-text: #86efac;
+  --error-bg: rgba(244, 63, 94, 0.22);
+  --error-text: #fecdd3;
+
+  --lumen-bar-bg: linear-gradient(180deg, rgba(39, 48, 70, 0.92), rgba(33, 41, 61, 0.88));
+  --lumen-bar-border: rgba(191, 214, 248, 0.16);
+  --lumen-bar-shadow: inset 0 -1px 0 rgba(226, 238, 255, 0.08), 0 6px 22px rgba(9, 14, 26, 0.26);
+  --lumen-card-bg: linear-gradient(155deg, rgba(43, 53, 77, 0.90), rgba(35, 44, 65, 0.86));
+  --lumen-card-border: rgba(191, 214, 248, 0.17);
+  --lumen-card-shadow: inset 0 1px 0 rgba(226, 238, 255, 0.12), 0 12px 32px rgba(9, 14, 26, 0.28);
+  --lumen-card-hover-bg: linear-gradient(155deg, rgba(53, 65, 92, 0.94), rgba(43, 54, 78, 0.90));
+  --lumen-hero-bg: linear-gradient(135deg, rgba(42, 52, 76, 0.90) 0%, rgba(46, 54, 84, 0.86) 60%, rgba(36, 45, 68, 0.88) 100%);
+  --lumen-hero-border: rgba(147, 197, 253, 0.34);
+  --lumen-hero-shadow: inset 0 1px 0 rgba(226, 238, 255, 0.14), 0 16px 40px rgba(9, 14, 26, 0.34);
+  --lumen-brand-grad: linear-gradient(95deg, #f8fafc 20%, #bfdbfe 100%);
+  --lumen-title-grad: linear-gradient(100deg, #f8fafc 20%, #e2e8f0 68%, #bfdbfe 100%);
+  --lumen-eyebrow: #93c5fd;
+  --lumen-desc: #dce6f5;
+  --lumen-input-bg: rgba(29, 36, 54, 0.92);
+  --lumen-input-border: rgba(147, 197, 253, 0.36);
+  --lumen-row-bg: rgba(46, 57, 82, 0.86);
+  --lumen-badge-bg: rgba(36, 48, 74, 0.90);
+  --lumen-badge-border: rgba(147, 197, 253, 0.38);
+  --lumen-badge-text: #dbeafe;
+  --lumen-hud-bg: rgba(32, 41, 62, 0.88);
+  --lumen-hud-border: rgba(147, 197, 253, 0.38);
+  --lumen-hud-text: #dce6f5;
+  --lumen-svg-grid: rgba(147, 197, 253, 0.30);
+  --lumen-svg-inner: rgba(165, 180, 252, 0.56);
+  --lumen-svg-prism: #93c5fd;
+  --lumen-svg-facet: rgba(147, 197, 253, 0.58);
+  --lumen-svg-bracket: rgba(96, 165, 250, 0.62);
+  color-scheme: dark;
+}
+
 :root[data-ui-style="lumen"] .app-shell {
   position: relative;
   grid-template-columns: minmax(0, 1fr);
@@ -591,7 +672,7 @@
 }
 
 /* Explicit high-contrast form controls, rows, code pills & alerts */
-:root[data-ui-style="lumen"] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+:root[data-ui-style="lumen"] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):not(.bubble-input) {
   background: var(--lumen-input-bg);
   border-color: var(--lumen-input-border);
   color: var(--text);
@@ -800,7 +881,8 @@
   user-select: none;
   filter: drop-shadow(0 12px 22px rgba(14, 165, 233, 0.24));
 }
-:root[data-ui-style="lumen"][data-theme="dark"] .lumen-companion-media {
+:root[data-ui-style="lumen"][data-theme="dark"] .lumen-companion-media,
+:root[data-ui-style="lumen"][data-theme="dusk"] .lumen-companion-media {
   filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 18px rgba(56, 189, 248, 0.22));
 }
 .lumen-hud-tags {
@@ -1287,6 +1369,23 @@
   --lumen-hero-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 22px 54px rgba(0, 0, 0, 0.52);
   --lumen-row-bg: rgba(22, 30, 46, 0.46);
   --lumen-input-bg: rgba(18, 24, 38, 0.64);
+}
+:root[data-ui-style="lumen"][data-frosted="true"][data-theme="dusk"] {
+  --surface: rgba(42, 52, 76, 0.54);
+  --surface-soft: rgba(48, 60, 86, 0.48);
+  --secondary-bg: rgba(52, 65, 92, 0.60);
+  --lumen-bar-bg: linear-gradient(180deg, rgba(42, 52, 76, 0.64), rgba(34, 43, 64, 0.52));
+  --lumen-bar-border: rgba(219, 234, 254, 0.24);
+  --lumen-bar-shadow: inset 0 -1px 0 rgba(239, 246, 255, 0.14), 0 12px 32px rgba(10, 15, 28, 0.30);
+  --lumen-card-bg: linear-gradient(145deg, rgba(46, 57, 83, 0.58), rgba(36, 45, 68, 0.46));
+  --lumen-card-border: rgba(219, 234, 254, 0.22);
+  --lumen-card-shadow: inset 0 1px 0 rgba(239, 246, 255, 0.22), inset 0 -1px 0 rgba(219, 234, 254, 0.08), 0 16px 38px rgba(10, 15, 28, 0.34);
+  --lumen-card-hover-bg: linear-gradient(145deg, rgba(58, 72, 102, 0.70), rgba(46, 57, 83, 0.58));
+  --lumen-hero-bg: linear-gradient(130deg, rgba(46, 57, 83, 0.60) 0%, rgba(42, 52, 78, 0.48) 56%, rgba(52, 48, 86, 0.52) 100%);
+  --lumen-hero-border: rgba(147, 197, 253, 0.34);
+  --lumen-hero-shadow: inset 0 1px 0 rgba(239, 246, 255, 0.24), 0 20px 46px rgba(10, 15, 28, 0.38);
+  --lumen-row-bg: rgba(48, 60, 86, 0.48);
+  --lumen-input-bg: rgba(34, 43, 64, 0.66);
 }
 :root[data-ui-style="lumen"][data-frosted="true"] .sidebar,
 :root[data-ui-style="lumen"][data-frosted="true"] .welcome-panel,

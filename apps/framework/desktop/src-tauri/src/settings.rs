@@ -143,6 +143,7 @@ pub enum Theme {
     Light,
     #[serde(alias = "graphite")]
     Dark,
+    Dusk,
     Sakura,
     Ocean,
 }
@@ -687,10 +688,14 @@ mod tests {
     fn each_ui_style_round_trips_independently_of_theme() {
         let root = std::env::temp_dir().join(format!("opendesk-settings-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&root);
-        for (style, serialized) in [(UiStyle::Lumen, "lumen")] {
+        for (theme, expected) in [
+            (Theme::Ocean, "ocean"),
+            (Theme::Dusk, "dusk"),
+            (Theme::Dark, "dark"),
+        ] {
             let settings = Settings {
-                ui_style: style,
-                theme: Theme::Ocean,
+                ui_style: UiStyle::Lumen,
+                theme,
                 close_to_tray: false,
                 ..Settings::default()
             };
@@ -698,8 +703,8 @@ mod tests {
             assert_eq!(SettingsStore::new(&root).load().unwrap(), settings);
             let persisted: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
-            assert_eq!(persisted["uiStyle"], serialized);
-            assert_eq!(persisted["theme"], "ocean");
+            assert_eq!(persisted["uiStyle"], "lumen");
+            assert_eq!(persisted["theme"], expected);
         }
         // Retired styles & themes load compatibly in memory without touching disk.
         for (retired_theme, retired_style, expected_theme) in [

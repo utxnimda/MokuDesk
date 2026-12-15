@@ -1,6 +1,6 @@
 import type { HostModuleSummary, HostOpenModuleResult, HostTool, HostToolIdentity } from '../../../module-sdk/src/module-tools';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import frameworkDefaults from '../../../../../config/framework/defaults.json';
 import type {
   InstallCandidatesResponse,
@@ -147,7 +147,7 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
       request: (payload) => request('smart_request', { request: payload }),
       surface: (payload) => request('smart_surface', { request: payload }),
       window: (action, automatic, pinned) => request('companion_panel_window', { action, automatic, pinned }),
-      listen: <T>(event: 'smart-update'|'smart-action'|'smart-snapshot', handler:(value:T)=>void) => events(event, value=>handler(value as T)),
+      listen: <T>(event: 'smart-update-pet'|'smart-update-panel'|'smart-update-menu'|'smart-action'|'smart-snapshot', handler:(value:T)=>void) => events(event, value=>handler(value as T)),
     } : undefined,
     getInfo: () => request('host_info'),
     getSettings: () => request('settings_get'),
@@ -227,7 +227,10 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
 }
 
 const desktop = typeof window !== 'undefined' && isTauri();
-export const host = createHostAdapter(desktop ? invoke : undefined, desktop ? (event, callback) => listen(event, (message) => callback(message.payload)) : undefined);
+export const host = createHostAdapter(
+  desktop ? invoke : undefined,
+  desktop ? (event, callback) => getCurrentWebviewWindow().listen(event, (message) => callback(message.payload)) : undefined,
+);
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;

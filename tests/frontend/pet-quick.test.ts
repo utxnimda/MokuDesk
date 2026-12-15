@@ -58,9 +58,30 @@ describe('头像气泡预设', () => {
     queue.update(snapshot, context, p, 1);
     const pet = queue.pet(snapshot, context, p, 1);
     expect(pet.bubbleStyle).toBe('round');
+    expect(pet.bubbleLayout).toBe('expanded');
     expect(pet.bubble).toMatchObject({ chat: false, canAsk: false });
     expect(pet.bubble?.kind).toBeUndefined();
     expect(pet.bubble?.text).not.toContain(chat.text);
+  });
+
+  it.each([
+    ['expanded', 'expanded', null],
+    ['expandable', 'expandable', '展开全部'],
+    ['summary', 'summary', '查看全文'],
+  ] as const)('renders %s bubble reading layout with appropriate overflow affordance', async (bubbleLayout, attr, cue) => {
+    const longEvent: SmartEvent = { ...chat, id: 'long-' + bubbleLayout, text: '这是一条比较长的推送内容，用来测试不同气泡阅读方式在桌面上的展示与展开交互。'.repeat(3) };
+    const p: SmartSettings = { ...settings, bubbleLayout };
+    const queue = new Feedback();
+    queue.update({ ...snapshot, events: [] }, context, p, 0);
+    queue.update({ ...snapshot, events: [longEvent] }, context, p, 1);
+    const pet = queue.pet({ ...snapshot, events: [longEvent] }, context, p, 1);
+    expect(pet.bubbleLayout).toBe(bubbleLayout);
+    expect(pet.bubble?.text.length).toBeGreaterThan(100);
+    const smart = { ...pet, quick: quickPet({ ...snapshot, events: [longEvent] }, context, p, emptyReceipt(), false) };
+    const html = await renderToString(createSSRApp(PetBubble, { smart, active: true, greeting: '', canPlay: true, actions: [] }));
+    expect(html).toContain(`data-layout="${attr}"`);
+    if (cue) expect(html).toContain(cue);
+    else expect(html).not.toContain('展开全部');
   });
 });
 

@@ -17,6 +17,7 @@ _BOOT_PALETTES = {
     "ocean": ("#eaf4ff", "#0f172a"),
     "sakura": ("#fdfafa", "#252333"),
     "light": ("#f5f8fd", "#0f172a"),
+    "dusk": ("#1e2536", "#f3f6fc"),
     "dark": ("#0b0e15", "#edf2fa"),
     "native": ("#101827", "#edf2fa"),
 }

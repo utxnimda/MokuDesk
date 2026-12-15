@@ -18,6 +18,11 @@ const shapes = [
   { id: 'cloud', label: '云朵心语' },
   { id: 'round', label: '短尾圆泡' },
 ] as const;
+const layouts = [
+  { id: 'expanded', label: '大泡直读', hint: '宽幅不规则大泡一次显示约 9 行正文，配极细悬浮滚动条。' },
+  { id: 'expandable', label: '双态展开', hint: '默认 3 行轻巧气泡无滚动条，内容较长时可原地点击「展开全部」。' },
+  { id: 'summary', label: '摘要跳小窗', hint: '固定 3 行摘要不滚动，点正文或「查看全文」直接弹出独立对话小窗。' },
+] as const;
 const levels: Record<SmartLevel, string> = {
   record: '仅记录', status: '动作 / 状态', badge: '角标', bubble: '气泡', panel: '小窗',
 };
@@ -30,6 +35,7 @@ const mode = computed(() => modes.find(({ id }) => {
   const preset = smartPreset(id);
   return smartKinds.every(kind => preset[kind] === props.settings.levels[kind]);
 }));
+const layout = computed(() => layouts.find(({ id }) => id === (props.settings.bubbleLayout ?? 'expanded')) ?? layouts[0]);
 const confirming = ref(false);
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
@@ -130,6 +136,14 @@ function toggleSource(id: string) {
           {{ shape.label }}
         </button>
       </div>
+      <div class="layouts" role="group" aria-label="气泡阅读方式">
+        <strong>气泡阅读</strong>
+        <button v-for="item in layouts" :key="item.id" type="button"
+          :aria-pressed="(settings.bubbleLayout ?? 'expanded') === item.id" @click="change({ bubbleLayout: item.id })">
+          {{ item.label }}
+        </button>
+        <small>{{ layout.hint }}</small>
+      </div>
       <details>
         <summary><SlidersHorizontal :size="15" />按活动调整反馈</summary>
         <div class="choices">
@@ -194,13 +208,16 @@ fieldset { border: 0; min-width: 0; padding: 0; margin: 16px 0 0; }
 .modes button[aria-pressed=true] { color: var(--on-accent); font-weight: 600; background: var(--accent-gradient); box-shadow: 0 4px 12px var(--accent-glow); }
 small { color: var(--muted); font-size: 12px; }
 .shapes { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 14px 0; }
-.shapes strong { margin-right: 5px; }
-.shapes button {
+.shapes strong, .layouts strong { margin-right: 5px; }
+.shapes button, .layouts button {
   display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 12px;
   color: var(--text); background: var(--surface-soft); border: 1px solid var(--control-border);
 }
-.shapes button:hover, .shapes button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
-.shapes button[aria-pressed=true] { font-weight: 600; }
+.shapes button:hover, .shapes button[aria-pressed=true],
+.layouts button:hover, .layouts button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.shapes button[aria-pressed=true], .layouts button[aria-pressed=true] { font-weight: 600; }
+.layouts { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 0 0 14px; }
+.layouts small { flex-basis: 100%; margin-top: 2px; }
 .shapes svg { width: 35px; height: 23px; color: var(--accent); }
 .shapes svg:not(.lucide) { --edge: var(--accent); }
 details { border-top: 1px solid var(--border); }

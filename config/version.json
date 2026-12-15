@@ -34,6 +34,25 @@
   ],
   "releases": [
     {
+      "version": "1.6.0",
+      "date": "2026-12-15",
+      "summary": "新增「暮霭柔暗」柔和深色主题，接入 T3 Code 开源多 Agent 控制面页签，增强桌宠气泡布局与虚拟伙伴封面预算控制。",
+      "changes": [
+        {
+          "featureId": "core.personalization",
+          "version": "0.4.0",
+          "type": "changed",
+          "description": "新增「暮霭柔暗（dusk）」柔和深色主题，提供比曜石暗夜更明亮通透的暮蓝深灰光场与磨砂玻璃层次，并经 module-sdk 同步至兼容插件。"
+        },
+        {
+          "featureId": "core.companion",
+          "version": "0.6.0",
+          "type": "changed",
+          "description": "桌宠智能陪伴气泡支持展开/可展开/摘要三种布局与独立更新通道，补充暮霭柔暗右键菜单适配。"
+        }
+      ]
+    },
+    {
       "version": "1.5.0",
       "date": "2026-12-14",
       "summary": "在桌面伙伴的对话和见闻中查看封面、播放视频，修正气泡聊天意外展开和小窗排版。",

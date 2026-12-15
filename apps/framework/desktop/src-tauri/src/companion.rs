@@ -11,11 +11,11 @@ use std::{
 use tauri::{Emitter, Manager};
 
 pub const LABEL: &str = "companion";
-// A 320-DIP bubble can extend 86% of its width to either side of the head.
+// A 420-DIP irregular cloud/dialogue bubble can extend 86% of its width to either side of the head.
 // Reserve both sides up front so a new message never moves the avatar.
-pub const SPEECH_WIDTH: f64 = 576.0;
-// 182 DIP for the composer and its tail, 35 for the toolbar, 15 for padding/shadow.
-pub const WINDOW_CHROME: u16 = 232;
+pub const SPEECH_WIDTH: f64 = 736.0;
+// Up to 330 DIP for expanded organic cloud/dialogue bubble + tail, 35 for toolbar, 15 for padding/shadow.
+pub const WINDOW_CHROME: u16 = 380;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -363,6 +363,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
             .map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
         ensure_hit_test_loop(app);
+        app.state::<crate::AppState>().smart.wake();
         window
             .emit("companion-visibility-changed", true)
             .map_err(|e| e.to_string())?;
@@ -403,6 +404,7 @@ pub fn show(app: &tauri::AppHandle, settings: &PetSettings) -> Result<(), String
         }
         window.show().map_err(|e| e.to_string())?;
         ensure_hit_test_loop(app);
+        app.state::<crate::AppState>().smart.wake();
         Ok(())
     })();
     if position_result.is_err() {
@@ -452,17 +454,17 @@ mod tests {
 
     #[test]
     fn side_bubbles_share_a_stable_center_and_fit_narrow_scaled_displays() {
-        assert_eq!(window_size(160, None), LogicalSize::new(576.0, 392.0));
+        assert_eq!(window_size(160, None), LogicalSize::new(736.0, 540.0));
         let normal = window_size(256, Some((1920, 1.5)));
-        assert_eq!(normal, LogicalSize::new(576.0, 488.0));
-        assert!(normal.width / 2.0 >= 320.0 * 0.86 + 6.0);
-        assert_eq!(window_size(512, Some((1920, 1.5))).width, 592.0);
+        assert_eq!(normal, LogicalSize::new(736.0, 636.0));
+        assert!(normal.width / 2.0 >= 420.0 * 0.86 + 6.0);
+        assert_eq!(window_size(512, Some((1920, 1.5))).width, 736.0);
 
         let work = area(-775, 24, 775, 1080);
         let narrow = window_size(256, Some((work.size.width, 1.5)));
         assert_eq!(narrow, LogicalSize::new(516.0, normal.height));
         let corner = clamp_position(PhysicalPosition::new(0, 1200), narrow, 1.5, &work).unwrap();
-        assert_eq!(corner, PhysicalPosition::new(-774, 372));
+        assert_eq!(corner, PhysicalPosition::new(-774, 150));
     }
 
     #[test]

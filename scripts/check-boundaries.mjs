@@ -273,7 +273,7 @@ function checkMetadata() {
   const defaultsPath = 'config/framework/defaults.json';
   try {
     const value = JSON.parse(readFileSync(resolve(root, defaultsPath), 'utf8'));
-    if (!value || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'closeToTray,frostedGlass,packageUpdates,personalization,schemaVersion,stageVisual,theme,uiStyle' || value.schemaVersion !== 1 || !['system', 'light', 'dark', 'sakura', 'ocean'].includes(value.theme) || value.uiStyle !== 'lumen' || typeof value.frostedGlass !== 'boolean' || !['orbit', 'mobius', 'aurora-wave', 'nebula-vortex', 'cyber-cube'].includes(value.stageVisual) || typeof value.closeToTray !== 'boolean') {
+    if (!value || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'closeToTray,frostedGlass,packageUpdates,personalization,schemaVersion,stageVisual,theme,uiStyle' || value.schemaVersion !== 1 || !['system', 'light', 'dark', 'dusk', 'sakura', 'ocean'].includes(value.theme) || value.uiStyle !== 'lumen' || typeof value.frostedGlass !== 'boolean' || !['orbit', 'mobius', 'aurora-wave', 'nebula-vortex', 'cyber-cube'].includes(value.stageVisual) || typeof value.closeToTray !== 'boolean') {
       report(defaultsPath, 1, 'settings-schema', 'Expected schema v1 with schemaVersion, theme, uiStyle, frostedGlass, stageVisual, closeToTray, personalization and packageUpdates. Update the contract intentionally when the schema changes.');
     }
     const p = value.personalization;

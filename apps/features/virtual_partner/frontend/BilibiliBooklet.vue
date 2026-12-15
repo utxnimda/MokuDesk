@@ -137,7 +137,7 @@ function fmtClock(ms: number) {
 }
 
 async function ensureCover() {
-  if (coverLoading.value || coverUrl.value || isAcfun.value) return;
+  if (coverLoading.value || coverUrl.value) return;
   coverLoading.value = true;
   try {
     const res = await props.host.callWorker<{ episode: Episode; coverDataUrl: string }>('partner.bilibili.cover', {

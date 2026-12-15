@@ -44,6 +44,7 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
         tokio::time::timeout(std::time::Duration::from_secs(12), async {
             loop {
                 if state.smart.panel_ready(view)?
+                    && state.smart.pet_quick_ready()?
                     && crate::companion_panel::desktop_context(app)?["panelVisible"] == true {
                     break Ok::<(), String>(());
                 }
@@ -58,6 +59,16 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
         crate::companion_panel::hide(app)?;
         if crate::companion_panel::desktop_context(app)?["panelVisible"] != false {
             return Err("Companion panel did not hide".into());
+        }
+    }
+    if let Some(pet_window) = app.get_webview_window(companion::LABEL) {
+        let before = state.smart.pet_sync_requests();
+        pet_window
+            .eval("document.querySelector('.companion-avatar')?.click()")
+            .map_err(|e| e.to_string())?;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        if state.smart.pet_sync_requests() != before {
+            return Err("Pet bubble lost quick chat state after panel updates.".into());
         }
     }
     Ok(true)

@@ -48,7 +48,9 @@ describe('desktop feedback preferences', () => {
     for (const channel of ['record', 'status', 'badge', 'bubble', 'panel']) {
       expect(html.match(new RegExp('<option[^>]*value="' + channel + '"', 'g'))).toHaveLength(smartKinds.length);
     }
-    for (const option of ['静音来源', '自动提醒间隔', '全屏游戏', '隐藏消息预览']) expect(html).toContain(option);
+    for (const option of ['静音来源', '自动提醒间隔', '全屏游戏', '隐藏消息预览', '气泡阅读方式', '大泡直读', '双态展开', '摘要跳小窗']) {
+      expect(html).toContain(option);
+    }
   });
 });
 

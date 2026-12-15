@@ -52,7 +52,7 @@ describe('deepseek-harness frontend helpers', () => {
   });
 
   it('resolves unified host style vs independent style cleanly', () => {
-    expect(DSH_INDEPENDENT_THEMES.map((t) => t.id)).toEqual(['native', 'ocean', 'sakura', 'light', 'dark']);
+    expect(DSH_INDEPENDENT_THEMES.map((t) => t.id)).toEqual(['native', 'ocean', 'sakura', 'light', 'dusk', 'dark']);
     expect(dshThemeLabel('native')).toBe('DSH 原生');
     expect(
       resolveEffectiveDshTheme(

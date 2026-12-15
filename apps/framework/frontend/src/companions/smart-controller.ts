@@ -2,7 +2,7 @@ import { onMounted, onUnmounted, provide, reactive, shallowRef, watch, type Inje
 import { errorMessage, type HostAdapter } from '../core/host';
 import { Feedback, isChat, validSnapshot } from './feedback';
 import { emptyReceipt, quickMessage, quickPet } from './pet-quick';
-import { smartDefaults, type PanelState, type SmartAction, type SmartContext, type SmartEvent, type SmartSettings, type SmartSnapshot, type SmartUpdate, type SmartView } from './smart';
+import { smartDefaults, type PanelState, type SmartAction, type SmartContext, type SmartEvent, type SmartSettings, type SmartSnapshot, type SmartSurfaceKey, type SmartUpdate, type SmartView } from './smart';
 
 interface Config { provider:string; settings:SmartSettings|null }
 interface SmartControls {
@@ -68,10 +68,27 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
     const older=[...feedback.unread.values()].filter(e=>snapshot?.live?.id!==e.id && !snapshot?.events.some(row=>row.id===e.id));
     panel.snapshot=snapshot && (!requestedTopic||requestedTopic===snapshot.topicId)
       ? {...snapshot,events:[...older,...snapshot.events]}:null;
+    const petQuick=snapshot
+      ? quickPet(snapshot,ctx,p,quick,panel.busy || !!requestedTopic && requestedTopic!==snapshot.topicId)
+      : null;
+    const syncHint=!snapshot
+      ? (connectionFailure || '正在等待伙伴初次同步…')
+      : !petQuick
+        ? (ctx.locked ? '系统当前处于锁屏/勿扰态，解锁后恢复（或点右上角 ↗ 在独立小窗聊）。'
+          : !ctx.visible ? '正在同步桌面宠物窗口状态…'
+          : !snapshot.topicId ? '伙伴尚未准备好当前话题，请打开虚拟伙伴页签检查。'
+          : '正在同步伙伴…')
+        : undefined;
     const pet=snapshot ? {
       ...feedback.pet(snapshot,ctx,p,now),
-      quick:quickPet(snapshot,ctx,p,quick,panel.busy || !!requestedTopic && requestedTopic!==snapshot.topicId),
-    } : {count:0,latest:'',thinking:false,wave:'',status:'',statusId:'',bubble:null};
+      quick:petQuick,
+      ...(syncHint ? { syncHint } : {}),
+    } : {
+      bubbleStyle:p.bubbleStyle ?? 'auto',
+      bubbleLayout:p.bubbleLayout ?? 'expanded',
+      count:0,latest:'',thinking:false,wave:'',status:'',statusId:'',bubble:null,
+      ...(syncHint ? { syncHint } : {}),
+    };
     await port.surface({type:'publish',pet,
       panel:panelCreated ? panel : null,menu:{paused:p.paused,muted:now<p.muteUntil,live:!!snapshot?.live}});
   }
@@ -167,6 +184,9 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
         return;
       case 'pause':return save({...state.settings,paused:!state.settings.paused});
       case 'mute':return save({...state.settings,muteUntil:action.until??0});
+      case 'sync':
+        if(!snapshot)return refresh();
+        break;
       case 'source':
         if(action.url)await port.request({type:'source',url:action.url});
         break;
@@ -227,20 +247,28 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
 }
 
 // Each owned window can read only its own presentation, never a module session/token.
-export function useSmartSurface<T>(host:HostAdapter,fail:(e:unknown)=>void){
+export function useSmartSurface<T>(host:HostAdapter,surface:SmartSurfaceKey,fail:(e:unknown)=>void,resync?:Ref<number>){
   const value=shallowRef<T|null>(null);
   let dispose:(()=>void)|undefined;
   let closed=false;
+  async function readNow(){
+    if(!host.smart||closed)return;
+    try{
+      const state=await host.smart.surface<T|null>({type:'read'});
+      if(!closed)value.value=state;
+    }catch(e){fail(e)}
+  }
   onMounted(async()=>{
     if(!host.smart)return;
     try{
       let updated=false;
-      dispose=await host.smart.listen<T|null>('smart-update',next=>{updated=true;value.value=next});
+      dispose=await host.smart.listen<T|null>(`smart-update-${surface}`,next=>{updated=true;value.value=next});
       if(closed){dispose();return}
       const state=await host.smart.surface<T|null>({type:'read'});
       if(!updated&&!closed)value.value=state;
     }catch(e){fail(e)}
   });
+  if(resync) watch(resync,()=>{void readNow()});
   onUnmounted(()=>{closed=true;dispose?.()});
   return value;
 }

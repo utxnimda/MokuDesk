@@ -53,6 +53,13 @@ const THEME_COLORS: Record<Appearance, VisualColors> = {
     core: [240, 249, 255],
     dark: true,
   },
+  dusk: {
+    primary: [96, 165, 250],
+    secondary: [165, 180, 252],
+    warm: [251, 191, 36],
+    core: [248, 250, 252],
+    dark: true,
+  },
 };
 
 function rgba(c: [number, number, number], a: number): string {

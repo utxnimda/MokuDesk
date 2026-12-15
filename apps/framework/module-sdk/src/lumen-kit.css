@@ -73,6 +73,21 @@
   --md-btn-secondary-bg: rgba(24, 32, 50, 0.84);
 }
 
+:root[data-theme="dusk"],
+[data-theme-preview="dusk"] {
+  --md-bar-bg: linear-gradient(180deg, rgba(40, 49, 71, 0.90), rgba(33, 41, 61, 0.84));
+  --md-bar-border: rgba(191, 214, 248, 0.18);
+  --md-bar-shadow: inset 0 -1px 0 rgba(226, 238, 255, 0.09), 0 10px 28px rgba(10, 15, 28, 0.26);
+  --md-card-bg: linear-gradient(145deg, rgba(43, 53, 77, 0.88), rgba(35, 44, 65, 0.82));
+  --md-card-hover-bg: linear-gradient(145deg, rgba(53, 65, 92, 0.94), rgba(43, 54, 78, 0.88));
+  --md-card-border: rgba(191, 214, 248, 0.18);
+  --md-card-shadow: inset 0 1px 0 rgba(226, 238, 255, 0.14), 0 14px 34px rgba(10, 15, 28, 0.28);
+  --md-row-bg: rgba(48, 59, 84, 0.78);
+  --md-input-bg: rgba(31, 39, 58, 0.90);
+  --md-input-border: rgba(147, 197, 253, 0.34);
+  --md-btn-secondary-bg: rgba(50, 62, 88, 0.84);
+}
+
 /* Deep Frosted Crystal Glass Overlay (syncs with host frostedGlass toggle) */
 :root[data-frosted="true"],
 [data-md-frosted="true"] {
@@ -108,6 +123,19 @@
   --md-row-bg: rgba(22, 30, 46, 0.46);
   --md-input-bg: rgba(18, 24, 38, 0.64);
   --md-btn-secondary-bg: rgba(24, 32, 50, 0.58);
+}
+
+:root[data-frosted="true"][data-theme="dusk"],
+[data-md-frosted="true"][data-theme-preview="dusk"] {
+  --md-bar-bg: linear-gradient(180deg, rgba(42, 52, 76, 0.64), rgba(34, 43, 64, 0.52));
+  --md-bar-border: rgba(219, 234, 254, 0.24);
+  --md-card-bg: linear-gradient(145deg, rgba(46, 57, 83, 0.58), rgba(36, 45, 68, 0.46));
+  --md-card-hover-bg: linear-gradient(145deg, rgba(58, 72, 102, 0.70), rgba(46, 57, 83, 0.58));
+  --md-card-border: rgba(219, 234, 254, 0.24);
+  --md-card-shadow: inset 0 1px 0 rgba(239, 246, 255, 0.22), 0 16px 38px rgba(10, 15, 28, 0.34);
+  --md-row-bg: rgba(48, 60, 86, 0.48);
+  --md-input-bg: rgba(34, 43, 64, 0.66);
+  --md-btn-secondary-bg: rgba(52, 65, 92, 0.60);
 }
 
 /* =========================================================================

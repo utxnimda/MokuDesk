@@ -48,6 +48,14 @@ const PALETTES: Record<Appearance, ShaderPalette> = {
     warm: [0.86, 0.54, 0.24],
     darkMode: 1,
   },
+  dusk: {
+    baseA: [0.118, 0.146, 0.218],
+    baseB: [0.168, 0.200, 0.292],
+    ribbonA: [0.28, 0.66, 0.96],
+    ribbonB: [0.52, 0.44, 0.94],
+    warm: [0.94, 0.66, 0.40],
+    darkMode: 0.88,
+  },
 };
 
 const VERT_SRC = `#version 300 es

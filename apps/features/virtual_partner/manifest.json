@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "virtual-partner",
   "label": "虚拟伙伴",
-  "version": "1.12.1",
+  "version": "1.12.3",
   "hostApi": 1,
   "target": "windows-x64",
   "frontend": "frontend/index.html",
@@ -78,5 +78,8 @@
     "partner.acfun.open"
   ],
   "dataSchema": 2,
-  "source": {"commit": null, "dirty": true}
+  "source": {
+    "commit": null,
+    "dirty": true
+  }
 }

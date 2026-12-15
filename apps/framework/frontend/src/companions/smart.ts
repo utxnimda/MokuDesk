@@ -3,6 +3,7 @@ export type SmartKind = typeof smartKinds[number];
 export type SmartLevel = 'record' | 'status' | 'badge' | 'bubble' | 'panel';
 export type SmartMode = 'quiet' | 'daily' | 'bubbles' | 'active';
 export type BubbleStyle = 'auto' | 'dialogue' | 'cloud' | 'round';
+export type BubbleLayout = 'expanded' | 'expandable' | 'summary';
 export interface SmartSettings {
   enabled: boolean;
   paused: boolean;
@@ -13,6 +14,7 @@ export interface SmartSettings {
   mutedSources: string[];
   bubbleSeconds: number;
   bubbleStyle?: BubbleStyle;
+  bubbleLayout?: BubbleLayout;
   intervalMinutes: number;
   levels: Record<SmartKind, SmartLevel>;
 }
@@ -60,9 +62,11 @@ export interface QuickPet {
 }
 export interface SmartPet {
   bubbleStyle?: BubbleStyle;
+  bubbleLayout?: BubbleLayout;
   count: number; latest: string; thinking: boolean; wave: string; status: string; statusId: string;
   bubble: {id:string; title:string; text:string; chat:boolean; seconds:number; canAsk?:boolean; kind?:SmartKind} | null;
   quick?: QuickPet | null;
+  syncHint?: string;
 }
 export interface SmartMenu { muted:boolean; paused:boolean; live:boolean }
 export interface PanelState {
@@ -73,9 +77,10 @@ export interface PanelState {
 export interface SmartContext {visible:boolean;fullscreen:boolean;locked:boolean;panelVisible:boolean}
 export interface SmartUpdate {snapshot?:SmartSnapshot; context?:SmartContext;error?:string;refresh?:boolean}
 export interface SmartAction {
-  type:'chat'|'feed'|'open'|'later'|'topic'|'send'|'quickSend'|'read'|'source'|'pin'|'close'|'main'|'live'|'mute'|'pause'|'settings';
+  type:'chat'|'feed'|'open'|'later'|'topic'|'send'|'quickSend'|'read'|'source'|'pin'|'close'|'main'|'live'|'mute'|'pause'|'settings'|'sync';
   generation?:number; message?:SmartSend; id?:string; url?:string; pinned?:boolean; until?:number; inPanel?:boolean;
 }
+export type SmartSurfaceKey = 'pet' | 'panel' | 'menu';
 export interface SmartBridge {
   request<T>(request:{type:'status'}|{type:'preview';provider:string}|{type:'save';provider:string;settings:SmartSettings}
     |{type:'source';url:string}|{type:'send';message:SmartSend}|{type:'topic';id:string|null}):Promise<T>;
@@ -83,6 +88,6 @@ export interface SmartBridge {
     |{type:'media';episodeId:string;action:MediaAction}
     |{type:'publish';pet:SmartPet|null;menu:SmartMenu|null;panel:PanelState|null}):Promise<T>;
   window(action:'show'|'hide'|'drag',automatic:boolean,pinned:boolean):Promise<void>;
-  listen<T>(event:'smart-update'|'smart-action'|'smart-snapshot',handler:(value:T)=>void):Promise<()=>void>;
+  listen<T>(event:`smart-update-${SmartSurfaceKey}`|'smart-action'|'smart-snapshot',handler:(value:T)=>void):Promise<()=>void>;
 }
 export interface SmartSend { topicId: string; text: string; requestId: string; focusEpisodeId?: string }

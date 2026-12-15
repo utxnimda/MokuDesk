@@ -288,5 +288,22 @@ onUnmounted(() => {
   --pet-error-ink: #fecdd3;
 }
 :root[data-theme="dark"] .pet-menu-card { background: linear-gradient(180deg, var(--pet-card), var(--pet-card)), #0b0e14; }
+:root[data-theme="dusk"] .pet-menu-panel {
+  --pet-card: rgba(38, 47, 68, 0.96);
+  --pet-ink: #f3f6fc;
+  --pet-muted: #bcc9de;
+  --pet-line: rgba(191, 214, 248, 0.18);
+  --pet-soft: rgba(48, 59, 84, 0.94);
+  --pet-mint: rgba(96, 165, 250, 0.18);
+  --pet-mint-line: rgba(147, 197, 253, 0.48);
+  --pet-accent: #60a5fa;
+  --pet-strong: rgba(96, 165, 250, 0.26);
+  --pet-avatar: linear-gradient(145deg, rgba(59, 130, 246, 0.24), rgba(129, 140, 248, 0.24));
+  --pet-shadow: 0 14px 36px rgba(9, 14, 26, 0.42);
+  --pet-bevel: inset 0 1px 0 rgba(226, 238, 255, 0.14);
+  --pet-error-bg: rgba(244, 63, 94, 0.24);
+  --pet-error-ink: #fecdd3;
+}
+:root[data-theme="dusk"] .pet-menu-card { background: linear-gradient(180deg, var(--pet-card), var(--pet-card)), #1e2536; }
 @media (prefers-reduced-motion: reduce) { .pet-menu-panel button, .pet-menu-switch > i, .pet-menu-slider::-webkit-slider-thumb { transition: none; } }
 </style>

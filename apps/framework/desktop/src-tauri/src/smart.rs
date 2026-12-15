@@ -35,6 +35,14 @@ enum BubbleStyle {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum BubbleLayout {
+    Expanded,
+    Expandable,
+    Summary,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Preferences {
     enabled: bool,
@@ -47,6 +55,8 @@ pub struct Preferences {
     bubble_seconds: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bubble_style: Option<BubbleStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bubble_layout: Option<BubbleLayout>,
     interval_minutes: u8,
     levels: BTreeMap<String, String>,
 }
@@ -109,9 +119,25 @@ pub struct Runtime {
     wake: Notify,
     presentation: Mutex<Value>,
     panel_read: std::sync::atomic::AtomicBool,
+    pet_sync_requests: std::sync::atomic::AtomicUsize,
 }
 
 impl Runtime {
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+    pub(crate) fn pet_sync_requests(&self) -> usize {
+        self.pet_sync_requests.load(Ordering::SeqCst)
+    }
+    pub(crate) fn pet_quick_ready(&self) -> Result<bool, String> {
+        let current = self
+            .presentation
+            .lock()
+            .map_err(|_| "COMPANION_STATE_LOCK")?;
+        Ok(current["pet"]["quick"]["topicId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()))
+    }
     pub(crate) fn panel_ready(&self, view: &str) -> Result<bool, String> {
         let current = self
             .presentation
@@ -154,6 +180,15 @@ pub enum Request {
     },
 }
 
+fn update_event(key: &str) -> &'static str {
+    match key {
+        "pet" => "smart-update-pet",
+        "panel" => "smart-update-panel",
+        "menu" => "smart-update-menu",
+        _ => "smart-update",
+    }
+}
+
 fn clear(app: &tauri::AppHandle, runtime: &Runtime) -> Result<(), String> {
     *runtime
         .presentation
@@ -164,8 +199,14 @@ fn clear(app: &tauri::AppHandle, runtime: &Runtime) -> Result<(), String> {
         companion_panel::LABEL,
         companion_menu::LABEL,
     ] {
-        app.emit_to(label, "smart-update", Value::Null)
+        if let Some(key) = surface(label) {
+            app.emit_to(
+                tauri::EventTarget::webview_window(label),
+                update_event(key),
+                Value::Null,
+            )
             .map_err(|e| e.to_string())?;
+        }
     }
     companion_panel::hide(app)
 }
@@ -338,7 +379,10 @@ pub fn start(app: tauri::AppHandle) {
                     };
                     match context {
                         Ok(ctx) => (json!({"snapshot":snapshot,"context":ctx}), ms),
-                        Err(e) => (json!({"error":e}), 5000),
+                        Err(e) => {
+                            state.diagnostics.record("warn", "companion.context", &e);
+                            (json!({"error":e}), 5000)
+                        }
                     }
                 }
                 Err(e) if e == "COMPANION_PROVIDER_CHANGED" => {
@@ -352,6 +396,7 @@ pub fn start(app: tauri::AppHandle) {
                     (json!({"refresh":true}), 1000)
                 }
                 Err(e) => {
+                    state.diagnostics.record("warn", "companion.snapshot", &e);
                     active.media.clear();
                     (json!({"error":e}), 15000)
                 }
@@ -445,7 +490,10 @@ fn surface(label: &str) -> Option<&'static str> {
 }
 fn permits(surface: &str, action: &str) -> bool {
     match surface {
-        "pet" => matches!(action, "chat" | "feed" | "open" | "later" | "read" | "quickSend"),
+        "pet" => matches!(
+            action,
+            "chat" | "feed" | "open" | "later" | "read" | "quickSend" | "sync"
+        ),
         "panel" => matches!(
             action,
             "chat" | "feed" | "topic" | "send" | "read" | "source" | "pin" | "close" | "main"
@@ -506,9 +554,28 @@ pub async fn smart_surface(
         SurfaceRequest::Publish { pet, panel, menu } if label == "main" => {
             let next = json!({"pet":pet,"panel":panel,"menu":menu});
             if next.to_string().len() > 1_500_000 {
+                state
+                    .diagnostics
+                    .record("error", "companion.publish", "COMPANION_VIEW_TOO_LARGE");
                 return Err("COMPANION_VIEW_TOO_LARGE".into());
             }
             let mut old = cache.lock().map_err(|_| "COMPANION_STATE_LOCK")?;
+            let old_hint = if old["pet"].is_object() && !old["pet"]["quick"].is_object() {
+                old["pet"]["syncHint"].as_str().unwrap_or("none")
+            } else {
+                ""
+            };
+            let now_unsynced = next["pet"].is_object() && !next["pet"]["quick"].is_object();
+            if now_unsynced {
+                let hint = next["pet"]["syncHint"].as_str().unwrap_or("none");
+                if hint != old_hint {
+                    state.diagnostics.record(
+                        "warn",
+                        "companion.pet_unsynced",
+                        &format!("hint={hint}"),
+                    );
+                }
+            }
             for target in [
                 companion::LABEL,
                 companion_panel::LABEL,
@@ -516,8 +583,12 @@ pub async fn smart_surface(
             ] {
                 if let Some(key) = surface(target) {
                     if next[key] != old[key] {
-                        app.emit_to(target, "smart-update", &next[key])
-                            .map_err(|e| e.to_string())?;
+                        app.emit_to(
+                            tauri::EventTarget::webview_window(target),
+                            update_event(key),
+                            &next[key],
+                        )
+                        .map_err(|e| e.to_string())?;
                     }
                 }
             }
@@ -536,6 +607,27 @@ pub async fn smart_surface(
                 || action.to_string().len() > 34000
             {
                 return Err("COMPANION_ACTION_NOT_ALLOWED".into());
+            }
+            if key == "pet" && action["type"] == "sync" {
+                state.smart.pet_sync_requests.fetch_add(1, Ordering::SeqCst);
+                let cached_pet = cache.lock().map_err(|_| "COMPANION_STATE_LOCK")?["pet"].clone();
+                let has_quick = cached_pet["quick"].is_object();
+                let hint = cached_pet["syncHint"].as_str().unwrap_or("none");
+                state.diagnostics.record(
+                    "info",
+                    "companion.surface_sync",
+                    &format!("hasQuick={has_quick} hint={hint}"),
+                );
+                if has_quick {
+                    app.emit_to(
+                        tauri::EventTarget::webview_window(companion::LABEL),
+                        update_event("pet"),
+                        &cached_pet,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    return Ok(Value::Null);
+                }
+                state.smart.wake();
             }
             if action["type"] == "quickSend" {
                 let context = companion_panel::desktop_context(&app)?;
@@ -566,6 +658,7 @@ mod tests {
         assert!(!permits("pet", "send"));
         assert!(permits("pet", "quickSend"));
         assert!(permits("pet", "read"));
+        assert!(permits("pet", "sync"));
         assert!(!permits("pet", "source"));
         assert!(!permits("menu", "quickSend"));
         assert!(!permits("menu", "source"));
@@ -613,15 +706,23 @@ mod tests {
             muted_sources: vec![],
             bubble_seconds: 8,
             bubble_style: None,
+            bubble_layout: None,
             interval_minutes: 10,
             levels: KINDS.iter().map(|&k| (k.into(), "record".into())).collect(),
         };
         assert!(p.validate().is_ok());
         let mut old = serde_json::to_value(&p).unwrap();
         assert!(old.get("bubbleStyle").is_none());
+        assert!(old.get("bubbleLayout").is_none());
         assert!(serde_json::from_value::<Preferences>(old.clone()).is_ok());
         old["bubbleStyle"] = json!("cloud");
+        old["bubbleLayout"] = json!("expandable");
         assert!(serde_json::from_value::<Preferences>(old.clone()).is_ok());
+        old["bubbleLayout"] = json!("summary");
+        assert!(serde_json::from_value::<Preferences>(old.clone()).is_ok());
+        old["bubbleLayout"] = json!("invalid");
+        assert!(serde_json::from_value::<Preferences>(old.clone()).is_err());
+        old["bubbleLayout"] = json!("expanded");
         old["bubbleStyle"] = json!("invalid");
         assert!(serde_json::from_value::<Preferences>(old).is_err());
         p.bubble_seconds = 0;

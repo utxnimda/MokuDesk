@@ -14,7 +14,7 @@ export const BRIDGE_PROTOCOL = 1;
 // already installed module packages can still connect after the MokuDesk rename.
 export const BROWSER_UNAVAILABLE = '此功能需要由 MokuDesk 打开，独立浏览器不能调用桌面能力。';
 /** Resolved appearances; the host resolves its system preference before transport. */
-export const SUPPORTED_APPEARANCES = ['light', 'dark', 'sakura', 'ocean'] as const;
+export const SUPPORTED_APPEARANCES = ['light', 'dark', 'dusk', 'sakura', 'ocean'] as const;
 export type Appearance = typeof SUPPORTED_APPEARANCES[number];
 /** Unified UE5 UI style shared by host and module packages. */
 export const SUPPORTED_UI_STYLES = ['lumen'] as const;
@@ -33,7 +33,7 @@ export const DEFAULT_SURFACE_EFFECTS: Readonly<SurfaceEffects> = Object.freeze({
 
 /** Protocol 1 base for installed SDKs that do not know a newer appearance. */
 export function getBaseTheme(appearance: Appearance): 'light' | 'dark' {
-  return appearance === 'dark' ? 'dark' : 'light';
+  return appearance === 'dark' || appearance === 'dusk' ? 'dark' : 'light';
 }
 
 export interface ModuleIdentity {

@@ -33,6 +33,32 @@ _INITIAL_PAGE_MIN = 80
 _INITIAL_PAGE_MAX = 200
 _INITIAL_DIRECT_TARGET = 20
 _EARLIER_PAGE_LIMIT = 80
+# Keep bulk RPC payloads (partner.bootstrap / messages_page / memory.overview) safely below
+# opendesk_worker's 2 MiB MAX_RESPONSE_BYTES even when many episodes cache large coverDataUrl thumbnails.
+_INLINE_COVER_BUDGET = 600 * 1024
+
+
+def _trim_inline_covers(episodes_newest_first: list[dict], budget_bytes: int = _INLINE_COVER_BUDGET) -> None:
+    """Keep newest inline coverDataUrl payloads within transport budget; older cards lazy-load from SQLite."""
+    used = 0
+    seen: set[str] = set()
+    for ep in episodes_newest_first:
+        ep_id = ep.get("id")
+        if ep_id in seen:
+            continue
+        if ep_id:
+            seen.add(ep_id)
+        meta = ep.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        cover = meta.get("coverDataUrl")
+        if not isinstance(cover, str) or not cover:
+            continue
+        size = len(cover.encode("utf-8"))
+        if used + size <= budget_bytes:
+            used += size
+        else:
+            meta.pop("coverDataUrl", None)
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _MODES = ("interval", "daily", "random")
 _MOODS = ("平静", "好奇", "开心", "专注", "思索", "想找你聊")
@@ -817,7 +843,9 @@ class PartnerBrain:
                 f"SELECT * FROM episodes WHERE {where} ORDER BY created_at DESC LIMIT ?",
                 (*params, max(1, min(100, int(limit)))),
             ).fetchall()
-            return [_episode_view(row) for row in rows]
+            episodes = [_episode_view(row) for row in rows]
+            _trim_inline_covers(episodes)
+            return episodes
 
     def update_episode_meta(self, episode_id: str, updater) -> dict:
         episode_id = _key(episode_id)
@@ -1223,6 +1251,9 @@ class PartnerBrain:
                     f"SELECT * FROM episodes WHERE archived=0 AND id IN ({placeholders})", ep_ids
                 ):
                     ep_map[ep_row["id"]] = _episode_view(ep_row)
+                # `page` is newest-first: prioritize inline covers for the newest visible cards within transport cap.
+                ordered_eps = [ep_map[row["episode_id"]] for row in page if row["episode_id"] in ep_map]
+                _trim_inline_covers(ordered_eps)
             items = [self._message_view(r, ep_map) for r in reversed(page)]
             return {
                 "topicId": tid,

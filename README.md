@@ -8,7 +8,7 @@
 - 宿主负责桌面视口、光场风格、通用 AI 密钥与代理托管、透明桌面宠物及 `.ndpkg` 生命周期。
 - 所有业务能力均作为独立版本化插件按需插拔，不绑死主程序。
 
-> 当前版本：**`v1.5.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
+> 当前版本：**`v1.6.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
 
 ---
 
@@ -71,6 +71,9 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 - **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠说明](docs/companion-assets.md)）
   - 内置 3D 阿沐（用电脑 / 吃饭）、透明穿透与 `25%–100%` 滑块；工坊支持单图或视频自动抠图注册。
   - 宿主 1.3.1 优化阿沐的线条和常驻循环。工坊 0.5.1 支持 4096×4096 透明动图母版，可同时生成尺寸适配桌面的播放版，保留 256 / 384 / 512 / 768 像素画布。
+- **T3 Code**（`t3-code` · [使用与源码编译](docs/t3-code.md)）
+  - 统一编排本机 Claude Code / Codex / OpenCode / Cursor / Antigravity 等 Coding Agents；支持本地 Fork 源码仓一键编译与热开发、双模式光场融合、独立顶层窗口运行及跨页签 MCP 桥接。
+  - 上游（MIT）：[pingdotgg/t3code](https://github.com/pingdotgg/t3code) · 推荐 Fork 仓：[utxnimda/t3code](https://github.com/utxnimda/t3code)
 - **DeepSeek Harness**（`deepseek-harness` · [使用与源码编译](docs/deepseek-harness.md)）
   - 支持预编译包或本地源码仓编译、风格切换、独立窗口运行与跨页签 MCP 分级审批。
   - 上游（MIT）：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) · 衍生仓：[utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic)
@@ -117,7 +120,7 @@ npm run plugin:ops -- list              # 查看全部公开插件版本与构�
 
 ## 文档导航
 
-- **使用与下载**：[下载索引](docs/downloads.md) · [通用 AI 连接](docs/shared-ai.md) · [DeepSeek Harness](docs/deepseek-harness.md) · [虚拟伙伴](docs/virtual-partner.md) · [桌宠资源](docs/companion-assets.md)
+- **使用与下载**：[下载索引](docs/downloads.md) · [通用 AI 连接](docs/shared-ai.md) · [DeepSeek Harness](docs/deepseek-harness.md) · [T3 Code](docs/t3-code.md) · [虚拟伙伴](docs/virtual-partner.md) · [桌宠资源](docs/companion-assets.md)
 - **开发与架构**：[添加模块](docs/adding-a-module.md) · [架构与边界](docs/architecture.md) · [模块包契约](docs/module-packages.md) · [数据与资源规范](docs/data-and-resources.md) · [工程原则](docs/principles.md)
 - **协作入口**：[AGENTS.md](AGENTS.md) · [AI Rules & Skills](.cursor/)
 
@@ -128,5 +131,6 @@ npm run plugin:ops -- list              # 查看全部公开插件版本与构�
   - 内置人物立绘、动图与演示画面仅供本项目演示与个人本地使用，未经授权不得单独商业再分发。
 - **第三方集成与合规声明**
   - `deepseek-harness` 页签仅为第三方本地启动、反向代理与 MCP 桥接封装，**非 DeepSeek AI 官方出品或背书**。
+  - `t3-code` 页签仅为第三方本地启动、反向代理、样式融合与 MCP 桥接封装，**非 T3 Tools Inc 官方出品或背书**；包体内未打包或再分发 T3 Code 源码及二进制，上游 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 保留原始 MIT 版权声明。
   - 包体内未打包或再分发 DSH 源码及二进制；上游 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 与衍生仓 [utxnimda/DeppSeekHarnessMagic](https://github.com/utxnimda/DeppSeekHarnessMagic) 均保留原始 MIT 版权声明。
   - 接入 B 站、AcFun 或外部 AI 服务时，请自觉遵守目标平台服务条款与频率限制。

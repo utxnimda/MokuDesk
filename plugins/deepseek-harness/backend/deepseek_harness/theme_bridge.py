@@ -13,7 +13,7 @@ import json
 
 THEME_BRIDGE_PATH = "/__mokudesk_theme.js"
 THEME_API_PATH = "/__mokudesk_theme"
-VALID_PALETTES = frozenset({"native", "ocean", "sakura", "light", "dark"})
+VALID_PALETTES = frozenset({"native", "ocean", "sakura", "light", "dusk", "dark"})
 
 _SCRIPT_TEMPLATE = r"""(() => {
   const STYLE_ID = 'mokudesk-dsh-theme-style';
@@ -304,6 +304,81 @@ _SCRIPT_TEMPLATE = r"""(() => {
         --dsw-specific-menu: rgba(16, 22, 35, 0.74);
       `,
     },
+    dusk: {
+      dark: true,
+      accent: '#60a5fa',
+      accentGrad: 'linear-gradient(110deg, #3b82f6 0%, #6366f1 52%, #38bdf8 100%)',
+      accentGlow: 'rgba(96, 165, 250, 0.34)',
+      borderSpecular: 'rgba(226, 238, 255, 0.22)',
+      vars: `
+        --dsw-alias-bg-base: rgba(30, 37, 54, 0.76);
+        --dsw-alias-bg-document-preview: rgba(33, 41, 60, 0.88);
+        --dsw-alias-bg-layer-1: rgba(41, 51, 74, 0.84);
+        --dsw-alias-bg-layer-2: rgba(47, 58, 84, 0.86);
+        --dsw-alias-bg-layer-3: rgba(55, 68, 96, 0.88);
+        --dsw-alias-bg-module-platform: rgba(42, 52, 76, 0.82);
+        --dsw-alias-bg-multi-select: rgba(48, 60, 88, 0.88);
+        --dsw-alias-bg-overlay: rgba(44, 55, 80, 0.92);
+        --dsw-alias-card-fill: rgba(43, 53, 77, 0.84);
+        --dsw-alias-card-fill-hover: rgba(54, 66, 94, 0.92);
+        --dsw-alias-border-l1: rgba(191, 214, 248, 0.12);
+        --dsw-alias-border-l2: rgba(191, 214, 248, 0.18);
+        --dsw-alias-border-l3: rgba(191, 214, 248, 0.24);
+        --dsw-alias-border-l4: rgba(147, 197, 253, 0.32);
+        --dsw-alias-border-selected: #60a5fa;
+        --dsw-alias-brand-primary: #60a5fa;
+        --dsw-alias-brand-primary-invert: #60a5fa;
+        --dsw-alias-brand-primary-new-colorprimary-new-color: #60a5fa;
+        --dsw-alias-brand-text: #93c5fd;
+        --dsw-alias-button-primary-fill: #3b82f6;
+        --dsw-alias-button-primary-hover: #60a5fa;
+        --dsw-alias-button-info-fill: #60a5fa;
+        --dsw-alias-button-info-hover: #93c5fd;
+        --dsw-alias-label-primary: #f3f6fc;
+        --dsw-alias-label-primary-dimmed: #e6eef9;
+        --dsw-alias-label-primary-foreground: #1e2536;
+        --dsw-alias-label-secondary: #bcc9de;
+        --dsw-alias-label-tertiary: #a5b5cf;
+        --dsw-alias-label-caption: #8fa2bf;
+        --dsw-alias-link: #60a5fa;
+        --dsw-alias-state-business-primary: #60a5fa;
+        --dsw-alias-state-business-tertiary: rgba(96, 165, 250, 0.20);
+        --dsw-alias-interactive-bg-hover: rgba(96, 165, 250, 0.14);
+        --dsw-alias-interactive-bg-active: rgba(96, 165, 250, 0.22);
+        --dsw-alias-interactive-bg-hover-accent: rgba(96, 165, 250, 0.28);
+        --dsw-alias-interactive-bg-hover-solid: #33405c;
+        --dsw-alias-markdown-code-block: rgba(31, 40, 60, 0.90);
+        --dsw-alias-markdown-code-block-banner: rgba(39, 50, 74, 0.92);
+        --dsw-alias-markdown-inline-code: rgba(96, 165, 250, 0.16);
+        --dsw-alias-scrollbar-bg-l1: rgba(191, 214, 248, 0.30);
+        --dsw-alias-scrollbar-hover-l1: rgba(96, 165, 250, 0.52);
+        --dsw-specific-sidebar-fill: rgba(36, 44, 64, 0.76);
+        --dsw-specific-sidebar-nav-item-active: rgba(96, 165, 250, 0.18);
+        --dsw-specific-sidebar-nav-item-active-accent: rgba(96, 165, 250, 0.26);
+        --dsw-specific-bubble: rgba(49, 64, 96, 0.86);
+        --dsw-specific-bubble-highlight: rgba(58, 78, 118, 0.92);
+        --dsw-specific-input-major: rgba(42, 52, 76, 0.86);
+        --dsw-menu-surface-fill: rgba(36, 45, 66, 0.92);
+        --dsw-specific-menu: rgba(36, 45, 66, 0.92);
+        --dsw-alias-menu-group-header-fill: rgba(42, 52, 76, 0.94);
+        --dsw-specific-selector: rgba(46, 57, 82, 0.88);
+        --dsw-specific-tip: rgba(46, 57, 82, 0.88);
+      `,
+      ambient: 'radial-gradient(ellipse at 18% 18%, rgba(59, 130, 246, 0.32) 0%, transparent 56%), radial-gradient(ellipse at 82% 22%, rgba(99, 102, 241, 0.30) 0%, transparent 54%), #1e2536',
+      frostedVars: `
+        --dsw-alias-bg-base: rgba(30, 37, 54, 0.30);
+        --dsw-alias-bg-layer-1: rgba(42, 52, 76, 0.54);
+        --dsw-alias-bg-layer-2: rgba(47, 58, 84, 0.50);
+        --dsw-alias-bg-layer-3: rgba(55, 68, 96, 0.58);
+        --dsw-alias-card-fill: rgba(43, 53, 77, 0.54);
+        --dsw-alias-card-fill-hover: rgba(54, 66, 94, 0.68);
+        --dsw-specific-sidebar-fill: rgba(36, 44, 64, 0.48);
+        --dsw-specific-input-major: rgba(42, 52, 76, 0.62);
+        --dsw-specific-bubble: rgba(49, 64, 96, 0.64);
+        --dsw-menu-surface-fill: rgba(36, 45, 66, 0.78);
+        --dsw-specific-menu: rgba(36, 45, 66, 0.78);
+      `,
+    },
   };
 
   let activeSpec = INITIAL;
@@ -490,7 +565,7 @@ _SCRIPT_TEMPLATE = r"""(() => {
     panel.hidden = true;
     panel.style.cssText = 'position:absolute;right:0;bottom:36px;width:248px;padding:12px;border-radius:14px;border:1px solid rgba(148,163,184,0.32);background:rgba(18,24,38,0.94);color:#f1f5f9;backdrop-filter:blur(24px);box-shadow:0 16px 40px rgba(0,0,0,0.38);display:flex;flex-direction:column;gap:9px;';
 
-    const labels = { native: 'DSH 原生', ocean: '海盐极光', sakura: '樱月星光', light: '晴空晶白', dark: '曜石暗夜' };
+    const labels = { native: 'DSH 原生', ocean: '海盐极光', sakura: '樱月星光', light: '晴空晶白', dusk: '暮霭柔暗', dark: '曜石暗夜' };
 
     async function persist(patch) {
       state = { ...state, ...patch };
@@ -516,8 +591,8 @@ _SCRIPT_TEMPLATE = r"""(() => {
     }
 
     function renderPanel() {
-      const dark = activeSpec.palette === 'dark' || activeSpec.palette === 'native';
-      panel.style.background = dark ? 'rgba(18,24,38,0.94)' : 'rgba(255,255,255,0.94)';
+      const dark = activeSpec.palette === 'dark' || activeSpec.palette === 'dusk' || activeSpec.palette === 'native';
+      panel.style.background = activeSpec.palette === 'dusk' ? 'rgba(38,47,68,0.95)' : (dark ? 'rgba(18,24,38,0.94)' : 'rgba(255,255,255,0.94)');
       panel.style.color = dark ? '#f1f5f9' : '#0f172a';
       panel.innerHTML = '';
 
@@ -547,7 +622,7 @@ _SCRIPT_TEMPLATE = r"""(() => {
       } else {
         const grid = document.createElement('div');
         grid.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
-        for (const id of ['native', 'ocean', 'sakura', 'light', 'dark']) {
+        for (const id of ['native', 'ocean', 'sakura', 'light', 'dusk', 'dark']) {
           const b = document.createElement('button');
           b.type = 'button';
           b.textContent = labels[id];

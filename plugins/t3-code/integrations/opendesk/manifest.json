@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "t3-code",
+  "label": "T3 Code",
+  "version": "0.3.0",
+  "hostApi": 2,
+  "webApp": true,
+  "target": "windows-x64",
+  "frontend": "frontend/index.html",
+  "worker": "worker/module-worker.exe",
+  "standalone": {
+    "entry": "worker/module-worker.exe",
+    "args": ["--standalone"]
+  },
+  "methods": [
+    "t3.status",
+    "t3.probe",
+    "t3.configure",
+    "t3.start",
+    "t3.stop",
+    "t3.restart",
+    "t3.install",
+    "t3.install.cancel",
+    "t3.source.install",
+    "t3.source.build",
+    "t3.source.cancel",
+    "t3.logs",
+    "t3.browser.open",
+    "t3.mcp.sync",
+    "t3.mcp.poll",
+    "t3.mcp.respond",
+    "t3.theme.sync"
+  ],
+  "dataSchema": 1,
+  "source": {
+    "commit": null,
+    "dirty": true,
+    "repository": null
+  }
+}
