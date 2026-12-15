@@ -1,11 +1,12 @@
 # 下载索引（Windows x64）
 
-最新稳定宿主为 **[MokuDesk v1.6.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.6.0)**（`2026-12-15`）。
+最新稳定宿主为 **[MokuDesk v1.7.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.7.0)**（`2026-12-15`）。
 
-- 宿主安装包与便携包默认不随附业务页签，请按需下载下方 `.ndpkg` 插件导入启用。
+- **官方静态插件库索引（自动更新）**：[`https://utxnimda.github.io/MokuDesk/catalog.json`](https://utxnimda.github.io/MokuDesk/catalog.json)（[在线概览页](https://utxnimda.github.io/MokuDesk/) · [Raw 回退地址](https://raw.githubusercontent.com/utxnimda/MokuDesk/gh-pages/catalog.json)）。MokuDesk `1.7.0+` 内置此官方索引，启动后可在「功能管理 → 插件库」直接按需下载并校验安装，亦可随时在设置中关闭联网检测回归纯离线模式。
+- 宿主安装包与便携包默认不随附业务页签，请从客户端内置插件库或下方链接按需导入 `.ndpkg` 插件启用。
+- 2026-12-15 已从 GitHub 回下载宿主 1.7.0 全部 5 个附件，字节数与 SHA-256 均与本地发布清单一致，并验证 GitHub Pages `catalog.json` 在线可用。
 - 2026-12-15 已从 GitHub 回下载宿主 1.6.0、T3 Code 0.3.0、DeepSeek Harness 0.6.2 和虚拟伙伴 1.12.3 的全部 17 个附件，字节数与 SHA-256 均与本地发布清单一致。
 - 2026-12-14 已从 GitHub 回下载宿主 1.5.0、虚拟伙伴 1.12.1 和桌宠工坊 0.5.1 的全部 13 个附件，字节数与 SHA-256 均与本地发布清单一致。
-- 2026-12-13 发布的作品管理器 0.9.2 与虚拟伙伴 1.10.1 共 8 个附件均已从 GitHub 重新下载，字节大小和 SHA-256 与发布清单一致。
 
 ---
 
@@ -13,11 +14,14 @@
 
 | 版本 | 下载链接 | 说明 |
 |---|---|---|
-| **[MokuDesk 1.6.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.6.0)** | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/SHA256SUMS.txt) | 「暮霭柔暗」柔和深色主题、桌宠气泡布局升级与 T3 Code 页签支持 |
+| **[MokuDesk 1.7.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.7.0)** | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/MokuDesk_1.7.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.7.0/SHA256SUMS.txt) | 官方静态插件库、双模式个人源与非静默版本自动检测 |
+| [MokuDesk 1.6.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.6.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/MokuDesk_1.6.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.6.0/SHA256SUMS.txt) | 「暮霭柔暗」柔和深色主题、桌宠气泡布局升级与 T3 Code 页签支持 |
 | [MokuDesk 1.5.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.5.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/MokuDesk_1.5.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.5.0/SHA256SUMS.txt) | 桌宠气泡聊天、独立小窗和媒体卡片 |
 | [MokuDesk 1.2.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.2.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/MokuDesk_1.2.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/MokuDesk_1.2.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.2.0/SHA256SUMS.txt) | 3D 阿沐、深度磨砂、5 款动态图形与新版 SDK |
 | [MokuDesk 1.0.0](https://github.com/utxnimda/MokuDesk/releases/tag/v1.0.0) | [安装器](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/MokuDesk_1.0.0_x64-setup.exe) · [便携包](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/MokuDesk_1.0.0_windows-x64_portable.zip) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/v1.0.0/SHA256SUMS.txt) | 历史基线 |
 
+- `MokuDesk_1.7.0_x64-setup.exe`（`34,843,626 B`） · `89bc063c69734ede55099f9a1cf84a1bd5757c9ae0143da99204dc3160c996d1`
+- `MokuDesk_1.7.0_windows-x64_portable.zip`（`38,938,120 B`） · `d6d773542c72346e30936ce8c2c14971aad0c25a0abb8548781146f02b55b7fc`
 - `MokuDesk_1.6.0_x64-setup.exe`（`33,710,798 B`） · `80052d2486336f2d7ef14fbc1e6b04f44cd0704498b94233cec3ecb7952931e9`
 - `MokuDesk_1.6.0_windows-x64_portable.zip`（`37,462,463 B`） · `c3a2e8a3406560534f8059e7df932f1e63010782fdc88cdc931f854d4cc9600e`
 - `MokuDesk_1.5.0_x64-setup.exe`（`33,906,683 B`） · `eef93d3d4cb75bb4e0566c7052a3ba7809f50c1795fdc5b935af811c69bcc4e5`
