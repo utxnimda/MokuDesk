@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { root, desktop, pythonExecutable } from './environment.mjs';
 import { readGitIdentity } from './build-version.mjs';
 import { readDistribution, assertPublicModule, assertBundleDirectory, moduleSourceDirectory } from './distribution.mjs';
@@ -96,33 +97,91 @@ function finish(directory, metadata) {
   console.log(JSON.stringify({ directory, tag: metadata.tag, artifacts: inventory(directory) }, null, 2));
 }
 
-function recordBuild() {
+export function appInstallerPath(version) {
+  return workspacePath('apps/framework/desktop/src-tauri/target/release/bundle/nsis', `MokuDesk_${version}_x64-setup.exe`);
+}
+
+async function installerSnapshot(version) {
+  const { verifyInstallerBuild } = await import('../apps/framework/desktop/src-tauri/installer-manifest.mjs');
+  const setup = appInstallerPath(version);
+  const installerBuild = verifyInstallerBuild(root, setup, version);
+  const installer = fileRecord(setup);
+  if (installer.sha256 !== installerBuild.installerSha256) {
+    throw new Error('NSIS setup digest mismatch after verification. Rebuild the desktop app.');
+  }
+  return { installer, installerBuild };
+}
+
+function assertInstallerPayload(files, portableFiles) {
+  // The portable entry point is renamed. Other shared inputs retain their relative paths.
+  const shared = new Map();
+  for (const item of portableFiles) {
+    if (item.file === 'MokuDesk.exe') shared.set('opendesk.exe', item);
+    else if (item.file === 'opendesk-worker.exe' || item.file.startsWith('_internal/') ||
+             item.file.startsWith('bundled-modules/')) shared.set(item.file, item);
+  }
+  for (const entry of files) {
+    const name = entry.path.replaceAll('\\', '/');
+    const item = shared.get(name);
+    const expected = entry.kind === 'host' && entry.portableSha256 ? entry.portableSha256 : entry.sha256;
+    if (!item || item.bytes !== entry.bytes || item.sha256 !== expected) {
+      throw new Error('NSIS and portable payloads differ at ' + name + '. Rebuild the desktop app.');
+    }
+    shared.delete(name);
+  }
+  if (shared.size) throw new Error('NSIS payload omits portable inputs. Rebuild the desktop app.');
+}
+
+async function recordBuild() {
   const version = readJson(join(root, 'package.json')).version;
+  const snapshot = await installerSnapshot(version);
+  if (!process.env.MOKU_INSTALLER_BUILD_ID || snapshot.installerBuild.buildId !== process.env.MOKU_INSTALLER_BUILD_ID) {
+    throw new Error('Expected the current NSIS build ID. Run npm run build with bundling enabled.');
+  }
   const portable = workspacePath('dist/MokuDesk');
   assertPortableDataAbsent(portable);
   const bundle = assertBundleDirectory(root, join(portable, 'bundled-modules'), version);
-  const installer = workspacePath('apps/framework/desktop/src-tauri/target/release/bundle/nsis', `MokuDesk_${version}_x64-setup.exe`);
-  writeJson(workspacePath('dist/app-build.json'), { schemaVersion: 1, version, source: { repository, ...readGitIdentity(root) }, modules: bundle.modules, portableFiles: inventory(portable), installer: fileRecord(installer) });
+  const portableFiles = inventory(portable);
+  assertInstallerPayload(snapshot.installerBuild.files, portableFiles);
+  writeJson(workspacePath('dist/app-build.json'), {
+    schemaVersion: 2, version, source: { repository, ...readGitIdentity(root) },
+    modules: bundle.modules, portableFiles, ...snapshot,
+  });
   console.log(`Recorded App ${version} build inventory; no release uploaded.`);
 }
 
-function stageApp() {
+export async function verifyAppBuild(version, source = readGitIdentity(root)) {
+  const receipt = readJson(workspacePath('dist/app-build.json'));
+  if (receipt?.schemaVersion !== 2 || receipt.version !== version ||
+      receipt.source?.repository !== repository || receipt.source.commit !== source.commit ||
+      receipt.source.dirty !== source.dirty || !receipt.installerBuild) {
+    throw new Error('Missing or stale App build receipt. Rebuild the desktop app.');
+  }
+  const snapshot = await installerSnapshot(version);
+  assertInventory([snapshot.installer], [receipt.installer]);
+  if (!isDeepStrictEqual(snapshot.installerBuild, receipt.installerBuild)) {
+    throw new Error('NSIS build evidence changed. Rebuild the desktop app.');
+  }
+  assertInstallerPayload(snapshot.installerBuild.files, receipt.portableFiles);
+  return receipt;
+}
+
+async function stageApp() {
   const source = cleanIdentity();
   const version = readJson(join(root, 'package.json')).version;
   const portable = workspacePath('dist/MokuDesk');
   assertPortableDataAbsent(portable);
-  const receipt = readJson(workspacePath('dist/app-build.json'));
-  if (receipt.schemaVersion !== 1 || receipt.version !== version || receipt.source.commit !== source.commit || receipt.source.dirty !== false) throw new Error('App build does not belong to the current clean source commit; rebuild.');
+  const receipt = await verifyAppBuild(version, source);
   assertInventory(inventory(portable), receipt.portableFiles);
   const bundle = assertBundleDirectory(root, join(portable, 'bundled-modules'), version);
-  const installer = workspacePath('apps/framework/desktop/src-tauri/target/release/bundle/nsis', `MokuDesk_${version}_x64-setup.exe`);
-  assertInventory([fileRecord(installer)], [receipt.installer]);
   const modules = bundle.modules.map((entry) => ({ ...entry, manifest: moduleManifest(join(portable, 'bundled-modules', entry.file), entry) }));
   const destination = workspacePath('dist/releases/app', version);
   newDestination(destination);
   const zip = join(destination, `MokuDesk_${version}_windows-x64_portable.zip`);
   const archive = python('zip', portable, zip);
-  copyFileSync(installer, join(destination, receipt.installer.file));
+  const copiedSetup = join(destination, receipt.installer.file);
+  copyFileSync(appInstallerPath(version), copiedSetup);
+  assertInventory([fileRecord(copiedSetup)], [receipt.installer]);
   copyFileSync(join(portable, 'bundled-modules/app-manifest.json'), join(destination, 'app-manifest.json'));
   for (const entry of modules) copyFileSync(join(portable, 'bundled-modules', entry.file), join(destination, entry.file));
   finish(destination, { kind: 'app', version, tag: `v${version}`, target: 'windows-x64', source, portableFiles: archive.files, zipAllFileHashesVerified: archive.allFileHashesVerified, modules: modules.map(({ manifest, ...entry }) => ({ ...entry, source: manifest.source })) });
@@ -149,8 +208,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   try {
     const [mode, id, ...extra] = process.argv.slice(2);
     if (extra.length || (mode === 'module' ? !id : id) || !['record', 'app', 'module'].includes(mode)) throw new Error('Usage: node scripts/release-artifacts.mjs record|app|module <id>');
-    if (mode === 'record') recordBuild();
-    else if (mode === 'app') stageApp();
+    if (mode === 'record') await recordBuild();
+    else if (mode === 'app') await stageApp();
     else stageModule(id);
   } catch (error) { console.error('Release staging failed: ' + error.message); process.exitCode = 1; }
 }

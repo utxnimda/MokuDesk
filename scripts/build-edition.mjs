@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { readGitIdentity } from './build-version.mjs';
 import { assertPublicModule, moduleSourceDirectory, readDistribution } from './distribution.mjs';
 import { npm, root } from './environment.mjs';
+import { appInstallerPath, assertInventory, verifyAppBuild } from './release-artifacts.mjs';
 
 const PROFILE_ID = /^[a-z][a-z0-9-]{0,40}$/;
 
@@ -67,7 +68,7 @@ function parseArgs(argv) {
   return { profile, skipHost };
 }
 
-function main() {
+async function main() {
   const catalog = readProfiles(root);
   const { profile: requested, skipHost } = parseArgs(process.argv.slice(2));
   const profileName = requested || catalog.defaultProfile;
@@ -77,17 +78,15 @@ function main() {
   }
 
   const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-  const setupPath = join(root, 'apps/framework/desktop/src-tauri/target/release/bundle/nsis', `MokuDesk_${appVersion}_x64-setup.exe`);
+  const setupPath = appInstallerPath(appVersion);
 
   if (!skipHost || !existsSync(setupPath)) {
     console.log(`\n[edition:${profileName}] Building MokuDesk host v${appVersion}...`);
     npm(['run', 'build']);
-  } else {
-    console.log(`\n[edition:${profileName}] Reusing built MokuDesk host installer v${appVersion} (--skip-host).`);
   }
-  if (!existsSync(setupPath)) {
-    throw new Error(`Expected host installer at ${setupPath}`);
-  }
+  // Validate before building any modules or replacing an existing edition.
+  const receipt = await verifyAppBuild(appVersion);
+  if (skipHost) console.log(`\n[edition:${profileName}] Verified MokuDesk host installer v${appVersion} (--skip-host).`);
 
   const builtModules = [];
   for (const moduleId of profile.modules) {
@@ -112,6 +111,7 @@ function main() {
   const records = [
     { file: setupName, bytes: lstatSync(join(outDir, setupName)).size, sha256: sha256File(join(outDir, setupName)) },
   ];
+  assertInventory(records, [receipt.installer]);
 
   const moduleEntries = [];
   for (const mod of builtModules) {
@@ -157,5 +157,5 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main();
+  await main();
 }

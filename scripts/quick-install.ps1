@@ -11,6 +11,10 @@
   .\scripts\quick-install.ps1 -Profile minimal-dsh -Mode install
 
 .EXAMPLE
+  # 中断后复用原档位，不拉取、不重建，核对同一构建并补齐未投递的插件
+  .\scripts\quick-install.ps1 -Profile minimal -Resume
+
+.EXAMPLE
   # 开发者一键克隆并初始化本地开发环境（不安装系统安装包）
   .\scripts\quick-install.ps1 -Profile minimal-dsh -Mode dev
 #>
@@ -24,7 +28,8 @@ param(
   [string]$InstallDir = '',
   [string]$RepoUrl = 'https://github.com/utxnimda/MokuDesk.git',
   [string]$Branch = 'main',
-  [switch]$SkipChecks
+  [switch]$SkipChecks,
+  [switch]$Resume
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +47,29 @@ function Require-Command([string]$name, [string]$hint) {
 }
 
 Write-Host "MokuDesk 一键安装与初始化（档位：$Profile · 模式：$Mode）" -ForegroundColor Green
+
+function Invoke-MokuEditionDelivery([string]$root, [string]$appVersion, [string[]]$options) {
+  $python = Join-Path $root '.venv\Scripts\python.exe'
+  $helper = Join-Path $root 'scripts\quick_install.py'
+  if (-not (Test-Path -LiteralPath $python -PathType Leaf) -or -not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+    throw '未找到原工程的 Python 环境或快速安装脚本。请检查原工程目录。'
+  }
+  & $python -I -B -X utf8 $helper $Profile $appVersion @options
+  if ($LASTEXITCODE -ne 0) {
+    throw "请检查上方失败阶段及路径。保留原档位文件。若宿主已安装，解决冲突后在同一工程运行 .\scripts\quick-install.ps1 -Profile $Profile -Resume。"
+  }
+  Write-Host "已核验 MokuDesk ($Profile)，完成插件投递并请求启动。请在应用内确认插件的安装与启用状态。" -ForegroundColor Green
+}
+
+if ($Resume) {
+  if ($Mode -ne 'install') { throw '-Resume 只适用于 install 模式。' }
+  $local = if ($InstallDir) { $InstallDir } elseif ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '.' }
+  $root = (Resolve-Path -LiteralPath $local).Path
+  $appVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') -Encoding UTF8 | ConvertFrom-Json).version
+  Write-Step "核对本地档位并继续投递 MokuDesk v$appVersion ..."
+  Invoke-MokuEditionDelivery $root $appVersion @('--resume')
+  return
+}
 
 # 1. Environment preflight
 Require-Command 'git' '请先安装 Git for Windows：https://git-scm.com/download/win' | Out-Null
@@ -135,35 +163,15 @@ try {
 
   $appVersion = (Get-Content -Raw (Join-Path $repoRoot 'package.json') | ConvertFrom-Json).version
   $editionDir = Join-Path $repoRoot "dist\editions\$Profile\$appVersion"
-  $setupExe = Join-Path $editionDir "MokuDesk_${appVersion}_x64-setup.exe"
-  $pkgDir = Join-Path $editionDir 'packages'
 
   if ($Mode -eq 'build-only') {
     Write-Host "`n构建完成（build-only），产物目录：$editionDir" -ForegroundColor Green
     return
   }
 
-  # 6. Install host & drop profile .ndpkg packages into inbox for one-click install prompt
-  Write-Step "正在安装 MokuDesk v$appVersion ..."
-  icacls $setupExe /setintegritylevel Medium | Out-Null
-  $proc = Start-Process -FilePath $setupExe -ArgumentList '/S' -Wait -PassThru
-  if ($proc.ExitCode -ne 0) { throw "MokuDesk 安装器返回非零退出码：$($proc.ExitCode)" }
-
-  $inboxDir = Join-Path $env:APPDATA 'net.nimda.opendesk\module-packages\inbox'
-  New-Item -ItemType Directory -Force -Path $inboxDir | Out-Null
-  Get-ChildItem -Path $pkgDir -Filter '*.ndpkg' | ForEach-Object {
-    Copy-Item -Force $_.FullName (Join-Path $inboxDir $_.Name)
-  }
-
-  $installedExe = Join-Path $env:LOCALAPPDATA 'MokuDesk\opendesk.exe'
-  Write-Host "`nMokuDesk ($Profile) 安装完成！" -ForegroundColor Green
-  Write-Host "  宿主路径：$installedExe"
-  Write-Host "  模块包已放入自动扫描目录：$inboxDir"
-  Write-Host "  启动 MokuDesk 后，会自动弹窗提示一键安装并启用本档位的全部页签。"
-
-  if (Test-Path $installedExe) {
-    Start-Process -FilePath $installedExe
-  }
+  # 6. Install or verify this build, then deliver packages to the resolved inbox.
+  Write-Step "正在核验并安装 MokuDesk v$appVersion ..."
+  Invoke-MokuEditionDelivery $repoRoot $appVersion @()
 } finally {
   Pop-Location
 }
