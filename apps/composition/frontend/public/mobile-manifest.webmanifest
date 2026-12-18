@@ -1,0 +1,9 @@
+{
+  "name": "MokuDesk Mobile",
+  "short_name": "MokuDesk",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "zh-CN"
+}

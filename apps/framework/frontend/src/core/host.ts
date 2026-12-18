@@ -203,9 +203,81 @@ export interface PackageToolHost {
   subscribeModuleToolsOpen?(callback: (request: { moduleId: string; focus: boolean }) => void): Promise<() => void>;
 }
 
+export interface RemoteWebAppPortMapping {
+  localPort: number;
+  publicPort: number;
+}
+export interface RemotePairedDevice {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  revoked: boolean;
+}
+export interface RemoteAccessConfig {
+  schemaVersion: number;
+  enabled: boolean;
+  transportMode: 'cloudflared' | 'lan' | 'tailscale';
+  lanHost: string;
+  tailscaleHost: string;
+  mainPort: number;
+  allowedModules: Record<string, boolean>;
+  webappPorts: Record<string, RemoteWebAppPortMapping>;
+  devices: RemotePairedDevice[];
+}
+export interface RemoteEligibleModule {
+  id: string;
+  label: string;
+  version: string;
+  digest: string;
+  mode: 'dedicated' | 'responsive' | 'webapp-proxy';
+  entry: string;
+  webApp: boolean;
+  methods: string[];
+  allowed: boolean;
+  running: boolean;
+}
+export interface RemoteGatewayRuntime {
+  running: boolean;
+  transportMode: 'cloudflared' | 'lan' | 'tailscale';
+  mainPort: number | null;
+  publicUrl: string | null;
+  boundWebapps: Array<{ moduleId: string; localPort: number; publicPort: number; publicUrl?: string | null }>;
+  lastError: string | null;
+}
+export interface RemoteAccessStatus {
+  config: RemoteAccessConfig;
+  runtime: RemoteGatewayRuntime;
+  tailscaleDetected: string | null;
+  lanDetected: string | null;
+  cloudflared: { installed: boolean; version: string; path: string | null };
+  eligibleModules: RemoteEligibleModule[];
+}
+export interface RemotePairingTicket {
+  url: string;
+  token: string;
+  expiresInSeconds: number;
+}
+export interface RemoteConfigUpdatePayload {
+  enabled: boolean;
+  transportMode: 'cloudflared' | 'lan' | 'tailscale';
+  lanHost: string;
+  tailscaleHost: string;
+  mainPort: number;
+  allowedModules: Record<string, boolean>;
+  webappPorts: Record<string, RemoteWebAppPortMapping>;
+}
+export interface RemoteAccessHost {
+  getRemoteStatus?(): Promise<RemoteAccessStatus>;
+  saveRemoteConfig?(payload: RemoteConfigUpdatePayload): Promise<RemoteAccessStatus>;
+  installRemoteCloudflared?(): Promise<RemoteAccessStatus>;
+  createRemotePairTicket?(): Promise<RemotePairingTicket>;
+  revokeRemoteDevice?(deviceId: string): Promise<RemoteAccessStatus>;
+}
+
 // Existing clients may still pass one adapter. Individual controllers require only their capabilities.
 export interface HostAdapter extends DesktopHost, SettingsHost, UpdateHost, CompanionHost,
-  PackageHost, PackageSurfaceHost, PackageToolHost {}
+  PackageHost, PackageSurfaceHost, PackageToolHost, RemoteAccessHost {}
 
 export type InvokeBridge = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type EventBridge = (event: string, callback: (payload: unknown) => void) => Promise<() => void>;
@@ -332,6 +404,11 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     closePackage: (token) => request('modules_close', { token }),
     reportPackageReady: (token, id, version, digest) => request('modules_ui_ready', { token, id, version, digest }),
     reportPackageLoadFailed: (token, reason) => request('modules_load_failed', { token, reason }),
+    getRemoteStatus: () => request('remote_get_status'),
+    saveRemoteConfig: (payload) => request('remote_save_config', { ...payload }),
+    installRemoteCloudflared: () => request('remote_install_cloudflared'),
+    createRemotePairTicket: () => request('remote_pair_create'),
+    revokeRemoteDevice: (deviceId) => request('remote_device_revoke', { deviceId }),
     subscribePackagesChanged: (callback) => events ? events('modules-changed', callback) : Promise.resolve(() => {}),
     subscribeSmokeNavigate: (callback) => events ? events('modules-smoke-navigate', (payload) => {
       const id = typeof payload === 'string' ? payload : typeof payload === 'object' && payload !== null && 'id' in payload ? payload.id : null;

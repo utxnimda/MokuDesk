@@ -12,5 +12,15 @@ export default defineConfig({
   define: { __OPENDESK_VERSION__: JSON.stringify(buildVersion(at('./'))) },
   clearScreen: false,
   server: { host: '127.0.0.1', port: 1420, strictPort: true, fs: { allow: [at('./')] } },
-  build: { outDir: at('./dist/frontend'), emptyOutDir: true, target: 'es2022' },
+  build: {
+    outDir: at('./dist/frontend'),
+    emptyOutDir: true,
+    target: 'es2022',
+    rollupOptions: {
+      input: {
+        main: at('./apps/composition/frontend/index.html'),
+        mobile: at('./apps/composition/frontend/mobile.html'),
+      },
+    },
+  },
 });

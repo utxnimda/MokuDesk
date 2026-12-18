@@ -9,6 +9,7 @@ import { UI_STYLE_PRESETS } from '../core/ui-styles';
 import CompanionSettings from './CompanionSettings.vue';
 import GeneralAISettings from './GeneralAISettings.vue';
 import LumenSelect from './LumenSelect.vue';
+import RemoteAccessSettings from './RemoteAccessSettings.vue';
 import StageDynamicGraphic from './StageDynamicGraphic.vue';
 import { clonePersonalization, type Personalization } from '../core/personalization';
 import type { CompanionCatalog } from '../companions/contracts';
@@ -56,6 +57,7 @@ const sections = computed(() => [
   { id: 'style', label: showStylePicker.value ? '风格与视觉' : '配色与视觉' },
   { id: 'companion', label: '宠物陪伴' },
   { id: 'ai', label: '通用 AI' },
+  { id: 'remote', label: '手机远程' },
   { id: 'updates', label: '包体与更新' },
   { id: 'window', label: '窗口行为' },
 ]);
@@ -628,6 +630,8 @@ async function clearDismissed() {
         <p v-else class="inline-note">除自定义目录外，扫描时也会自动检查应用数据目录下的 <code>module-packages/inbox</code> 与应用同级的 <code>packages</code> 目录。</p>
       </div>
     </section>
+    <RemoteAccessSettings v-if="section === 'remote'" :host="host" />
+    <RemoteAccessSettings v-if="section === 'remote'" :host="host" />
     <section v-show="section === 'window'" class="panel"><div class="panel-heading"><h3>窗口行为</h3></div><label class="setting-row"><span><strong>关闭窗口时收起到托盘</strong><small>保留应用运行。需要结束应用时，使用托盘菜单中的「退出」。</small></span><input v-model="draft.closeToTray" class="switch" type="checkbox" :disabled="!host.available || !settingsReady || locked" @change="saved = false" /></label></section>
     <div class="settings-footer"><p v-if="!host.available" class="inline-note">风格与配色只在本次浏览器预览中生效，不会写入桌面设置。</p><p v-else-if="!settingsReady" class="inline-note">尚未成功读取本机设置。请先重试读取，再进行保存。</p><p v-else class="inline-note">未保存的外观在离开设置时恢复。设置保存在本机应用数据目录。</p></div>
   </div>
