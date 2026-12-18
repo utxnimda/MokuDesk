@@ -9,6 +9,7 @@ interface SessionStatus {
   workspace?: string;
   error?: string | null;
   busy?: boolean;
+  chooseOnRestart?: boolean;
 }
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,6 +23,7 @@ const popup = element<HTMLButtonElement>('popup');
 const retry = element<HTMLButtonElement>('retry');
 const workspace = element<HTMLInputElement>('workspace');
 const configure = element<HTMLButtonElement>('configure');
+const chooseOnRestart = element<HTMLButtonElement>('choose-on-restart');
 const bridge = createModuleBridge({ backdrop: 'transparent' });
 let connected = false;
 let working = false;
@@ -75,6 +77,8 @@ function render(status: SessionStatus) {
   current = status;
   if (!workspace.value && status.workspace) workspace.value = status.workspace;
   setup.hidden = status.configured;
+  chooseOnRestart.hidden = !status.configured;
+  chooseOnRestart.disabled = working || Boolean(status.busy || status.chooseOnRestart);
   configure.disabled = working || status.busy === true;
   workspace.disabled = configure.disabled;
   embedded.disabled = !status.configured || working;
@@ -84,6 +88,7 @@ function render(status: SessionStatus) {
   detached.hidden = !status.configured || status.mode !== 'popup';
   viewport.hidden = !status.configured || status.mode !== 'embedded';
   state.textContent = status.busy && !status.configured ? '正在载入工作区…' :
+    status.chooseOnRestart ? '请保存操作，停用后重新启用页签以选择工作区' :
     !status.configured ? '等待连接工作区' : status.mode === 'popup' ? '独立窗口' : '嵌入模式';
   retry.hidden = true;
   showError(operationError || status.error || '');
@@ -128,6 +133,15 @@ window.addEventListener('message', receiveAppearanceMode);
 popup.addEventListener('click', () => void changeMode('popup'));
 element('return').addEventListener('click', () => void changeMode('embedded'));
 retry.addEventListener('click', () => void refresh());
+chooseOnRestart.addEventListener('click', async () => {
+  if (working || polling || !current?.configured || current.busy) return;
+  working = true;
+  operationError = '';
+  chooseOnRestart.disabled = true;
+  try { render(await bridge.host.callWorker<SessionStatus>('nimda.configure', { chooseOnRestart: true })); }
+  catch (cause) { operationError = errorMessage(cause); }
+  finally { working = false; if (current) render(current); }
+});
 workspace.addEventListener('input', () => {
   operationError = '';
   showError(current?.error || '');

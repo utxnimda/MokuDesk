@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 from test_mcp_stdio import MCPClient, server
@@ -57,6 +58,62 @@ class IntakeTest(unittest.TestCase):
                   "[Example][Advice].mkv", "[Example][Logo].mkv", "[Example][Producer Logo].mkv"]
         for name in files:
             (self.source / name).write_bytes(name.encode())
+
+    def _readback_failure(self, policy, *, block_history=False):
+        self.fixture_files()
+        with patch.dict(os.environ, {"MEDIA_MANAGER_APPLICATION_ROOT": str(server.APPLICATION),
+                                    "MEDIA_MANAGER_WORKSPACE_ROOT": str(self.workspace)}):
+            from media_manager_app.ai_tools import ToolSession
+            from catalog_library import archive_edits
+            session = ToolSession(server.load_jp_tv_browse_settings())
+            scan = session.call("inspect_release", {"source": str(self.source), "category": "日漫"})
+            plan = session.call("preview_archive", {"work_key": self.key, "scan_id": scan["scan_id"],
+                                "source_policy": policy, "press_groups": ["A"]})
+            args = {"plan_id": plan["plan_id"], "summary": plan["summary"]}
+            index = session.intake.history / "intake"
+            if block_history:
+                index.parent.mkdir(parents=True, exist_ok=True)
+                index.write_bytes(b"keep")
+            with patch.object(archive_edits, "save_editions", wraps=archive_edits.save_editions) as save, \
+                    patch.object(archive_edits, "verify_editions", side_effect=OSError("readback unavailable")), \
+                    patch.object(session.intake, "_links") as links:
+                result = session.call("apply_archive", args)
+                self.assertTrue(result["db_committed"])
+                self.assertEqual(result["status"], "committed_unverified")
+                self.assertEqual(result["plan_id"], plan["plan_id"])
+                self.assertTrue(result["work_key"])
+                self.assertTrue(Path(result["media"]["receipt_path"]).is_file())
+                self.assertIn("待核对", result["verification"]["message"])
+                self.assertEqual(result["shortcuts"]["status"], "blocked")
+                self.assertEqual(result["cleanup"]["status"], "blocked")
+                self.assertEqual(session.call("apply_archive", args), result)
+                queried = session.call("get_plan", {"plan_id": plan["plan_id"]})
+                self.assertEqual(queried["status"], result["status"])
+                self.assertEqual(queried["result"], result)
+                save.assert_called_once()
+                links.assert_not_called()
+            if block_history:
+                self.assertEqual(result["history"]["status"], "failed")
+                self.assertEqual(index.read_bytes(), b"keep")
+            else:
+                recorded = json.loads((index / (plan["plan_id"] + ".json")).read_text("utf-8"))
+                self.assertEqual(recorded["status"], result["status"])
+                self.assertEqual(recorded["receipt"], Path(result["media"]["receipt_path"]).name)
+                self.assertEqual(recorded["work_key"], result["work_key"])
+                self.assertNotIn(str(self.directory), str(recorded))
+            with self.assertRaises(ValueError):
+                ToolSession(session.settings).call("apply_archive", args)
+        self.assertEqual(len(list(self.media.rglob("*.mkv"))), 20)
+        self.assertEqual(len(list(self.source.rglob("*.mkv"))), 20 if policy == "keep" else 0)
+
+    def test_copy_commit_survives_readback_failure(self):
+        self._readback_failure("keep")
+
+    def test_move_commit_survives_readback_failure(self):
+        self._readback_failure("cleanup")
+
+    def test_committed_result_survives_receipt_index_failure(self):
+        self._readback_failure("cleanup", block_history=True)
 
     def test_copy_and_links_after_changing_group(self):
         self.fixture_files()

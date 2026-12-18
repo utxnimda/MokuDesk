@@ -88,6 +88,21 @@ test('a hidden frame relays only valid parent snapshots and the native window re
   await new Promise(resolve => setImmediate(resolve));
   await popup.timers.get(1)();
   assert.equal(seen.at(-1).host.theme, 'dark');
+  for (const theme of ['ocean', 'sakura', 'light', 'dark', 'dusk']) {
+    receive(parent, parentOrigin, theme, 'lumen');
+    await new Promise(resolve => setImmediate(resolve));
+    await popup.timers.get(1)();
+    assert.equal(seen.at(-1).host.theme, theme);
+    const reopened = await fixture({ session });
+    let initial;
+    const dispose = reopened.context.NimdaOpenDeskAdapter.appearance.watch(host => { initial = host; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(initial.theme, theme);
+    assert.equal(initial.transparentHost, undefined);
+    dispose();
+  }
+  receive(parent, parentOrigin, 'unknown', 'lumen');
+  assert.equal(session.host.theme, 'dusk');
   stop();
   assert.equal(popup.timers.size, 0);
   assert.equal(popup.listeners.has('focus'), false);

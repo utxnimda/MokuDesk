@@ -102,7 +102,7 @@
     var next = event.data;
     if (event.source !== window.parent || !/^http:\/\/127\.0\.0\.1:\d+$/.test(event.origin) ||
         (location.ancestorOrigins && location.ancestorOrigins.length && location.ancestorOrigins[0] !== event.origin) ||
-        !next || next.type !== "mokudesk:appearance" || !["ocean", "sakura", "light", "dark"].includes(next.theme) ||
+        !next || next.type !== "mokudesk:appearance" || !["ocean", "sakura", "light", "dark", "dusk"].includes(next.theme) ||
         !["lumen", "fractal"].includes(next.uiStyle) || typeof next.frosted !== "boolean") return;
     parentOrigin = event.origin;
     host = { theme: next.theme, uiStyle: next.uiStyle, frosted: next.frosted, transparentHost: next.transparentHost === true };

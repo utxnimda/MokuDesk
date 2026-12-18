@@ -123,6 +123,47 @@ class GroupRenameTests(unittest.TestCase):
             title_rename.preview(self.settings, self.key, "New Title")
         self.assertTrue(self.video.exists())
 
+    def test_case_only_title_stages_never_lengthen_nested_paths(self):
+        self._standard_title()
+        plan = title_rename.preview(self.settings, self.key, "TITLE")
+        with patch.object(rename, "_rename", wraps=rename._rename) as move:
+            title_rename.apply(self.settings, plan)
+        # A longer staging path can make even the rollback snapshot fail at MAX_PATH.
+        self.assertEqual(move.call_count, 6)
+        for staged, final in zip(move.call_args_list[::2], move.call_args_list[1::2]):
+            original, temporary, _ = staged.args
+            self.assertEqual(temporary.parent, original.parent)
+            self.assertLessEqual(len(temporary.name), len(original.name))
+            self.assertEqual(final.args[0], temporary)
+        self.assertEqual((self.media / "TITLE/TITLE_DVDRip/TITLE_DVDRip_Disc/01.mkv").read_bytes(), b"test")
+
+    def test_case_only_group_rollback_does_not_lengthen_media_paths(self):
+        plan = self.plan(self.source.name.lower())
+        with patch.object(rename, "_rename", wraps=rename._rename) as move, \
+                patch.object(service, "apply_edits", side_effect=OSError("save failed")):
+            with self.assertRaisesRegex(OSError, "save failed"):
+                rename.apply(self.settings, plan)
+        self.assertEqual(move.call_count, 4)
+        for step in move.call_args_list:
+            self.assertLessEqual(len(step.args[1].name), len(self.source.name))
+        self.assertEqual([p.name for p in self.series.iterdir()], [self.source.name])
+        self.assertEqual(self.video.read_bytes(), b"test")
+
+    def test_case_only_group_failure_on_second_move_restores_staged_directory(self):
+        plan = self.plan(self.source.name.lower())
+        move = rename._rename
+
+        def fail_second(source, target, guard):
+            if target.name == self.source.name.lower():
+                raise OSError("second move failed")
+            return move(source, target, guard)
+
+        with patch.object(rename, "_rename", side_effect=fail_second):
+            with self.assertRaisesRegex(OSError, "second move failed"):
+                rename.apply(self.settings, plan)
+        self.assertEqual([p.name for p in self.series.iterdir()], [self.source.name])
+        self.assertEqual(self.video.read_bytes(), b"test")
+
     def test_title_rename_database_failure_reverses_nested_case_changes(self):
         self._standard_title()
         old = self._owned_link()

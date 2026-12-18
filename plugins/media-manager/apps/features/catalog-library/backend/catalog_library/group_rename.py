@@ -153,6 +153,19 @@ def preview(settings, work_key, old_path, new_path, press_group):
     return _prepare(settings, work_key, old_path, new_path, press_group)[0]
 
 
+def _case_stage(source):
+    # The intermediate tree must still be readable for fingerprinting and
+    # rollback, even when one of its files is just below the Windows path limit.
+    limit = len(source.name)
+    prefix = ".intake-rename-" if limit >= 27 else ("." if limit > 1 else "")
+    for _ in range(32):
+        name = (prefix + secrets.token_urlsafe(24))[:limit]
+        candidate = source.with_name(name)
+        if name.casefold() != source.name.casefold() and not os.path.lexists(candidate):
+            return candidate  # _rename rechecks and publishes exclusively.
+    raise FileExistsError("未找到可用的同目录改名中转位置")
+
+
 def _rename(source, target, plan):
     if (_identity(source.parent) != plan["root_identity"]
             or snapshot(source)["fingerprint"] != plan["fingerprint"]):
@@ -187,15 +200,16 @@ def apply(settings, plan):
 def _commit(settings, plan, edit):
     source, target = Path(plan["old_target"]), Path(plan["new_target"])
     run_id = secrets.token_hex(16)
-    stage = source.parent / (".intake-rename-" + run_id)
+    case_only = source.name != target.name and source.name.casefold() == target.name.casefold()
+    stage = _case_stage(source) if case_only else None
     journal = MediaExecution({"id": run_id, "source_path": str(source), "target_path": str(target), "_moves": []},
                              feature_data_root("directory-organizer") / "history")
     journal.save_receipt("rename-start", old_ref=plan["old_ref"], new_ref=plan["new_ref"],
-                         source_fingerprint=plan["fingerprint"], stage=str(stage))
+                         source_fingerprint=plan["fingerprint"], stage=str(stage) if stage else "")
     location = source
     try:
         if source.name != target.name:
-            if source.name.casefold() == target.name.casefold():
+            if stage is not None:
                 _rename(source, stage, plan)
                 location = stage
             _rename(location, target, plan)
@@ -212,7 +226,7 @@ def _commit(settings, plan, edit):
             raise ValueError(f"数据库提交状态待核对，保留目录及收据：{journal.journal}") from exc
         try:
             if location.name != source.name:
-                if location.name.casefold() == source.name.casefold():
+                if stage is not None and location != stage:
                     _rename(location, stage, plan)
                     location = stage
                 _rename(location, source, plan)

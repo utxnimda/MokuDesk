@@ -10,6 +10,68 @@ from typing import Any
 from uuid import uuid4
 
 
+# The Windows Shell exposes Unicode link properties through FolderItem.GetLink.
+# Keep Shell extensions in a time-limited process. Paths arrive only as data.
+_SHELL = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$shell = New-Object -ComObject Shell.Application
+function Get-MediaShortcut([string]$path) {
+    $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($path))
+    $item = $folder.ParseName([IO.Path]::GetFileName($path))
+    if ($null -eq $item -or $item.Path -ne $path) { throw 'Shortcut file not found' }
+    $link = $item.GetLink
+    if ($null -eq $link) { throw 'Invalid shortcut file' }
+    return $link
+}
+"""
+
+_WRITE = _SHELL + r"""
+$path = [IO.Path]::GetFullPath($env:NIMDA_SHORTCUT_PATH)
+$target = [IO.Path]::GetFullPath($env:NIMDA_TARGET_PATH)
+# GetLink needs a folder item. Only initialize the private temporary file.
+[IO.File]::Open($path, [IO.FileMode]::CreateNew).Dispose()
+$link = Get-MediaShortcut $path
+$link.Path = $target
+$link.WorkingDirectory = $target
+$link.Save($path)
+$check = Get-MediaShortcut $path
+if ($check.Path -ne $target) { throw 'Saved shortcut target does not match' }
+"""
+
+_READ = _SHELL + r"""
+$paths = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$rows = foreach ($path in $paths) {
+    try {
+        $link = Get-MediaShortcut $path
+        $target = [string]$link.Path
+        if (-not $target) { throw 'Shortcut has no filesystem target' }
+        [pscustomobject]@{ path = $path; target = $target; error = '' }
+    } catch {
+        [pscustomobject]@{ path = $path; target = ''; error = $_.Exception.Message }
+    }
+}
+$json = ConvertTo-Json -InputObject @($rows) -Compress
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+"""
+
+
+def _run_shell(script: str, timeout: int, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=timeout,
+        **kwargs,
+    )
+
+
 def create_windows_shortcut(shortcut_path: Path, target_path: Path) -> None:
     if os.name != "nt":
         raise OSError(".lnk generation is only supported on Windows")
@@ -17,103 +79,17 @@ def create_windows_shortcut(shortcut_path: Path, target_path: Path) -> None:
         raise FileExistsError(f"快捷方式已经存在，未覆盖：{shortcut_path}")
     shortcut_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = shortcut_path.with_name(f".{shortcut_path.stem}.{uuid4().hex}.lnk")
-    powershell_exe = os.environ.get(
-        "SystemRoot",
-        r"C:\Windows",
-    ) + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
-    script = (
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8\n"
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
-        "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
-        "$ErrorActionPreference = 'Stop'\n"
-        "$shortcutPath = $env:NIMDA_SHORTCUT_PATH\n"
-        "$targetPath = $env:NIMDA_TARGET_PATH\n"
-        "$typeDefinition = @'\n"
-        "using System;\n"
-        "using System.Text;\n"
-        "using System.Runtime.InteropServices;\n"
-        "namespace NimdaShortcut {\n"
-        "  [ComImport, Guid(\"00021401-0000-0000-C000-000000000046\")]\n"
-        "  public class ShellLink {}\n"
-        "  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid(\"000214F9-0000-0000-C000-000000000046\")]\n"
-        "  public interface IShellLinkW {\n"
-        "    [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);\n"
-        "    [PreserveSig] int GetIDList(out IntPtr ppidl);\n"
-        "    [PreserveSig] int SetIDList(IntPtr pidl);\n"
-        "    [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);\n"
-        "    [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n"
-        "    [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);\n"
-        "    [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);\n"
-        "    [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);\n"
-        "    [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);\n"
-        "    [PreserveSig] int GetHotkey(out short pwHotkey);\n"
-        "    [PreserveSig] int SetHotkey(short wHotkey);\n"
-        "    [PreserveSig] int GetShowCmd(out int piShowCmd);\n"
-        "    [PreserveSig] int SetShowCmd(int iShowCmd);\n"
-        "    [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);\n"
-        "    [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);\n"
-        "    [PreserveSig] int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);\n"
-        "    [PreserveSig] int Resolve(IntPtr hwnd, uint fFlags);\n"
-        "    [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);\n"
-        "  }\n"
-        "  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid(\"0000010B-0000-0000-C000-000000000046\")]\n"
-        "  public interface IPersistFile {\n"
-        "    void GetClassID(out Guid pClassID);\n"
-        "    [PreserveSig] int IsDirty();\n"
-        "    [PreserveSig] int Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);\n"
-        "    [PreserveSig] int Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, bool fRemember);\n"
-        "    [PreserveSig] int SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);\n"
-        "    [PreserveSig] int GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);\n"
-        "  }\n"
-        "  public static class ShortcutWriter {\n"
-        "    public static void Save(string shortcutPath, string targetPath) {\n"
-        "      IShellLinkW shellLink = (IShellLinkW)new ShellLink();\n"
-        "      int hr = shellLink.SetPath(targetPath);\n"
-        "      Marshal.ThrowExceptionForHR(hr);\n"
-        "      hr = shellLink.SetWorkingDirectory(targetPath);\n"
-        "      Marshal.ThrowExceptionForHR(hr);\n"
-        "      IPersistFile persist = (IPersistFile)shellLink;\n"
-        "      hr = persist.Save(shortcutPath, true);\n"
-        "      Marshal.ThrowExceptionForHR(hr);\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "'@\n"
-        "Add-Type -TypeDefinition $typeDefinition\n"
-        "$shortcutPath = [System.IO.Path]::GetFullPath($shortcutPath)\n"
-        "$targetPath = [System.IO.Path]::GetFullPath($targetPath)\n"
-        "[NimdaShortcut.ShortcutWriter]::Save($shortcutPath, $targetPath)\n"
-    )
-    kwargs: dict[str, Any] = {}
-    if hasattr(subprocess, "CREATE_NO_WINDOW"):
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
-        proc = subprocess.run(
-            [
-                powershell_exe,
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                script,
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=20,
+        proc = _run_shell(
+            _WRITE, timeout=20,
             env={
-                **os.environ.copy(),
+                **os.environ,
                 "NIMDA_SHORTCUT_PATH": str(temporary_path),
                 "NIMDA_TARGET_PATH": str(target_path),
             },
-            **kwargs,
         )
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip()
-            if not detail:
-                detail = f"PowerShell exited with code {proc.returncode}"
+            detail = (proc.stderr or proc.stdout or "").strip() or f"PowerShell exited with code {proc.returncode}"
             raise OSError(f"写入 .lnk 失败：{detail}")
         # On Windows os.rename is exclusive: another creator cannot be overwritten.
         os.rename(temporary_path, shortcut_path)
@@ -122,117 +98,32 @@ def create_windows_shortcut(shortcut_path: Path, target_path: Path) -> None:
 
 
 def windows_shortcut_targets(shortcut_paths: list[Path]) -> dict[str, dict[str, Any]]:
-    paths = [p for p in shortcut_paths if p.suffix.lower() == ".lnk"]
-    if os.name != "nt" or not paths:
+    if os.name != "nt":
         return {}
-    powershell_exe = os.environ.get(
-        "SystemRoot",
-        r"C:\Windows",
-    ) + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
-    script = (
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8\n"
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
-        "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
-        "$ErrorActionPreference = 'Stop'\n"
-        "$raw = [Console]::In.ReadToEnd()\n"
-        "$paths = $raw | ConvertFrom-Json\n"
-        "$typeDefinition = @'\n"
-        "using System;\n"
-        "using System.Text;\n"
-        "using System.Runtime.InteropServices;\n"
-        "namespace NimdaShortcutReader {\n"
-        "  [ComImport, Guid(\"00021401-0000-0000-C000-000000000046\")]\n"
-        "  public class ShellLink {}\n"
-        "  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid(\"000214F9-0000-0000-C000-000000000046\")]\n"
-        "  public interface IShellLinkW {\n"
-        "    [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);\n"
-        "    [PreserveSig] int GetIDList(out IntPtr ppidl);\n"
-        "    [PreserveSig] int SetIDList(IntPtr pidl);\n"
-        "    [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);\n"
-        "    [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n"
-        "    [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);\n"
-        "    [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);\n"
-        "    [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);\n"
-        "    [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);\n"
-        "    [PreserveSig] int GetHotkey(out short pwHotkey);\n"
-        "    [PreserveSig] int SetHotkey(short wHotkey);\n"
-        "    [PreserveSig] int GetShowCmd(out int piShowCmd);\n"
-        "    [PreserveSig] int SetShowCmd(int iShowCmd);\n"
-        "    [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);\n"
-        "    [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);\n"
-        "    [PreserveSig] int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);\n"
-        "    [PreserveSig] int Resolve(IntPtr hwnd, uint fFlags);\n"
-        "    [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);\n"
-        "  }\n"
-        "  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid(\"0000010B-0000-0000-C000-000000000046\")]\n"
-        "  public interface IPersistFile {\n"
-        "    void GetClassID(out Guid pClassID);\n"
-        "    [PreserveSig] int IsDirty();\n"
-        "    [PreserveSig] int Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);\n"
-        "    [PreserveSig] int Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, bool fRemember);\n"
-        "    [PreserveSig] int SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);\n"
-        "    [PreserveSig] int GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);\n"
-        "  }\n"
-        "  public static class ShortcutReader {\n"
-        "    public static string Read(string shortcutPath) {\n"
-        "      IShellLinkW shellLink = (IShellLinkW)new ShellLink();\n"
-        "      IPersistFile persist = (IPersistFile)shellLink;\n"
-        "      int hr = persist.Load(shortcutPath, 0);\n"
-        "      Marshal.ThrowExceptionForHR(hr);\n"
-        "      StringBuilder path = new StringBuilder(32768);\n"
-        "      hr = shellLink.GetPath(path, path.Capacity, IntPtr.Zero, 0);\n"
-        "      Marshal.ThrowExceptionForHR(hr);\n"
-        "      return path.ToString();\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "'@\n"
-        "Add-Type -TypeDefinition $typeDefinition\n"
-        "$rows = foreach ($shortcutPath in $paths) {\n"
-        "  try {\n"
-        "    $target = [NimdaShortcutReader.ShortcutReader]::Read([string]$shortcutPath)\n"
-        "    [pscustomobject]@{ path = [string]$shortcutPath; target = [string]$target; error = '' }\n"
-        "  } catch {\n"
-        "    [pscustomobject]@{ path = [string]$shortcutPath; target = ''; error = [string]$_.Exception.Message }\n"
-        "  }\n"
-        "}\n"
-        "$json = $rows | ConvertTo-Json -Compress\n"
-        "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))\n"
-    )
-    kwargs: dict[str, Any] = {}
-    if hasattr(subprocess, "CREATE_NO_WINDOW"):
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    proc = subprocess.run(
-        [powershell_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-        input=json.dumps([str(p) for p in paths], ensure_ascii=False),
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        **kwargs,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
+    paths = [str(p.expanduser().resolve()) for p in shortcut_paths if p.suffix.lower() == ".lnk"]
+    if not paths:
         return {}
-    try:
-        decoded_stdout = base64.b64decode(proc.stdout.strip()).decode("utf-8")
-        raw_rows = json.loads(decoded_stdout)
-    except (ValueError, json.JSONDecodeError):
-        return {}
-    rows = raw_rows if isinstance(raw_rows, list) else [raw_rows]
-    out: dict[str, dict[str, Any]] = {}
+    proc = _run_shell(_READ, timeout=60, input=json.dumps(paths, ensure_ascii=False))
+    rows = []
+    failure = "读取 .lnk 失败：缺少返回记录"
+    if proc.returncode:
+        detail = (proc.stderr or proc.stdout or "").strip() or f"PowerShell exited with code {proc.returncode}"
+        failure = f"读取 .lnk 失败：{detail}"
+    else:
+        try:
+            raw = json.loads(base64.b64decode(proc.stdout.strip(), validate=True).decode("utf-8"))
+            rows = raw if isinstance(raw, list) else [raw]
+        except ValueError as exc:
+            failure = f"读取 .lnk 失败：返回格式无效 ({exc})"
+    out = {path: {"target_path": "", "target_resolved": False, "error": failure} for path in paths}
     for row in rows:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not isinstance(row.get("path"), str) or row["path"] not in out:
             continue
-        path_s = str(row.get("path") or "")
-        if not path_s:
+        target = row.get("target")
+        error = row.get("error")
+        if not isinstance(target, str) or not isinstance(error, str) or bool(target) == bool(error):
             continue
-        out[str(Path(path_s).expanduser().resolve())] = {
-            "target_path": str(row.get("target") or ""),
-            "target_resolved": bool(row.get("target")),
-            "error": str(row.get("error") or ""),
-        }
+        out[row["path"]] = {"target_path": target, "target_resolved": bool(target), "error": error}
     return out
 
 

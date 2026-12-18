@@ -43,7 +43,7 @@
         });
       }
       // Legacy light and dark tokens also cover controls outside the host palette.
-      var base = follow ? (host.theme === "dark" ? "midnight" : "paper") : theme;
+      var base = follow ? (["dark", "dusk"].includes(host.theme) ? "midnight" : "paper") : theme;
       if (base === "midnight") root.removeAttribute("data-theme");
       else root.setAttribute("data-theme", base);
       root.setAttribute("data-font", font);

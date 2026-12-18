@@ -109,6 +109,22 @@ class DesktopAppTest(unittest.TestCase):
             self.assertEqual(configuration.workspace_root, shared_root.resolve())
             self.assertEqual(configuration.config_path, config_path.resolve())
 
+    def test_explicit_workspace_is_not_redirected_by_an_existing_bootstrap(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            for name in ("legacy", "chosen"):
+                for child in ("config", "data"):
+                    (base / name / child).mkdir(parents=True)
+            config = base / "media-manager-desktop.yaml"
+            config.write_text("version: 1\npaths:\n  workspace_root: legacy\n", encoding="utf-8")
+            self.assertEqual(load_desktop_configuration(base).workspace_root, (base / "legacy").resolve())
+            selected = load_desktop_configuration(base, workspace_root=base / "chosen")
+            self.assertEqual(selected.workspace_root, (base / "chosen").resolve())
+            with self.assertRaises(ValueError):
+                load_desktop_configuration(base, workspace_root="chosen")
+            with self.assertRaises(ValueError):
+                load_desktop_configuration(base, config, workspace_root=base / "chosen")
+
     def test_frozen_desktop_requires_its_bootstrap_config(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             app_root = Path(td)

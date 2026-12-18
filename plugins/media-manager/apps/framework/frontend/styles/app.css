@@ -2798,6 +2798,43 @@ html[data-mokudesk-theme="dark"] {
   --tax-text: #cbd5e1;
 }
 
+html[data-mokudesk-theme="dusk"] {
+  color-scheme: dark;
+  --bg: #1e2536;
+  --bg-ambient:
+    radial-gradient(ellipse at 16% 12%, rgba(96, 165, 250, 0.20), transparent 52%),
+    radial-gradient(ellipse at 86% 18%, rgba(129, 140, 248, 0.20), transparent 52%),
+    linear-gradient(180deg, #242d42 0%, #1c2333 100%);
+  --surface: rgba(38, 47, 68, 0.90);
+  --surface-soft: rgba(45, 55, 78, 0.90);
+  --text: #f3f6fc;
+  --muted: #bcc9de;
+  --border: rgba(191, 214, 248, 0.17);
+  --control-border: rgba(147, 197, 253, 0.36);
+  --accent: #60a5fa;
+  --accent-gradient: linear-gradient(110deg, #3b82f6 0%, #6366f1 52%, #38bdf8 100%);
+  --accent-glow: rgba(96, 165, 250, 0.32);
+  --shadow: 0 12px 32px rgba(9, 14, 26, 0.30);
+  --panel: var(--surface);
+  --top-grad-from: var(--surface-soft);
+  --top-grad-to: var(--surface);
+  --btn-on-accent: #0b0e15;
+  --btn-secondary-bg: var(--surface-soft);
+  --thead-bg: var(--surface-soft);
+  --row-alt: rgba(96, 165, 250, 0.04);
+  --row-hover-bg: rgba(96, 165, 250, 0.12);
+  --code-bg: rgba(96, 165, 250, 0.16);
+  --field-input-bg: var(--surface);
+  --readonly-input-bg: var(--bg);
+  --select-bg: var(--surface);
+  --select-fg: var(--text);
+  --select-border: var(--control-border);
+  --select-chevron: var(--muted);
+  --select-option-bg: var(--bg);
+  --select-option-fg: var(--text);
+  --tax-text: var(--muted);
+}
+
 /* The native popup has its own canvas. Embedded pages can reveal the host stage. */
 html[data-mokudesk-theme] { --on-accent: var(--btn-on-accent); }
 html[data-mokudesk-transparent="false"] { background: var(--bg-ambient); }
@@ -2812,6 +2849,7 @@ html[data-mokudesk-frosted="true"][data-mokudesk-theme="ocean"] { --panel: rgba(
 html[data-mokudesk-frosted="true"][data-mokudesk-theme="sakura"] { --panel: rgba(255, 252, 254, 0.52); --top-grad-from: rgba(255, 252, 254, 0.60); --top-grad-to: rgba(252, 244, 248, 0.46); }
 html[data-mokudesk-frosted="true"][data-mokudesk-theme="light"] { --panel: rgba(255, 255, 255, 0.54); --top-grad-from: rgba(255, 255, 255, 0.62); --top-grad-to: rgba(246, 250, 255, 0.48); }
 html[data-mokudesk-frosted="true"][data-mokudesk-theme="dark"] { --panel: rgba(18, 25, 40, 0.52); --top-grad-from: rgba(16, 22, 35, 0.62); --top-grad-to: rgba(12, 17, 28, 0.48); }
+html[data-mokudesk-frosted="true"][data-mokudesk-theme="dusk"] { --panel: rgba(38, 47, 68, 0.60); --top-grad-from: rgba(45, 55, 78, 0.68); --top-grad-to: rgba(38, 47, 68, 0.54); }
 
 html[data-mokudesk-frosted="true"] .top,
 html[data-mokudesk-frosted="true"] .top-bar,
@@ -2823,7 +2861,7 @@ html[data-mokudesk-frosted="true"] dialog {
 }
 html[data-mokudesk-theme] .btn.primary {
   background: linear-gradient(110deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 72%, #6366f1) 100%);
-  color: #ffffff;
+  color: var(--on-accent);
   border-color: rgba(255, 255, 255, 0.36);
   box-shadow: 0 5px 16px color-mix(in srgb, var(--accent) 32%, transparent);
 }

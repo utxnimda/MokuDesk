@@ -13,6 +13,9 @@ $repoRoot = Split-Path -Parent $scriptRoot
 $Python = Get-MediaManagerPython -RepositoryRoot $repoRoot -Python $Python
 
 $arguments = @("-m", "work_catalog_yaml.desktop", "--workspace", $repoRoot, "--port", [string]$Port)
+if (-not [string]::IsNullOrWhiteSpace($WorkspaceRoot)) {
+    $arguments += @("--workspace-root", $WorkspaceRoot)
+}
 if ($DebugWebView) {
     $arguments += "--debug"
 }

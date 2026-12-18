@@ -98,6 +98,8 @@ def _resolve_configured_path(value: str, *, relative_to: Path) -> Path:
 def load_desktop_configuration(
     application_root: Path,
     desktop_config: str | Path | None = None,
+    *,
+    workspace_root: str | Path | None = None,
 ) -> DesktopConfiguration:
     """Load the packaged desktop bootstrap config.
 
@@ -106,6 +108,13 @@ def load_desktop_configuration(
     remain under that shared workspace instead of being copied into the package.
     """
     application_root = application_root.resolve()
+    if workspace_root is not None:
+        if desktop_config is not None:
+            raise ValueError("请只指定工作区路径或桌面配置文件中的一项。")
+        explicit = Path(workspace_root)
+        if not explicit.is_absolute() or not _looks_like_workspace(explicit):
+            raise ValueError("请指定已有工作区的绝对路径，目录中应包含 config 和 data。")
+        return DesktopConfiguration(application_root, explicit.resolve(), None)
     if desktop_config is not None:
         if not str(desktop_config).strip():
             raise ValueError("显式桌面配置路径不能为空")
@@ -434,12 +443,13 @@ def run_desktop(
     *,
     workspace: str | Path | None = None,
     desktop_config: str | Path | None = None,
+    workspace_root: str | Path | None = None,
     preferred_port: int = 8765,
     debug: bool = False,
 ) -> int:
     try:
         application_root = resolve_desktop_workspace(workspace)
-        configuration = load_desktop_configuration(application_root, desktop_config)
+        configuration = load_desktop_configuration(application_root, desktop_config, workspace_root=workspace_root)
     except Exception as exc:
         _show_error("作品管理器启动失败", str(exc))
         return 1
@@ -529,6 +539,7 @@ def run_desktop(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="作品管理器独立桌面应用")
     parser.add_argument("--workspace", help="Application resource root (source-mode override)")
+    parser.add_argument("--workspace-root", help="Absolute data workspace, overrides the automatic desktop configuration")
     parser.add_argument(
         "--desktop-config",
         help=f"desktop bootstrap config (default: {_DESKTOP_CONFIG_NAME} beside MediaManager.exe)",
@@ -542,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     return run_desktop(
         workspace=args.workspace,
+        workspace_root=args.workspace_root,
         desktop_config=args.desktop_config,
         preferred_port=args.port,
         debug=args.debug,

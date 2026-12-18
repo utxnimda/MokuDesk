@@ -125,7 +125,7 @@ def _move(source, target, journal, moved):
     guard = {"fingerprint": facts["fingerprint"], "root_identity": group_rename._identity(source.parent)}
     destinations = [target]
     if source.name.casefold() == target.name.casefold():
-        destinations.insert(0, source.with_name(".intake-rename-" + secrets.token_hex(16)))
+        destinations.insert(0, group_rename._case_stage(source))
     for destination in destinations:
         journal.save_receipt("rename-intent", original=str(source), destination=str(destination), **guard)
         group_rename._rename(source, destination, guard)

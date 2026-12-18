@@ -27,9 +27,13 @@ test('inner documents use the host palette for text, surfaces and accents', () =
     return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)]
       .map(([, key, value]) => [key, value.replace(/\s+/g, ' ').trim()]));
   }
-  for (const theme of ['ocean', 'sakura', 'light', 'dark']) {
+  for (const theme of ['ocean', 'sakura', 'light', 'dark', 'dusk']) {
     const expected = readTokens(host, `[data-theme-preview="${theme}"]`);
     const actual = readTokens(inner, `html[data-mokudesk-theme="${theme}"]`);
+    if (theme === 'dusk' || theme === 'dark') {
+      assert.equal(actual['btn-on-accent'], '#0b0e15');
+      assert.match(inner, /html\[data-mokudesk-theme\] \.btn\.primary\s*\{[^}]*color:\s*var\(--on-accent\)/);
+    }
     for (const key of ['bg', 'bg-ambient', 'surface', 'surface-soft', 'control-border', 'border',
       'text', 'muted', 'accent', 'accent-gradient', 'accent-glow', 'shadow']) {
       assert.ok(expected[key], key);
@@ -140,6 +144,17 @@ async function fixture(configured = false) {
   };
 }
 
+test('requesting selection on restart leaves the current document mounted', async () => {
+  const f = await fixture(true);
+  const button = f.elements.get('choose-on-restart');
+  assert.ok(button && !button.hidden);
+  await button.dispatch('click');
+  assert.equal(f.calls.at(-1).method, 'nimda.configure');
+  assert.equal(f.calls.at(-1).params.chooseOnRestart, true);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.frames[0].navigations, 1);
+});
+
 test('host updates reach the single inner frame and only that service may negotiate its backdrop', async () => {
   const f = await fixture(true);
   const frame = f.frames[0], origin = 'http://127.0.0.1:45678';
@@ -150,6 +165,8 @@ test('host updates reach the single inner frame and only that service may negoti
   assert.equal(f.elements.get('viewport').hidden, true);
   f.setHostTheme('dark');
   assert.equal(f.posted.at(-1).value.theme, 'dark');
+  f.setHostTheme('dusk');
+  assert.equal(f.posted.at(-1).value.theme, 'dusk');
   const negotiate = (source, origin, mode) => f.windowListeners.get('message')({ source, origin, data: { type: 'nimda:appearance-mode', mode } });
   negotiate({}, origin, 'independent');
   negotiate(frame.contentWindow, 'http://127.0.0.1:18181', 'independent');

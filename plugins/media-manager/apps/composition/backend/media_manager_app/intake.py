@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import secrets
@@ -15,11 +16,13 @@ from directory_organizer.execution import MediaExecution
 from directory_organizer.intake_layout import ReleaseScan, directory_name
 from directory_organizer.snapshots import digest, existing_directory, safe_target, snapshot
 from directory_organizer.strategies import _safe_directory_name
+from work_catalog_yaml.common.log_files import ensure_log_directory
 from work_catalog_yaml.layout import application_root, feature_data_root, workspace_root
 from work_catalog_yaml.media_groups import apply_add_media_group, preview_add_media_group, resolve_press_group
 from work_catalog_yaml.media_groups_naming import (
     ExistingReleaseNameConflict, is_standard_release_name, release_directory_name, release_format_key,
 )
+from work_catalog_yaml.persistence import atomic_write_bytes
 
 
 def _summary(value):
@@ -198,7 +201,8 @@ class IntakeSession:
             info.update(versions=rows[start:start + 8], version_count=len(rows), version_page_size=8)
             info.update(plan.archive.scan.file_page(page, plan.archive.targets, plan.archive.reasons))
         if plan.result is not None:
-            info.update(status="applied", result=plan.result, new_entries=[])
+            status = "committed_unverified" if plan.result.get("status") == "committed_unverified" else "applied"
+            info.update(status=status, result=plan.result, new_entries=[])
         return deepcopy(info)
 
     def call(self, name, args):
@@ -231,7 +235,7 @@ class IntakeSession:
         if plan.action != name or plan.summary != args["summary"]:
             raise ValueError("计划类型或摘要不匹配，请重新核对预览")
         if plan.result is None:
-            plan.result = self._apply(plan)
+            plan.result = self._apply(plan_id, plan)
             plan.expires = time.monotonic() + 900
         return deepcopy(plan.result)
 
@@ -400,7 +404,29 @@ class IntakeSession:
                                           "press_paths": archive.paths}, archive)
         return result
 
-    def _apply(self, plan):
+    def _index_receipt(self, result):
+        # The transfer and move journals have separate append-only protocols.
+        # Reference their existing filename without duplicating personal paths,
+        # input parameters, errors or executable confirmation handles.
+        directory = self.history / "intake"
+        row = {
+            "version": 1, "plan_id": result["plan_id"], "work_key": result["work_key"],
+            "receipt": Path(result["media"]["receipt_path"]).name,
+            "db_committed": True, "status": result["status"],
+            "verification": result["verification"]["status"],
+            "shortcuts": result["shortcuts"]["status"],
+            "cleanup": result["shortcuts"].get("cleanup", result.get("cleanup", {})).get("status", "none"),
+        }
+        try:
+            ensure_log_directory(directory)
+            atomic_write_bytes(directory / (row["plan_id"] + ".json"), json.dumps(row).encode("utf-8"))
+        except (OSError, ValueError) as exc:
+            result["history"] = {"status": "failed", "error": type(exc).__name__,
+                                 "message": "已提交，但回执索引未更新。请保留媒体回执核对，勿重复归档。"}
+            return False
+        return True
+
+    def _apply(self, plan_id, plan):
         archive = plan.archive
         if plan.action == "apply_collection":
             if plan.data["change"] == "register_group":
@@ -419,14 +445,30 @@ class IntakeSession:
             media = archive.commit(self.settings, self.completion, self.history)
             if archive.edit:
                 archive.key = archive.edit["record"]["id"]
-            archive_edits.verify_editions(self.settings, archive.key, archive.root, archive.rows)
-            result = {"status": "applied", "db_committed": True, "work_key": archive.key,
-                      "press_paths": archive.paths, "media": media}
+            # From here on the serialized session must return the receipt even if
+            # catalog readback or shortcut planning becomes unavailable.
+            result = plan.result = {
+                "status": "committed_unverified", "plan_id": plan_id, "db_committed": True,
+                "work_key": archive.key, "press_paths": archive.paths, "media": media,
+                "verification": {"status": "pending", "message": "已提交，待核对。请按回执检查资源和作品记录，勿重复归档。"},
+                "shortcuts": {"status": "blocked"}, "cleanup": {"status": "blocked"},
+            }
+            if not self._index_receipt(result):
+                return result
+            try:
+                archive_edits.verify_editions(self.settings, archive.key, archive.root, archive.rows)
+            except Exception as error:
+                result["verification"].update(status="failed", reason=str(error)[:500] or type(error).__name__)
+                self._index_receipt(result)
+                return result
+            result.update(status="applied", verification={"status": "verified"})
+            del result["cleanup"]  # Only _after_links may issue a source cleanup plan.
             try:
                 result["shortcuts"] = self._links(archive.key, archive.paths, archive)
             except (ValueError, OSError, RuntimeError) as error:
                 result["shortcuts"] = {"status": "blocked", "reason": str(error)[:500],
                                        "next": "已登记，请用 get_work_inventory 携带 press_paths 复查快捷方式"}
+            self._index_receipt(result)
             return result
         if plan.action == "apply_shortcuts":
             result = intake_inventory.shortcut_apply(self.settings, plan.data["work_key"],

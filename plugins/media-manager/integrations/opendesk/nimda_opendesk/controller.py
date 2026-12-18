@@ -167,7 +167,13 @@ class Controller:
             self._settings["port"] = self.server.port
             self._write_json("settings.json", self._settings)
             self.native.navigate(self.url)
+            # Consume the one-shot request only on a fresh worker. Never rebind
+            # process-wide paths, caches or open queues underneath a live app.
+            selection = self.data_dir / "choose-workspace-v1"
             workspace = self._settings.get("workspace")
+            if selection.exists():
+                selection.unlink()
+                workspace = None
             if workspace:
                 try:
                     self.configure(workspace)
@@ -186,6 +192,8 @@ class Controller:
             queues = self.gate.queues()
             busy = self.loading or any(q.snapshot()["running"] or q.snapshot()["queued"] for q in queues)
             result = {"mode": self.mode, "configured": self.configured, "workspace": self.workspace, "busy": busy}
+            if (self.data_dir / "choose-workspace-v1").is_file():
+                result["chooseOnRestart"] = True
             if include_url:
                 result["url"] = self.url
             if self.error:
@@ -237,9 +245,6 @@ class Controller:
             else:
                 app = self.app_factory(self.root, path)
             self.native.configure_services()
-            with self.lock:
-                self._settings["workspace"] = str(path)
-                self._write_json("settings.json", self._settings)
             future = asyncio.run_coroutine_threadsafe(self.gate.install(app), self.gate.loop)
             # This is the loader thread, not stdio. Never abandon installation
             # and release the single-instance mutex while it may still complete.
@@ -248,6 +253,11 @@ class Controller:
                 self.instance = instance
                 instance = None
                 self.configured = True
+                # Even if preference persistence fails the live app still owns
+                # the mutex. A restart will retain the prior selection.
+                updated = {**self._settings, "workspace": str(path)}
+                self._write_json("settings.json", updated)
+                self._settings = updated
         except Exception as error:
             with self.lock:
                 self.error = str(error)[:1500] or "作品管理器 工作区加载失败。"
@@ -306,8 +316,16 @@ class Controller:
             from media_manager_app.ai_tools import tool_descriptors
             return {"contractVersion": 2, "tools": [*tool_descriptors(), GET_TASK]}
         if method == "nimda.configure":
+            if set(params) == {"chooseOnRestart"} and params["chooseOnRestart"] is True:
+                with self.lock, self.gate.lock:
+                    if self._shutdown or self.gate.draining:
+                        raise ProtocolError("MODULE_STOPPING", "作品管理器正在关闭。")
+                    if not self.configured or self.gate.active or self.status()["busy"]:
+                        raise ProtocolError("MODULE_BUSY", "请等待工作区连接和读写任务完成。")
+                    (self.data_dir / "choose-workspace-v1").touch()
+                    return self.status()
             if set(params) != {"workspace"}:
-                raise ProtocolError("INVALID_PARAMS", "nimda.configure accepts only workspace.")
+                raise ProtocolError("INVALID_PARAMS", "Choose a workspace or request selection on restart.")
             return self.configure(params["workspace"])
         if method == "nimda.presentation":
             if set(params) != {"mode"}:

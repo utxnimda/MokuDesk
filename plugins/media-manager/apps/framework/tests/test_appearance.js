@@ -110,9 +110,10 @@ test("live host and independent palettes preserve the user's tone across updates
   assert.equal(source.value, "host");
   assert.equal(app.selectors.get("theme-control").hidden, true);
   for (const style of ["lumen", "fractal"]) {
-    for (const theme of ["dark", "sakura", "light", "ocean"]) {
+    for (const theme of ["dusk", "dark", "sakura", "light", "ocean"]) {
       update({ theme, uiStyle: style, frosted: true, transparentHost: true });
       assert.equal(app.attributes["data-mokudesk-theme"], theme);
+      assert.equal(app.attributes["data-theme"], ["dark", "dusk"].includes(theme) ? undefined : "paper");
       assert.equal(app.attributes["data-mokudesk-ui-style"], style);
       assert.equal(app.attributes["data-mokudesk-transparent"], "true");
       assert.equal(app.values["jp-tv-browse-theme"], "forest");

@@ -76,8 +76,9 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
     async def test_windows_share_only_valid_host_snapshot_and_appearance_preferences(self):
         path = "/__opendesk/appearance"
         self.controller.saved.update({"jp-tv-browse-theme": "forest", "nimda.other": "unrelated"})
-        for style in ("lumen", "fractal"):
-            value = {"theme": "sakura", "uiStyle": style, "frosted": True}
+        for style, theme in (("lumen", "dusk"), ("fractal", "sakura"), ("lumen", "dark"),
+                             ("lumen", "ocean"), ("lumen", "light")):
+            value = {"theme": theme, "uiStyle": style, "frosted": True}
             self.assertEqual((await request(self.gate, path, headers=self.headers, body=json.dumps(value).encode()))[0], 200)
             for field, invalid in (("theme", "forest"), ("frosted", "false"), ("uiStyle", "other")):
                 bad = json.dumps({**value, field: invalid}).encode()
@@ -390,6 +391,70 @@ class ControllerTests(unittest.TestCase):
         self.controller.close()
         self.assertFalse(FakeMutex.held)
         self.assertEqual(self.started, 0)
+
+    def _restart(self):
+        self.controller.close()
+        self.controller = Controller(self.base, self.base / "module-data", self.native,
+            app_factory=self.controller.app_factory, mutex_factory=FakeMutex, server_factory=FakeServer)
+        self.controller.gate.queues = lambda: ()
+        self.controller.start()
+        if self.controller._loader:
+            self.controller._loader.join(2)
+
+    def _select_on_restart(self):
+        self.controller.start()
+        self.controller.configure(str(self.workspace))
+        self.controller._loader.join(2)
+        self.controller.gate.active = 1
+        try:
+            with self.assertRaises(ProtocolError) as caught:
+                self.controller.dispatch("nimda.configure", {"chooseOnRestart": True})
+            self.assertEqual(caught.exception.code, "MODULE_BUSY")
+        finally:
+            self.controller.gate.active = 0
+        status = self.controller.dispatch("nimda.configure", {"chooseOnRestart": True})
+        self.assertTrue(status["chooseOnRestart"])
+        self.assertEqual(status["workspace"], str(self.workspace))
+        self.assertTrue(FakeMutex.held)
+        self._restart()
+        self.assertFalse(self.controller.status()["configured"])
+        self.assertFalse(FakeMutex.held)
+        second = self.base / "workspace-b"
+        for name in ("config", "data"):
+            (second / name).mkdir(parents=True)
+        return second
+
+    def test_switch_workspace_after_shutdown_keeps_old_writes_isolated(self):
+        second = self._select_on_restart()
+        self.controller.configure(str(second))
+        self.controller._loader.join(2)
+        self.assertTrue(self.controller.status()["configured"])
+        self._restart()
+        self.assertEqual(self.controller.status()["workspace"], str(second))
+        self.assertTrue(self.controller.status()["configured"])
+        self.assertEqual(list((self.workspace / "data").iterdir()), [])
+
+    def test_failed_install_keeps_previous_workspace_selection(self):
+        second = self._select_on_restart()
+        with patch.object(self.controller.gate, "install", side_effect=RuntimeError("load failed")):
+            self.controller.configure(str(second))
+            self.controller._loader.join(2)
+        self.assertIn("load failed", self.controller.status()["error"])
+        self.assertFalse(FakeMutex.held)
+        self._restart()
+        self.assertEqual(self.controller.status()["workspace"], str(self.workspace))
+        self.assertTrue(self.controller.status()["configured"])
+
+    def test_failed_persistence_keeps_live_instance_until_shutdown(self):
+        second = self._select_on_restart()
+        with patch.object(self.controller, "_write_json", side_effect=OSError("save failed")):
+            self.controller.configure(str(second))
+            self.controller._loader.join(2)
+        self.assertTrue(FakeMutex.held)
+        self.assertTrue(self.controller.status()["configured"])
+        self.assertIn("save failed", self.controller.status()["error"])
+        self._restart()
+        self.assertEqual(self.controller.status()["workspace"], str(self.workspace))
 
     def test_start_retries_failed_settings_save_without_restarting_service(self):
         with patch.object(self.controller, "_write_json", side_effect=OSError("synthetic save failure")):

@@ -154,7 +154,7 @@ class SessionGate:
                 except ValueError:
                     return await reject(400, "Invalid host appearance")
                 if (not isinstance(value, dict) or set(value) != {"theme", "uiStyle", "frosted"} or
-                        value["theme"] not in ("ocean", "sakura", "light", "dark") or value["uiStyle"] not in ("lumen", "fractal") or
+                        value["theme"] not in ("ocean", "sakura", "light", "dark", "dusk") or value["uiStyle"] not in ("lumen", "fractal") or
                         type(value["frosted"]) is not bool):
                     return await reject(400, "Invalid host appearance")
                 self.host_appearance = value
