@@ -134,7 +134,7 @@ describe('module appearance updates', () => {
     vi.useRealTimers();
   });
 
-  function connectBridge(fields: Record<string, unknown>, options: { petPortraits?: boolean; backdrop?: 'opaque' | 'transparent' } = {}) {
+  function connectBridge(fields: Record<string, unknown>, options: { visibility?: boolean; petPortraits?: boolean; backdrop?: 'opaque' | 'transparent' } = {}) {
     vi.useFakeTimers();
     const parent = { postMessage: vi.fn() };
     const listeners = new Map<string, (event: MessageEvent) => void>();
@@ -165,6 +165,87 @@ describe('module appearance updates', () => {
     port.onmessage!({ data: { type: 'accepted', generation: 'current' } });
     return { bridge, dataset, properties, port, parent };
   }
+
+  it('negotiates revocation and preserves the original revision on a queued tool request', async () => {
+    const legacy = connectBridge({ theme: 'dark', moduleTools: 1 });
+    await legacy.bridge.ready;
+    expect(legacy.bridge.host.tools?.revoke).toBeUndefined();
+    legacy.bridge.dispose();
+    const { bridge, port } = connectBridge({ theme: 'dark', moduleTools: 1, moduleToolGrants: 1 });
+    await bridge.ready;
+    const tools = bridge.host.tools!;
+    const tool = { name: 'target__read', moduleId: 'target', generation: 'one', version: '1.0.0', digest: 'a'.repeat(64) };
+    async function respond(action: string, result: unknown) {
+      await Promise.resolve();
+      const message = port.postMessage.mock.calls.at(-1)![0];
+      expect(message).toMatchObject({ type: 'tools', action, generation: 'current' });
+      port.onmessage!({ data: { type: 'result', generation: 'current', id: message.id, ok: true, result } });
+      return message;
+    }
+    const grant = tools.grant([tool]);
+    await respond('grant', 'revision-a');
+    await expect(grant).resolves.toEqual('revision-a');
+    const revoke = tools.revoke!();
+    expect((await respond('revoke', null)).params).toEqual({});
+    await revoke;
+    const again = tools.grant([tool]);
+    await respond('grant', 'revision-b');
+    await again;
+    const call = tools.call(tool, {}, 'revision-a');
+    expect((await respond('call', {})).params.grantRevision).toBe('revision-a');
+    await call;
+    bridge.dispose();
+  });
+
+  it('negotiates module visibility with both peers and rejects malformed initial state', async () => {
+    for (const [fields, requested] of [
+      [{ moduleVisibility: 1, visible: false }, false],
+      [{}, true],
+      [{ moduleVisibility: 2, visible: true }, true],
+      [{ moduleVisibility: 1, visible: 'true' }, true],
+    ] as const) {
+      const { bridge, parent } = connectBridge({ theme: 'dark', ...fields }, { visibility: requested });
+      await bridge.ready;
+      expect(parent.postMessage.mock.calls[0][0].moduleVisibility).toBe(requested ? 1 : undefined);
+      expect(bridge.host.visibility).toBeUndefined();
+      bridge.dispose();
+    }
+  });
+
+  it('applies only current visibility changes and keeps background worker calls operational', async () => {
+    const { bridge, port } = connectBridge({ theme: 'dark', moduleVisibility: 1, visible: false }, { visibility: true });
+    await bridge.ready;
+    const visibility = bridge.host.visibility!;
+    expect(visibility.visible).toBe(false);
+    const changed = vi.fn();
+    const unsubscribe = visibility.onChange(changed);
+    const send = (generation: unknown, visible: unknown) =>
+      port.onmessage!({ data: { type: 'visibility', generation, visible } });
+    send('old', true);
+    send(1, true);
+    send('current', 1);
+    send('current', false);
+    expect(changed).not.toHaveBeenCalled();
+    const call = bridge.host.callWorker('companion.snapshot');
+    await Promise.resolve();
+    const sent = port.postMessage.mock.calls.at(-1)![0];
+    expect(sent).toMatchObject({ type: 'call', generation: 'current', method: 'companion.snapshot' });
+    port.onmessage!({ data: { type: 'result', id: sent.id, generation: 'current', ok: true, result: { v: 1 } } });
+    await expect(call).resolves.toEqual({ v: 1 });
+    send('current', true);
+    send('current', true);
+    expect(visibility.visible).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    send('current', false);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(visibility.visible).toBe(false);
+    visibility.onChange(changed);
+    bridge.dispose();
+    send('current', true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(visibility.visible).toBe(false);
+  });
 
   it('negotiates portraits only when both peers opt in and binds changes and frame reads to the generation', async () => {
     for (const [advertised, requested] of [[false, true], [true, false]]) {

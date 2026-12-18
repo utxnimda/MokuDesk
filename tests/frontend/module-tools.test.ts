@@ -3,6 +3,15 @@ import { parseToolOperation, toolIdentity } from '../../apps/framework/module-sd
 import { createPackageBroker } from '../../apps/framework/frontend/src/core/package-broker';
 const tool = { name:'example__read',moduleId:'example',version:'1.0.0',digest:'a'.repeat(64),generation:'one' };
 describe('explicit read-only module tool boundary', () => {
+  it('distinguishes explicit revocation from an empty grant and pins queued calls', () => {
+    expect(parseToolOperation('revoke', {})).toEqual({ action: 'revoke', params: {} });
+    expect(() => parseToolOperation('revoke', { token: 'another-session' })).toThrow();
+    const params = { tool, arguments: {}, grantRevision: 'revision-a' };
+    expect(parseToolOperation('call', params)).toEqual({ action: 'call', params });
+    for (const grantRevision of ['', null, 1, 'a'.repeat(129)]) {
+      expect(() => parseToolOperation('call', { ...params, grantRevision })).toThrow();
+    }
+  });
   it('accepts bounded v1/v2 operations, rejects dangerous arguments, and strips presentation fields', () => {
     expect(toolIdentity({...tool,title:'Title'})).toEqual(tool);
     expect(parseToolOperation('call',{tool,arguments:{}}).action).toBe('call');

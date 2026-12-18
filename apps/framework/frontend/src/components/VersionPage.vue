@@ -17,6 +17,7 @@ import {
 } from '@lucide/vue';
 import { buildVersion, CHANGE_LABELS, filterReleaseHistory, type BuildVersion } from '../core/release';
 import { errorMessage, type HostAdapter, type Settings } from '../core/host';
+import { useDownloadCancellation } from '../core/download-cancel';
 import {
   formatBytes,
   formatCatalogTimestamp,
@@ -56,6 +57,8 @@ const gitState = computed(() => version.value.git.dirty === true ? '未提交构
 const activeDownloadId = ref('');
 const downloadResult = ref<AppAssetDownloadResult | null>(null);
 const updateError = ref('');
+const updateNotice = ref('');
+const { cancelStatus, cancelPending, requestCancel, finishDownload } = useDownloadCancellation();
 
 const activeProgress = computed<DownloadProgressEvent | null>(() =>
   activeDownloadId.value && props.downloads ? (props.downloads[activeDownloadId.value] ?? null) : null,
@@ -79,6 +82,7 @@ async function downloadAsset(kind: 'setup' | 'portable') {
   const dlId = `app-${props.appUpdate.latestVersion}-${kind}-${Date.now()}`;
   activeDownloadId.value = dlId;
   updateError.value = '';
+  updateNotice.value = '';
   downloadResult.value = null;
   try {
     downloadResult.value = await props.host.downloadCatalogAppAsset({
@@ -87,17 +91,18 @@ async function downloadAsset(kind: 'setup' | 'portable') {
       assetKind: kind,
     });
   } catch (error) {
-    updateError.value = errorMessage(error);
+    const reason = errorMessage(error);
+    if (reason === '下载已取消。') updateNotice.value = reason;
+    else updateError.value = reason;
   } finally {
+    finishDownload(dlId);
     activeDownloadId.value = '';
   }
 }
 
 async function cancelAssetDownload() {
   if (!props.host?.cancelCatalogDownload || !activeDownloadId.value) return;
-  try {
-    await props.host.cancelCatalogDownload(activeDownloadId.value);
-  } catch { /* ignore */ }
+  await requestCancel(activeDownloadId.value, props.host.cancelCatalogDownload);
 }
 
 async function revealDownloaded() {
@@ -166,6 +171,7 @@ async function dismissAppVersion() {
         当前处于纯离线模式，已关闭自动检测。可在「设置 → 包体与更新」中重新开启。
       </p>
 
+      <div v-if="updateNotice" class="alert" role="status">{{ updateNotice }}</div>
       <div v-if="updateError" class="alert alert-error" role="alert">
         <strong>更新操作提示</strong>
         <span>{{ updateError }}</span>
@@ -184,14 +190,11 @@ async function dismissAppVersion() {
           <div v-if="activeProgress" class="app-dl-progress" role="status">
             <div class="app-dl-track"><div class="app-dl-fill" :style="{ width: `${progressPct}%` }"></div></div>
             <div class="app-dl-row">
-              <span>
-                {{
-                  activeProgress.phase === 'verifying'
-                    ? '正在校验 SHA-256 摘要…'
-                    : `下载中 ${progressPct}%（${formatBytes(activeProgress.downloadedBytes)} / ${formatBytes(activeProgress.totalBytes ?? activeProgress.downloadedBytes)}）`
-                }}
-              </span>
-              <button v-if="activeProgress.phase === 'downloading'" type="button" class="button button-quiet button-small" @click="cancelAssetDownload">取消</button>
+              <span v-if="cancelStatus[activeDownloadId]">{{ cancelStatus[activeDownloadId] }}</span>
+              <span v-else-if="activeProgress.phase === 'installing'">正在保存校验后的文件…</span>
+              <span v-else-if="activeProgress.phase === 'verifying'">正在校验 SHA-256 摘要…</span>
+              <span v-else>下载中 {{ progressPct }}%（{{ formatBytes(activeProgress.downloadedBytes) }} / {{ formatBytes(activeProgress.totalBytes ?? activeProgress.downloadedBytes) }}）</span>
+              <button v-if="activeProgress.phase === 'downloading' || activeProgress.phase === 'verifying'" :disabled="cancelPending.has(activeDownloadId)" type="button" class="button button-quiet button-small" @click="cancelAssetDownload">取消</button>
             </div>
           </div>
 

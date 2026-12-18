@@ -180,7 +180,7 @@ void main() {
   outColor = vec4(mix(dayCol, nightCol, clamp(u_dark, 0.0, 1.0)), 1.0);
 }`;
 
-let raf = 0;
+let raf: number | null = null;
 let gl: WebGL2RenderingContext | null = null;
 let program: WebGLProgram | null = null;
 let vao: WebGLVertexArrayObject | null = null;
@@ -191,7 +191,6 @@ let targetY = 0.64;
 let reducedMotion = false;
 let hidden = false;
 let startTime = 0;
-let requestSingleFrame: (() => void) | null = null;
 
 function clonePalette(p: ShaderPalette): ShaderPalette {
   return {
@@ -212,14 +211,6 @@ function lerpVec3(a: [number, number, number], b: [number, number, number], k: n
   a[2] += (b[2] - a[2]) * k;
 }
 
-watch(() => props.palette, (value) => {
-  tgt = clonePalette(PALETTES[value] ?? PALETTES.ocean);
-  if (reducedMotion) {
-    cur = clonePalette(tgt);
-    requestSingleFrame?.();
-  }
-});
-
 function compile(ctx: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
   const shader = ctx.createShader(type);
   if (!shader) return null;
@@ -235,7 +226,8 @@ function compile(ctx: WebGL2RenderingContext, type: number, source: string): Web
 onMounted(() => {
   const canvas = canvasRef.value;
   if (!canvas || typeof window === 'undefined') return;
-  reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  reducedMotion = motion?.matches ?? false;
   hidden = document.hidden;
   cur = clonePalette(PALETTES[props.palette] ?? PALETTES.ocean);
   tgt = clonePalette(cur);
@@ -282,6 +274,14 @@ onMounted(() => {
   const uWarm = ctx.getUniformLocation(prog, 'u_warm');
   const uDark = ctx.getUniformLocation(prog, 'u_dark');
 
+  // A single pending frame also covers a static redraw on resize, theme change or restore.
+  function schedule() {
+    if (gl && !hidden && raf === null) raf = window.requestAnimationFrame(renderFrame);
+  }
+  function cancel() {
+    if (raf !== null) window.cancelAnimationFrame(raf);
+    raf = null;
+  }
   const resize = () => {
     if (!canvas || !gl) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.25) * 0.72;
@@ -291,11 +291,13 @@ onMounted(() => {
       canvas.width = w;
       canvas.height = h;
       gl.viewport(0, 0, w, h);
+      schedule();
     }
   };
 
-  const renderFrame = (now: number) => {
-    if (!gl || !program) return;
+  function renderFrame(now: number) {
+    raf = null;
+    if (hidden || !canvas || !gl || !program) return;
     if (!startTime) startTime = now;
     mouseX += (targetX - mouseX) * 0.06;
     mouseY += (targetY - mouseY) * 0.06;
@@ -319,15 +321,17 @@ onMounted(() => {
     gl.uniform3fv(uWarm, cur.warm);
     gl.uniform1f(uDark, cur.darkMode);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!reducedMotion && !hidden) {
-      raf = window.requestAnimationFrame(renderFrame);
-    }
-  };
+    if (!reducedMotion) schedule();
+  }
 
-  requestSingleFrame = () => {
-    if (!hidden) window.requestAnimationFrame(renderFrame);
+  watch(() => props.palette, value => {
+    tgt = clonePalette(PALETTES[value] ?? PALETTES.ocean);
+    schedule();
+  });
+  const onMotion = () => {
+    reducedMotion = motion?.matches ?? false;
+    schedule();
   };
-
   const onPointerMove = (event: PointerEvent) => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
@@ -337,23 +341,23 @@ onMounted(() => {
 
   const onVisibility = () => {
     hidden = document.hidden;
-    if (hidden && raf) {
-      window.cancelAnimationFrame(raf);
-      raf = 0;
-    } else if (!hidden && !reducedMotion && !raf) {
-      raf = window.requestAnimationFrame(renderFrame);
+    if (hidden) cancel();
+    else {
+      resize();
+      schedule();
     }
   };
 
   resize();
+  motion?.addEventListener('change', onMotion);
   window.addEventListener('resize', resize);
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   document.addEventListener('visibilitychange', onVisibility);
-  raf = window.requestAnimationFrame(renderFrame);
+  schedule();
 
   onUnmounted(() => {
-    requestSingleFrame = null;
-    if (raf) window.cancelAnimationFrame(raf);
+    cancel();
+    motion?.removeEventListener('change', onMotion);
     window.removeEventListener('resize', resize);
     window.removeEventListener('pointermove', onPointerMove);
     document.removeEventListener('visibilitychange', onVisibility);

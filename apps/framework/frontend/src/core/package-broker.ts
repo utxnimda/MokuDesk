@@ -113,7 +113,9 @@ export function createPackageBroker(
         } finally { pending.delete(id); }
         return;
       }
-      if (typeof data.method !== 'string' || !/^[a-z][a-z0-9_.-]{0,127}$/.test(data.method) || !isRecord(data.params)) {
+      // Standalone handoff is the only reserved call exposed by the package host.
+      if (typeof data.method !== 'string' || !/^[a-z][a-z0-9_.-]{0,127}$/.test(data.method)
+        || (/^(module|runtime)\./.test(data.method) && data.method !== 'module.standalone.open') || !isRecord(data.params)) {
         reply({ type: 'result', generation, id, ok: false, error: 'INVALID_REQUEST: 模块消息格式错误。' }); return;
       }
       try {

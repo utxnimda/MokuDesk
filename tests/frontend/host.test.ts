@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { BROWSER_UNAVAILABLE, createHostAdapter, DEFAULT_SETTINGS, type InvokeBridge, type Settings, type UIStyle } from '../../apps/framework/frontend/src/core/host';
 
 describe('host adapter boundary', () => {
+  it('forwards the grant revision to Rust and revokes only the calling session', async () => {
+    const bridge = vi.fn().mockResolvedValue('revision-b');
+    const host = createHostAdapter(bridge as InvokeBridge);
+    const tool = { name: 'read', moduleId: 'target', generation: 'one', version: '1.0.0', digest: 'a'.repeat(64) };
+    await host.callPackageTool!('caller', tool, {}, 'revision-a');
+    expect(bridge).toHaveBeenCalledWith('modules_tools_call', { token: 'caller', tool, arguments: {}, grantRevision: 'revision-a' });
+    await host.grantPackageTools!('caller', []);
+    expect(bridge).toHaveBeenCalledWith('modules_tools_grant', { token: 'caller', tools: [] });
+  });
   it('never simulates desktop or worker success in browser previews', async () => {
     const host = createHostAdapter();
     expect(host.available).toBe(false);

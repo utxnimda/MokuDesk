@@ -255,7 +255,7 @@ async function saveMirrorUrl() {
     { officialCatalogUrl: trimmed || null },
     trimmed ? '已保存自定义官方插件库镜像地址。' : '已恢复使用内置官方插件库地址。',
   );
-  emit('checkRemoteUpdates', true);
+  emit('checkRemoteUpdates', false);
 }
 
 async function togglePersonalSourceInSettings(sourceId: string, enabled: boolean) {

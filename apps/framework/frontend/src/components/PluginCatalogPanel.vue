@@ -17,6 +17,7 @@ import {
   X,
 } from '@lucide/vue';
 import { errorMessage, type HostAdapter, type Settings } from '../core/host';
+import { useDownloadCancellation } from '../core/download-cancel';
 import {
   CATALOG_CATEGORY_LABELS,
   formatBytes,
@@ -53,6 +54,7 @@ const selectedCategory = ref<string>('all');
 const chosenVersions = ref<Record<string, string>>({});
 const sourceOverrideAllowed = ref<Record<string, boolean>>({});
 const activeDownloadIds = ref<Record<string, string>>({});
+const { cancelStatus, cancelPending, requestCancel, finishDownload } = useDownloadCancellation();
 
 const showAddSource = ref(false);
 const newSourceUrl = ref('');
@@ -139,6 +141,7 @@ function progressPercent(ev: DownloadProgressEvent | null): number {
 }
 
 function phaseText(ev: DownloadProgressEvent): string {
+  if (cancelStatus[ev.downloadId]) return cancelStatus[ev.downloadId];
   if (ev.phase === 'verifying') return '正在校验 SHA-256 与包完整性…';
   if (ev.phase === 'installing') return '正在安全解包并登记版本…';
   const pct = progressPercent(ev);
@@ -216,8 +219,8 @@ async function submitNewSource() {
     newSourceName.value = '';
     probeResult.value = null;
     showAddSource.value = false;
-    panelNotice.value = '已添加个人插件源，正在拉取最新目录…';
-    emit('refresh', true);
+    panelNotice.value = '已添加个人插件源。可点击刷新获取最新目录。';
+    emit('refresh', false);
   } catch (error) {
     panelError.value = errorMessage(error);
   } finally {
@@ -292,8 +295,11 @@ async function startDownload(mod: CatalogModuleView) {
     }
     emit('refresh', false);
   } catch (error) {
-    panelError.value = `下载或安装 ${mod.label} v${ver.version} 失败：${errorMessage(error)}`;
+    const reason = errorMessage(error);
+    if (reason === '下载已取消。') panelNotice.value = mod.label + ' ' + reason;
+    else panelError.value = `下载或安装 ${mod.label} v${ver.version} 失败：${reason}`;
   } finally {
+    finishDownload(downloadId);
     const next = { ...activeDownloadIds.value };
     delete next[key];
     activeDownloadIds.value = next;
@@ -303,11 +309,7 @@ async function startDownload(mod: CatalogModuleView) {
 async function cancelDownload(mod: CatalogModuleView) {
   const dlId = activeDownloadIds.value[moduleKey(mod)];
   if (!dlId || !props.host.cancelCatalogDownload) return;
-  try {
-    await props.host.cancelCatalogDownload(dlId);
-  } catch {
-    /* ignore */
-  }
+  await requestCancel(dlId, props.host.cancelCatalogDownload);
 }
 </script>
 
@@ -611,7 +613,8 @@ async function cancelDownload(mod: CatalogModuleView) {
             <div class="catalog-progress-row">
               <span>{{ phaseText(progressFor(mod)!) }}</span>
               <button
-                v-if="progressFor(mod)?.phase === 'downloading'"
+                v-if="progressFor(mod)?.phase === 'downloading' || progressFor(mod)?.phase === 'verifying'"
+                :disabled="cancelPending.has(activeDownloadIds[moduleKey(mod)])"
                 type="button"
                 class="button button-quiet button-small"
                 @click="cancelDownload(mod)"

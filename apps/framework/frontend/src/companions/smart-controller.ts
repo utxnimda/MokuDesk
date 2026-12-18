@@ -12,7 +12,7 @@ interface SmartControls {
 }
 export const smartKey:InjectionKey<SmartControls> = Symbol('companion feedback controls');
 
-export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(id:string)=>void) {
+export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(id:string,builtin?:boolean)=>void) {
   const port=host.smart;
   if(!port)return;
   const state=reactive<SmartControls>({
@@ -184,7 +184,8 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
       case 'close':await port.window('hide',false,panel.pinned);ctx.panelVisible=false;break;
       case 'main':case 'settings':
         await host.openCompanionApp();
-        navigate(action.type==='main'?state.provider:'settings');
+        if (action.type === 'main') navigate(state.provider);
+        else navigate('settings', true);
         return;
       case 'pause':return save({...state.settings,paused:!state.settings.paused});
       case 'mute':return save({...state.settings,muteUntil:action.until??0});

@@ -25,6 +25,11 @@ if (new URLSearchParams(window.location.search).get('window') === 'companion-pan
 } else if (surface === 'companion') {
   document.documentElement.dataset.surface = 'companion';
   createApp(DesktopCompanionApp, { catalog: companions }).mount('#app');
+} else if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_EXAMPLE_MODULE === '1') {
+  void import('./dev-example').then(({ mountExample }) => mountExample()).catch(error => {
+    console.error('Development example failed', error);
+    document.querySelector('#app')!.textContent = '开发示例加载失败，请检查开发服务器日志。';
+  });
 } else {
   createApp(App, { companions }).mount('#app');
 }

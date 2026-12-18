@@ -202,6 +202,23 @@ export function safeRepositoryLink(value: string | null | undefined): string | u
 // Remote static plugin catalog & host update contracts
 // ---------------------------------------------------------------------------
 
+/** A zero interval allows manual checks only. Dispose both timers on each policy change. */
+export function scheduleCatalogChecks(enabled: boolean, hours: number, check: () => void): () => void {
+  if (!enabled || hours <= 0) return () => {};
+  let active = true;
+  const run = () => { if (active) check(); };
+  let period: ReturnType<typeof setInterval> | undefined;
+  const startup = setTimeout(() => {
+    run();
+    if (active) period = setInterval(run, hours * 3_600_000);
+  }, 10_000);
+  return () => {
+    active = false;
+    clearTimeout(startup);
+    if (period !== undefined) clearInterval(period);
+  };
+}
+
 export type RemoteSourceKind = 'catalog' | 'github-repo';
 
 export interface RemotePluginSource {

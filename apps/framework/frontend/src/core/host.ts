@@ -88,19 +88,27 @@ export interface PingResult {
 export interface CompanionMenuContext { generation: number; modelId: string; canAnimate: boolean }
 export interface PackageSurfaceContext { generation: string; instance: PackageInstance; view: string; context: Record<string, unknown>; alwaysOnTop: boolean }
 
-export interface HostAdapter {
-  readonly smart?: import('../companions/smart').SmartBridge;
+export interface DesktopHost {
   readonly available: boolean;
-  listPackageTools?(token: string): Promise<HostTool[]>;
-  listPackageToolModules?(token: string): Promise<HostModuleSummary[]>;
-  openPackageToolModule?(token: string, moduleId: string, focus?: boolean): Promise<HostOpenModuleResult>;
-  grantPackageTools?(token: string, tools: HostToolIdentity[]): Promise<void>;
-  callPackageTool?(token: string, tool: HostToolIdentity, args: Record<string, unknown>): Promise<unknown>;
-  subscribeModuleToolsOpen?(callback: (request: { moduleId: string; focus: boolean }) => void): Promise<() => void>;
   getInfo(): Promise<HostInfo>;
+  callWorker<T>(method: string, params?: Record<string, unknown>): Promise<T>;
+  stopWorker(): Promise<void>;
+  frontendReady(): Promise<void>;
+  startWindowDrag?(): Promise<void>;
+  minimizeWindow?(): Promise<void>;
+  toggleMaximizeWindow?(): Promise<boolean>;
+  isWindowMaximized?(): Promise<boolean>;
+  closeWindow?(): Promise<void>;
+}
+
+export interface SettingsHost {
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<Settings>;
   saveAppearance(settings: Settings): Promise<Settings>;
+  subscribeSettingsChanged(callback: () => void): Promise<() => void>;
+}
+
+export interface UpdateHost {
   savePackageUpdates(autoPrompt: boolean): Promise<Settings>;
   saveRemoteUpdates?(options: {
     remoteCheckEnabled: boolean;
@@ -133,6 +141,13 @@ export interface HostAdapter {
   revealCatalogAppAsset?(path: string): Promise<void>;
   openCatalogExternal?(url: string): Promise<void>;
   subscribeCatalogDownloadProgress?(callback: (event: DownloadProgressEvent) => void): Promise<() => void>;
+  scanPackageUpdates(): Promise<PackageUpdatesScan>;
+  installPackageCandidates(candidateIds: string[]): Promise<InstallCandidatesResponse>;
+  switchPackageVersions(targets: SwitchVersionTarget[]): Promise<SwitchVersionsResponse>;
+}
+
+export interface CompanionHost {
+  readonly smart?: import('../companions/smart').SmartBridge;
   selectCompanion(modelId: string | null): Promise<Settings>;
   configureCompanion?(config: CompanionStageConfig): Promise<Settings>;
   listCustomCompanions?(): Promise<CompanionModel[]>;
@@ -152,31 +167,16 @@ export interface HostAdapter {
   setCompanionHitMask?(mask: CompanionHitMask | null): Promise<void>;
   getCompanionState(): Promise<{ visible: boolean }>;
   companionReady(modelId: string): Promise<void>;
-  subscribeSettingsChanged(callback: () => void): Promise<() => void>;
   subscribeCompanionVisibilityChanged(callback: (visible: boolean) => void): Promise<() => void>;
   subscribeCompanionRecall(callback: () => void): Promise<() => void>;
-  callWorker<T>(method: string, params?: Record<string, unknown>): Promise<T>;
-  stopWorker(): Promise<void>;
-  frontendReady(): Promise<void>;
-  startWindowDrag?(): Promise<void>;
-  minimizeWindow?(): Promise<void>;
-  toggleMaximizeWindow?(): Promise<boolean>;
-  isWindowMaximized?(): Promise<boolean>;
-  closeWindow?(): Promise<void>;
+}
+
+export interface PackageHost {
   listPackages(): Promise<PackageCatalog>;
   importPackage(): Promise<PackageCatalog>;
-  scanPackageUpdates(): Promise<PackageUpdatesScan>;
-  installPackageCandidates(candidateIds: string[]): Promise<InstallCandidatesResponse>;
-  switchPackageVersions(targets: SwitchVersionTarget[]): Promise<SwitchVersionsResponse>;
   selectPackage(id: string, version: string, digest: string): Promise<PackageCatalog>;
   setPackageEnabled(id: string, enabled: boolean): Promise<PackageCatalog>;
   openPackage(id: string): Promise<PackageInstance>;
-  openPackageSurface(token: string, options: ModuleSurfaceOptions): Promise<void>;
-  getPackageSurfaceContext(): Promise<PackageSurfaceContext>;
-  callPackageSurface<T>(generation: string, method: string, params?: Record<string, unknown>): Promise<T>;
-  closePackageSurface(generation: string): Promise<void>;
-  startPackageSurfaceDrag(generation: string): Promise<void>;
-  setPackageSurfaceAlwaysOnTop(generation: string, enabled: boolean): Promise<void>;
   callPackage<T>(token: string, method: string, params?: Record<string, unknown>): Promise<T>;
   closePackage(token: string): Promise<void>;
   reportPackageReady(token: string, id: string, version: string, digest: string): Promise<void>;
@@ -184,6 +184,28 @@ export interface HostAdapter {
   subscribePackagesChanged(callback: () => void): Promise<() => void>;
   subscribeSmokeNavigate(callback: (id: string) => void): Promise<() => void>;
 }
+
+export interface PackageSurfaceHost {
+  openPackageSurface(token: string, options: ModuleSurfaceOptions): Promise<void>;
+  getPackageSurfaceContext(): Promise<PackageSurfaceContext>;
+  callPackageSurface<T>(generation: string, method: string, params?: Record<string, unknown>): Promise<T>;
+  closePackageSurface(generation: string): Promise<void>;
+  startPackageSurfaceDrag(generation: string): Promise<void>;
+  setPackageSurfaceAlwaysOnTop(generation: string, enabled: boolean): Promise<void>;
+}
+
+export interface PackageToolHost {
+  listPackageTools?(token: string): Promise<HostTool[]>;
+  listPackageToolModules?(token: string): Promise<HostModuleSummary[]>;
+  openPackageToolModule?(token: string, moduleId: string, focus?: boolean): Promise<HostOpenModuleResult>;
+  grantPackageTools?(token: string, tools: HostToolIdentity[]): Promise<string>;
+  callPackageTool?(token: string, tool: HostToolIdentity, args: Record<string, unknown>, grantRevision: string): Promise<unknown>;
+  subscribeModuleToolsOpen?(callback: (request: { moduleId: string; focus: boolean }) => void): Promise<() => void>;
+}
+
+// Existing clients may still pass one adapter. Individual controllers require only their capabilities.
+export interface HostAdapter extends DesktopHost, SettingsHost, UpdateHost, CompanionHost,
+  PackageHost, PackageSurfaceHost, PackageToolHost {}
 
 export type InvokeBridge = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type EventBridge = (event: string, callback: (payload: unknown) => void) => Promise<() => void>;
@@ -297,7 +319,7 @@ export function createHostAdapter(bridge?: InvokeBridge, events?: EventBridge): 
     listPackageToolModules: token => request('modules_tools_list_modules', { token }),
     openPackageToolModule: (token, moduleId, focus = false) => request('modules_tools_open_module', { token, moduleId, focus }),
     grantPackageTools: (token, tools) => request('modules_tools_grant', { token, tools }),
-    callPackageTool: (token, tool, args) => request('modules_tools_call', { token, tool, arguments: args }),
+    callPackageTool: (token, tool, args, grantRevision) => request('modules_tools_call', { token, tool, arguments: args, grantRevision }),
     subscribeModuleToolsOpen: (callback) => events ? events('module-tools-open', (payload) => {
       if (typeof payload === 'object' && payload !== null && 'moduleId' in payload && typeof (payload as { moduleId?: unknown }).moduleId === 'string') {
         callback({

@@ -8,6 +8,7 @@ import type { PetPortraitProvider } from '../companions/portraits';
 
 const props = defineProps<{
   module: InstalledModule;
+  active?: boolean;
   host: HostAdapter;
   theme: Exclude<Theme, 'system'>;
   uiStyle: UIStyle;
@@ -32,7 +33,23 @@ let loadFailureReported = false;
 let reportingFailure = false;
 let portraitConnection: PetPortraitProvider | undefined;
 
+// A v-show iframe may be hidden while its owner document is still visible.
+let lastVisible: boolean | undefined;
+function frameVisible() {
+  return props.active !== false && !document.hidden;
+}
+function notifyVisibility() {
+  if (closed || !channel || !instance || lastVisible === undefined) return;
+  const visible = frameVisible();
+  if (visible === lastVisible) return;
+  lastVisible = visible;
+  channel.port1.postMessage({ type: 'visibility', generation: instance.generation, visible });
+}
+watch(() => props.active, notifyVisibility);
+
 function detachFrame() {
+  if (lastVisible !== undefined) document.removeEventListener('visibilitychange', notifyVisibility);
+  lastVisible = undefined;
   broker?.dispose(); channel?.port1.close(); channel?.port2.close(); channel = null;
   portraitConnection = undefined;
   source.value = '';
@@ -83,6 +100,9 @@ function receive(event: MessageEvent) {
   hostBackdrop.value = isHostBackdropMode(event.data.hostBackdrop) ? event.data.hostBackdrop : 'opaque';
   portraitConnection = event.data.petPortraits === 1 ? props.petPortraits : undefined;
   const companionGranted = event.data.companions === 1 && Boolean(props.host.installCustomCompanionFromModule);
+  const revisioned = event.data.moduleToolGrants === 1;
+  // Only legacy bridges need the host to attach a revision on their behalf.
+  let legacyRevision: string | undefined;
   const transport = new MessageChannel(); channel = transport;
   broker = createPackageBroker(owned.generation, (method, params) => props.host.callPackage(owned.token, method, params), async (identity) => {
     if (identity.moduleId !== owned.moduleId || identity.version !== owned.version || identity.digest !== owned.digest) {
@@ -101,8 +121,22 @@ function receive(event: MessageEvent) {
     if (operation.action === 'list' && props.host.listPackageTools) return props.host.listPackageTools(owned.token);
     if (operation.action === 'list-modules' && props.host.listPackageToolModules) return props.host.listPackageToolModules(owned.token);
     if (operation.action === 'open-module' && props.host.openPackageToolModule) return props.host.openPackageToolModule(owned.token, operation.params.moduleId, operation.params.focus);
-    if (operation.action === 'grant' && props.host.grantPackageTools) return props.host.grantPackageTools(owned.token, operation.params.tools);
-    if (operation.action === 'call' && props.host.callPackageTool) return props.host.callPackageTool(owned.token, operation.params.tool, operation.params.arguments);
+    if (operation.action === 'grant' && props.host.grantPackageTools) {
+      const revision = await props.host.grantPackageTools(owned.token, operation.params.tools);
+      if (revisioned) return revision;
+      legacyRevision = revision;
+      return;
+    }
+    if (operation.action === 'revoke' && props.host.grantPackageTools) {
+      legacyRevision = undefined;
+      await props.host.grantPackageTools(owned.token, []);
+      return;
+    }
+    if (operation.action === 'call' && props.host.callPackageTool) {
+      const revision = operation.params.grantRevision ?? legacyRevision;
+      if (!revision) throw new Error('请先授权插件工具。');
+      return props.host.callPackageTool(owned.token, operation.params.tool, operation.params.arguments, revision);
+    }
     throw new Error('当前宿主不支持此工具操作。');
   }, portraitConnection?.request, companionGranted ? async (operation) => {
     if (operation.action === 'list' && props.host.listCustomCompanions) return props.host.listCustomCompanions();
@@ -119,6 +153,10 @@ function receive(event: MessageEvent) {
     void broker?.receive(message.data, (value) => { if (!closed) transport.port1.postMessage(value); });
   };
   transport.port1.start();
+  if (event.data.moduleVisibility === 1) {
+    lastVisible = frameVisible();
+    document.addEventListener('visibilitychange', notifyVisibility);
+  }
   frame.value!.contentWindow!.postMessage({
     type: 'nimdadesk:connect', protocol: 1,
     identity: { moduleId: owned.moduleId, version: owned.version, digest: owned.digest, generation: owned.generation },
@@ -127,6 +165,8 @@ function receive(event: MessageEvent) {
     moduleSurface: { context: null },
     moduleTools: 1,
     moduleToolsV2: 1,
+    ...(lastVisible !== undefined ? { moduleVisibility: 1, visible: lastVisible } : {}),
+    ...(revisioned ? { moduleToolGrants: 1 } : {}),
     ...(portraitConnection ? { petPortraits: 1 } : {}),
     ...(companionGranted ? { companions: 1 } : {}),
   }, origin, [transport.port2]);

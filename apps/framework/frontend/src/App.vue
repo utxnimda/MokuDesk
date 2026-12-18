@@ -10,22 +10,12 @@ import PackagesPage from './components/PackagesPage.vue';
 import PackageUpdatesDialog from './components/PackageUpdatesDialog.vue';
 import VersionPage from './components/VersionPage.vue';
 import { buildVersion } from './core/release';
-import { clonePackageUpdateSettings, DEFAULT_SETTINGS, errorMessage, host as desktopHost, type HostAdapter, type HostInfo, type Settings, type StageVisual, type Theme, type UIStyle } from './core/host';
-import {
-  EMPTY_CATALOG,
-  canOpenPackage,
-  deriveSwitchCandidates,
-  packageKey,
-  type CatalogCheckReport,
-  type DownloadProgressEvent,
-  type InstallCandidate,
-  type InstallCandidateResult,
-  type PackageCatalog,
-  type PackageUpdatesScan,
-  type SwitchCandidate,
-  type SwitchVersionResult,
-  type SwitchVersionTarget,
-} from './core/packages';
+import { errorMessage, host as desktopHost, type HostAdapter, type HostInfo } from './core/host';
+import { EMPTY_CATALOG, packageKey, type PackageCatalog } from './core/packages';
+import { moduleRoute } from './core/navigation';
+import { useNavigation } from './core/use-navigation';
+import { usePackageUpdates } from './core/use-package-updates';
+import { useShellSettings } from './core/use-shell-settings';
 import { uiStylePreset } from './core/ui-styles';
 import CompanionOverlay from './companions/CompanionOverlay.vue';
 import { useSmartCompanion } from './companions/smart-controller';
@@ -33,37 +23,39 @@ import LumenBackdrop from './components/LumenBackdrop.vue';
 import WindowControls from './components/WindowControls.vue';
 import { canDisplayCompanion, findCompanion, mergeCompanionCatalog, type CompanionCatalog, type CompanionModel } from './companions/contracts';
 import { createPetPortraitProvider } from './companions/portraits';
-import { clonePersonalization, type Personalization } from './core/personalization';
-import { surfaceEffects } from './core/appearance-state';
+import type { Personalization } from './core/personalization';
 import './lumen.css';
 
 const props = defineProps<{ adapter?: HostAdapter; companions?: CompanionCatalog }>();
 const host = props.adapter ?? desktopHost;
-const currentPage = ref('workspace');
-const settingsInitialSection = ref<string>('style');
-const packagesInitialTab = ref<'installed' | 'library'>('installed');
 const info = ref<HostInfo | null>(null);
-const settings = ref<Settings>({
-  ...DEFAULT_SETTINGS,
-  personalization: clonePersonalization(DEFAULT_SETTINGS.personalization),
-  packageUpdates: clonePackageUpdateSettings(DEFAULT_SETTINGS.packageUpdates),
-});
-const theme = ref<Theme>('system');
-const uiStyle = ref<UIStyle>(DEFAULT_SETTINGS.uiStyle);
-const frostedGlass = ref<boolean>(DEFAULT_SETTINGS.frostedGlass ?? false);
-const stageVisual = ref<StageVisual>(DEFAULT_SETTINGS.stageVisual ?? 'orbit');
-const personalization = ref(clonePersonalization(DEFAULT_SETTINGS.personalization));
+const catalog = ref<PackageCatalog>(EMPTY_CATALOG);
+const {
+  route, settingsInitialSection, packagesInitialTab, content, modules, mountedModules, currentPage,
+  selectedModule, pageLabel, openModule, openUpdateSettings, navigateModule, navigate,
+} = useNavigation(catalog);
+const {
+  settings, settingsError, settingsReady, theme, uiStyle, stageVisual, frostedGlass, personalization,
+  resolvedTheme, resolvedSurfaceEffects, companionRecall, updateSettings, loadSettings, subscribeSettings,
+  previewTheme, previewStyle, previewFrosted, previewStageVisual, previewPersonalization, selectWorkspaceVisual,
+} = useShellSettings(host, currentPage);
+const {
+  catalogLoading, packageError, scanReport, scanningUpdates, remoteReport, checkingRemoteUpdates,
+  downloadProgress, recordDownloadProgress, catalogSchedulerReady, updateNotice, updateDialogOpen,
+  updateDialogMode, updateDialogInstallCandidates, updateDialogSwitchCandidates, updateDialogBusy,
+  updateDialogError, updateInstallResults, updateSwitchResults, pendingPackagesBadge, pendingAppUpdate,
+  refreshCatalog, updateCatalog, runUpdateScan, openSwitchPrompt, closeUpdateDialog, handleInstallCandidates,
+  handleSwitchVersions, handleSetAutoPrompt, handleManualImported, checkRemoteUpdates, dismissAppBanner,
+} = usePackageUpdates(host, { catalog, route, info, settings, settingsReady, updateSettings });
+
 const companionError = ref('');
-const companionRecall = ref(0);
-const resolvedSurfaceEffects = computed(() => surfaceEffects(uiStyle.value, frostedGlass.value));
 let companionDesired = '';
 let companionQueue = Promise.resolve();
-const content = ref<HTMLElement | null>(null);
 const activeStyle = computed(() => uiStylePreset(uiStyle.value));
 const initializing = ref(host.available);
-const infoError = ref(''); const settingsError = ref(''); const packageError = ref('');
+const infoError = ref('');
+let infoRequest = 0;
 const runtimeError = ref('');
-const settingsReady = ref(false);
 const customCompanions = ref<CompanionModel[]>([]);
 const mergedCompanions = computed<CompanionCatalog | undefined>(() =>
   props.companions || customCompanions.value.length
@@ -83,86 +75,19 @@ const petPortraits = host.available && props.companions
   ? createPetPortraitProvider(livePortraitCatalog, () => settingsReady.value ? settings.value.personalization.pet : null)
   : undefined;
 const hostError = computed(() => [infoError.value, settingsError.value].filter(Boolean).join('；'));
-const catalog = ref<PackageCatalog>(EMPTY_CATALOG);
-const catalogLoading = ref(false);
-const scanReport = ref<PackageUpdatesScan | null>(null);
-const scanningUpdates = ref(false);
-const remoteReport = ref<CatalogCheckReport | null>(null);
-const checkingRemoteUpdates = ref(false);
-const downloadProgress = ref<Record<string, DownloadProgressEvent>>({});
-let remoteStartupTimer: ReturnType<typeof setTimeout> | null = null;
-let remoteIntervalTimer: ReturnType<typeof setInterval> | null = null;
-const updateNotice = ref('');
-const updateDialogOpen = ref(false);
-const updateDialogMode = ref<'install' | 'switch'>('install');
-const updateDialogInstallCandidates = ref<InstallCandidate[]>([]);
-const updateDialogSwitchCandidates = ref<SwitchCandidate[]>([]);
-const updateDialogBusy = ref(false);
-const updateDialogError = ref('');
-const updateInstallResults = ref<InstallCandidateResult[]>([]);
-const updateSwitchResults = ref<SwitchVersionResult[]>([]);
-const dismissedInstallKeys = new Set<string>();
-const dismissedSwitchKeys = new Set<string>();
-let lastAutoScanAt = 0;
-const visited = ref(new Set<string>());
-const modules = computed(() => catalog.value.modules.filter(canOpenPackage));
-const mountedModules = computed(() => modules.value.filter((module) => visited.value.has(module.id)));
-const resolvedTheme = ref<Exclude<Theme, 'system'>>('light');
-const smart = useSmartCompanion(host, resolvedTheme, id => {
-  if (id === 'settings') settingsInitialSection.value = 'companion';
-  navigate(id);
+const smart = useSmartCompanion(host, resolvedTheme, (id, builtin) => {
+  if (builtin) settingsInitialSection.value = 'companion';
+  navigate(builtin ? 'settings' : moduleRoute(id));
 });
 const unsubscribe: Array<() => void> = [];
 let unmounted = false;
-let settingsRequest = 0;
-const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
-const selectedModule = computed(() => modules.value.find((module) => module.id === currentPage.value));
-const pageLabel = computed(() => ({ workspace: '工作台', packages: '功能管理', diagnostics: '运行诊断', settings: '设置', version: '版本与更新' }[currentPage.value] ?? selectedModule.value?.label ?? '工作台'));
-const builtinNavigation = [{ id: 'workspace', label: '工作台', icon: Grid2X2 }, { id: 'packages', label: '功能管理', icon: Package }, { id: 'diagnostics', label: '运行诊断', icon: Activity }, { id: 'version', label: '版本与更新', icon: History }];
-
-function applyTheme() { resolvedTheme.value = theme.value === 'system' ? (systemTheme.matches ? 'dark' : 'light') : theme.value; document.documentElement.dataset.theme = resolvedTheme.value; }
-watch(theme, applyTheme, { immediate: true });
-watch(uiStyle, (value) => { document.documentElement.dataset.uiStyle = value; }, { immediate: true });
-watch(frostedGlass, (value) => { document.documentElement.dataset.frosted = value ? 'true' : 'false'; }, { immediate: true });
-systemTheme.addEventListener('change', applyTheme);
-function onWindowFocus() {
-  if (!host.available || info.value?.moduleSmoke || !settingsReady.value) return;
-  if (!settings.value.packageUpdates?.autoPrompt) return;
-  if (updateDialogOpen.value || scanningUpdates.value || updateDialogBusy.value) return;
-  if (Date.now() - lastAutoScanAt < 15_000) return;
-  void runUpdateScan(false);
-}
-window.addEventListener('focus', onWindowFocus);
-const pendingRemoteModuleUpdates = computed(() =>
-  (remoteReport.value?.availableUpdates ?? []).filter((u) => !u.dismissed).length,
-);
-const pendingPackagesBadge = computed(() => {
-  const localNew = (scanReport.value?.installCandidates ?? []).filter((c) => c.compatible).length;
-  const switchable = deriveSwitchCandidates(catalog.value).filter((c) => c.recommended).length;
-  return pendingRemoteModuleUpdates.value + localNew + switchable;
-});
-const pendingAppUpdate = computed(() => {
-  const app = remoteReport.value?.appUpdate;
-  return app && app.hasUpdate && !app.dismissed ? app : null;
-});
+const builtinNavigation = [{ id: 'workspace', label: '工作台', icon: Grid2X2 }, { id: 'packages', label: '功能管理', icon: Package }, { id: 'diagnostics', label: '运行诊断', icon: Activity }, { id: 'version', label: '版本与更新', icon: History }] as const;
 
 onUnmounted(() => {
   unmounted = true;
-  if (remoteStartupTimer) clearTimeout(remoteStartupTimer);
-  if (remoteIntervalTimer) clearInterval(remoteIntervalTimer);
   petPortraits?.dispose();
-  settingsRequest++;
-  systemTheme.removeEventListener('change', applyTheme);
-  window.removeEventListener('focus', onWindowFocus);
-  unsubscribe.forEach((dispose) => dispose());
+  unsubscribe.forEach(dispose => dispose());
 });
-
-watch(resolvedSurfaceEffects, (effects) => {
-  const root = document.documentElement;
-  root.dataset.material = effects.material;
-  root.dataset.motion = effects.motion;
-  root.style.setProperty('--glass-opacity', effects.transparency + '%');
-}, { immediate: true });
 
 function reconcileCompanion(value: Personalization['pet']) {
   if (!host.available) return;
@@ -192,274 +117,17 @@ async function refreshCustomCompanions() {
 }
 
 async function refreshInfo() {
-  if (!host.available) return;
+  if (!host.available || unmounted) return;
+  const request = ++infoRequest;
   infoError.value = '';
-  try { info.value = await host.getInfo(); } catch (error) { infoError.value = errorMessage(error); }
+  try {
+    const value = await host.getInfo();
+    if (!unmounted && request === infoRequest) info.value = value;
+  } catch (error) {
+    if (!unmounted && request === infoRequest) infoError.value = errorMessage(error);
+  }
 }
 
-function updateSettings(value: Settings) {
-  // Native save broadcasts may arrive after its response. An identical saved
-  // value must not cancel a new preview made while that notification was in flight.
-  if (JSON.stringify(settings.value) !== JSON.stringify(value)) {
-    const previous = settings.value;
-    const preserveTheme = currentPage.value === 'settings' && theme.value !== previous.theme && value.theme === previous.theme;
-    const preserveStyle = currentPage.value === 'settings' && uiStyle.value !== previous.uiStyle && value.uiStyle === previous.uiStyle;
-    const preserveFrosted = currentPage.value === 'settings' && frostedGlass.value !== (previous.frostedGlass ?? false) && (value.frostedGlass ?? false) === (previous.frostedGlass ?? false);
-    const preserveVisual = currentPage.value === 'settings' && stageVisual.value !== (previous.stageVisual ?? 'orbit') && (value.stageVisual ?? 'orbit') === (previous.stageVisual ?? 'orbit');
-    settings.value = {
-      ...value,
-      frostedGlass: value.frostedGlass ?? false,
-      stageVisual: value.stageVisual ?? 'orbit',
-      personalization: clonePersonalization(value.personalization),
-      packageUpdates: clonePackageUpdateSettings(value.packageUpdates),
-    };
-    if (!preserveTheme) theme.value = value.theme;
-    if (!preserveStyle) uiStyle.value = value.uiStyle;
-    if (!preserveFrosted) frostedGlass.value = value.frostedGlass ?? false;
-    if (!preserveVisual) stageVisual.value = value.stageVisual ?? 'orbit';
-    personalization.value = clonePersonalization(value.personalization);
-  }
-  // Native preference commands own companion window effects. Replaying them
-  // from an asynchronous settings mirror can hide a newer menu or window.
-}
-function previewTheme(value: Theme) {
-  theme.value = value;
-  if (!host.available) settings.value = { ...settings.value, theme: value };
-}
-function previewStyle(value: UIStyle) {
-  uiStyle.value = value;
-  if (!host.available) settings.value = { ...settings.value, uiStyle: value };
-}
-function previewFrosted(value: boolean) {
-  frostedGlass.value = value;
-  if (!host.available) settings.value = { ...settings.value, frostedGlass: value };
-}
-function previewStageVisual(value: StageVisual) {
-  stageVisual.value = value;
-  if (!host.available) settings.value = { ...settings.value, stageVisual: value };
-}
-async function selectWorkspaceVisual(value: StageVisual) {
-  stageVisual.value = value;
-  if (!host.available || !settingsReady.value) {
-    settings.value = { ...settings.value, stageVisual: value };
-    return;
-  }
-  try {
-    const saved = await host.saveAppearance({ ...settings.value, stageVisual: value });
-    updateSettings(saved);
-  } catch (error) {
-    settingsError.value = errorMessage(error);
-  }
-}
-function previewPersonalization(value: Personalization) {
-  personalization.value = clonePersonalization(value);
-  if (!host.available) {
-    settings.value = { ...settings.value, personalization: clonePersonalization(value) };
-    if (value.pet.enabled) companionRecall.value++;
-  }
-}
-function updateCatalog(value: PackageCatalog) {
-  if (value.hostApi !== 1 && value.hostApi !== 2) { packageError.value = '功能目录的宿主接口版本不匹配。'; return; }
-  const available = new Set(value.modules.filter(canOpenPackage).map((module) => module.id));
-  for (const id of visited.value) if (!available.has(id)) visited.value.delete(id);
-  catalog.value = value;
-  if (!['workspace', 'packages', 'diagnostics', 'settings', 'version'].includes(currentPage.value) && !modules.value.some((module) => module.id === currentPage.value)) currentPage.value = 'packages';
-}
-async function refreshCatalog() {
-  if (!host.available) return;
-  catalogLoading.value = true; packageError.value = '';
-  try { updateCatalog(await host.listPackages()); }
-  catch (error) { packageError.value = errorMessage(error); }
-  finally { catalogLoading.value = false; }
-}
-function installCandidateKey(item: InstallCandidate): string {
-  return `${item.moduleId}:${item.version}:${item.digest}`;
-}
-function switchCandidateKey(item: SwitchCandidate): string {
-  return `${item.moduleId}:${item.latestVersion}:${item.latestDigest}`;
-}
-function openSwitchPrompt(prioritizeIds: string[] = [], keepInstallResults = false) {
-  const priority = new Set(prioritizeIds);
-  const all = deriveSwitchCandidates(catalog.value, priority);
-  const candidates = priority.size
-    ? all.filter((item) => priority.has(item.moduleId) || item.recommended)
-    : all.filter((item) => item.recommended);
-  const list = candidates.length ? candidates : all;
-  if (!list.length) return false;
-  updateDialogMode.value = 'switch';
-  updateDialogSwitchCandidates.value = list;
-  updateDialogError.value = '';
-  updateSwitchResults.value = [];
-  if (!keepInstallResults) updateInstallResults.value = [];
-  updateDialogOpen.value = true;
-  return true;
-}
-async function runUpdateScan(interactive: boolean) {
-  if (!host.available || scanningUpdates.value) return;
-  if (!interactive && (!settingsReady.value || !settings.value.packageUpdates?.autoPrompt || info.value?.moduleSmoke)) return;
-  scanningUpdates.value = true;
-  if (interactive) updateNotice.value = '';
-  lastAutoScanAt = Date.now();
-  try {
-    const report = await host.scanPackageUpdates();
-    if (unmounted) return;
-    scanReport.value = report;
-    const installables = report.installCandidates.filter((item) =>
-      interactive ? true : item.compatible && !dismissedInstallKeys.has(installCandidateKey(item)),
-    );
-    if (installables.length) {
-      updateDialogMode.value = 'install';
-      updateDialogInstallCandidates.value = installables;
-      updateDialogSwitchCandidates.value = [];
-      updateDialogError.value = '';
-      updateInstallResults.value = [];
-      updateSwitchResults.value = [];
-      updateDialogOpen.value = true;
-      return;
-    }
-    const switchables = report.switchCandidates.filter((item) =>
-      interactive ? item.recommended : item.recommended && !dismissedSwitchKeys.has(switchCandidateKey(item)),
-    );
-    if (switchables.length) {
-      updateDialogMode.value = 'switch';
-      updateDialogInstallCandidates.value = [];
-      updateDialogSwitchCandidates.value = switchables;
-      updateDialogError.value = '';
-      updateInstallResults.value = [];
-      updateSwitchResults.value = [];
-      updateDialogOpen.value = true;
-      return;
-    }
-    if (interactive) {
-      if (report.switchCandidates.length) {
-        updateDialogMode.value = 'switch';
-        updateDialogInstallCandidates.value = [];
-        updateDialogSwitchCandidates.value = report.switchCandidates;
-        updateDialogError.value = '';
-        updateInstallResults.value = [];
-        updateSwitchResults.value = [];
-        updateDialogOpen.value = true;
-      } else {
-        updateNotice.value = '已完成本地目录扫描：当前没有更新的未安装包体，也没有待切换的新版本应用。';
-      }
-    }
-  } catch (error) {
-    if (interactive) packageError.value = `本地包体扫描失败：${errorMessage(error)}`;
-  } finally {
-    scanningUpdates.value = false;
-  }
-}
-function closeUpdateDialog() {
-  if (updateDialogBusy.value) return;
-  if (updateDialogMode.value === 'install') {
-    for (const item of updateDialogInstallCandidates.value) {
-      dismissedInstallKeys.add(installCandidateKey(item));
-    }
-  } else {
-    for (const item of updateDialogSwitchCandidates.value) {
-      dismissedSwitchKeys.add(switchCandidateKey(item));
-    }
-  }
-  updateDialogOpen.value = false;
-  updateDialogError.value = '';
-}
-async function handleInstallCandidates(candidateIds: string[]) {
-  if (!host.available || updateDialogBusy.value || !candidateIds.length) return;
-  updateDialogBusy.value = true;
-  updateDialogError.value = '';
-  updateInstallResults.value = [];
-  updateSwitchResults.value = [];
-  try {
-    const response = await host.installPackageCandidates(candidateIds);
-    updateCatalog(response.catalog);
-    updateInstallResults.value = response.results;
-    const newlyInstalledIds = response.results
-      .filter((item) => item.status === 'installed' && item.moduleId)
-      .map((item) => item.moduleId as string);
-    // Refresh scan report silently so inline banners stay accurate
-    void host.scanPackageUpdates().then((report) => { if (!unmounted) scanReport.value = report; }).catch(() => {});
-    if (newlyInstalledIds.length) {
-      const opened = openSwitchPrompt(newlyInstalledIds, true);
-      if (!opened) {
-        updateDialogOpen.value = false;
-        updateNotice.value = `已安装 ${newlyInstalledIds.length} 个新版本包体。`;
-      }
-    } else if (response.results.every((item) => item.status === 'duplicate')) {
-      updateDialogOpen.value = false;
-      updateNotice.value = '所选包体均已存在，未重复安装。';
-    }
-  } catch (error) {
-    updateDialogError.value = errorMessage(error);
-  } finally {
-    updateDialogBusy.value = false;
-  }
-}
-async function handleSwitchVersions(targets: SwitchVersionTarget[]) {
-  if (!host.available || updateDialogBusy.value || !targets.length) return;
-  updateDialogBusy.value = true;
-  updateDialogError.value = '';
-  updateSwitchResults.value = [];
-  try {
-    const response = await host.switchPackageVersions(targets);
-    updateCatalog(response.catalog);
-    updateSwitchResults.value = response.results;
-    void host.scanPackageUpdates().then((report) => { if (!unmounted) scanReport.value = report; }).catch(() => {});
-    const failed = response.results.filter((item) => !item.ok);
-    if (!failed.length) {
-      updateDialogOpen.value = false;
-      updateNotice.value = `已成功切换 ${response.results.length} 个应用到新版本。`;
-    } else {
-      const remaining = deriveSwitchCandidates(response.catalog).filter((cand) =>
-        failed.some((item) => item.id === cand.moduleId),
-      );
-      updateDialogSwitchCandidates.value = remaining;
-      if (!remaining.length) updateDialogOpen.value = false;
-    }
-  } catch (error) {
-    updateDialogError.value = errorMessage(error);
-  } finally {
-    updateDialogBusy.value = false;
-  }
-}
-async function handleSetAutoPrompt(enabled: boolean) {
-  if (!host.available) return;
-  try {
-    const saved = await host.savePackageUpdates(enabled);
-    updateSettings(saved);
-  } catch (error) {
-    updateDialogError.value = `保存自动提示偏好失败：${errorMessage(error)}`;
-  }
-}
-function handleManualImported(moduleIds: string[]) {
-  if (!moduleIds.length) return;
-  if (settings.value.packageUpdates?.autoPrompt) {
-    openSwitchPrompt(moduleIds, false);
-  }
-}
-async function checkRemoteUpdates(force: boolean) {
-  if (!host.available || !host.checkCatalogUpdates || checkingRemoteUpdates.value) return;
-  if (!force && (info.value?.moduleSmoke || !settingsReady.value || settings.value.packageUpdates?.remoteCheckEnabled === false)) {
-    return;
-  }
-  checkingRemoteUpdates.value = true;
-  try {
-    const report = await host.checkCatalogUpdates(force);
-    if (!unmounted) remoteReport.value = report;
-  } catch (error) {
-    if (force) packageError.value = `插件库更新检查失败：${errorMessage(error)}`;
-  } finally {
-    checkingRemoteUpdates.value = false;
-  }
-}
-async function dismissAppBanner() {
-  const app = pendingAppUpdate.value;
-  if (!app || !host.dismissCatalogUpdate) return;
-  try {
-    const saved = await host.dismissCatalogUpdate('app', app.latestVersion, null);
-    updateSettings(saved);
-    void checkRemoteUpdates(false);
-  } catch { /* ignore */ }
-}
 function openPluginLibrary() {
   packagesInitialTab.value = 'library';
   navigate('packages');
@@ -467,119 +135,85 @@ function openPluginLibrary() {
     void checkRemoteUpdates(false);
   }
 }
-function openUpdateSettings() {
-  settingsInitialSection.value = 'updates';
-  navigate('settings');
-}
-function navigate(page: string) {
-  if (page !== 'settings') settingsInitialSection.value = 'style';
-  if (page !== 'packages') packagesInitialTab.value = 'installed';
-  if (currentPage.value === 'settings' && page !== 'settings' && host.available) {
-    theme.value = settings.value.theme;
-    uiStyle.value = settings.value.uiStyle;
-    frostedGlass.value = settings.value.frostedGlass ?? false;
-    stageVisual.value = settings.value.stageVisual ?? 'orbit';
-    personalization.value = clonePersonalization(settings.value.personalization);
-  }
-  currentPage.value = page;
-  if (modules.value.some((module) => module.id === page)) visited.value.add(page);
-  void nextTick(() => { content.value?.scrollTo({ top: 0, behavior: 'instant' }); });
-}
-
 async function loadDesktopState() {
-  if (!host.available) return;
-  const request = ++settingsRequest;
+  if (!host.available || unmounted) return;
   initializing.value = true;
-  infoError.value = ''; settingsError.value = '';
-  const results = await Promise.allSettled([host.getInfo(), host.getSettings()]);
-  if (results[0].status === 'fulfilled') info.value = results[0].value;
-  else infoError.value = errorMessage(results[0].reason);
-  if (!unmounted && request === settingsRequest) {
-    if (results[1].status === 'fulfilled') { updateSettings(results[1].value); settingsReady.value = true; reconcileCompanion(results[1].value.personalization.pet); }
-    else { settingsError.value = errorMessage(results[1].reason); settingsReady.value = false; }
-  }
+  const [, saved] = await Promise.all([refreshInfo(), loadSettings()]);
+  if (unmounted) return;
+  if (saved && saved === settings.value) reconcileCompanion(saved.personalization.pet);
   initializing.value = false;
 }
+
+// Subscription errors must survive unrelated catalog and preference refreshes.
+type Subscribe = () => Promise<() => void>;
+interface FailedSubscription { start: Subscribe; label: string; message: string }
+const missingSubscriptions = ref<FailedSubscription[]>([]);
+const retryingSubscriptions = ref(false);
+const subscriptionError = computed(() => missingSubscriptions.value.map(item => item.message).join('；'));
+
+async function subscribe(start: Subscribe, label: string) {
+  if (unmounted) return;
+  try {
+    const dispose = await start();
+    if (unmounted) dispose();
+    else unsubscribe.push(dispose);
+  } catch (cause) {
+    if (!unmounted) missingSubscriptions.value.push({ start, label, message: label + '：' + errorMessage(cause) });
+  }
+}
+
+async function retrySubscriptions() {
+  if (retryingSubscriptions.value || !missingSubscriptions.value.length) return;
+  retryingSubscriptions.value = true;
+  try {
+    const failed = missingSubscriptions.value.splice(0);
+    for (const { start, label } of failed) await subscribe(start, label);
+    if (!unmounted) await Promise.all([loadSettings(), refreshCatalog(), refreshCustomCompanions()]);
+  } finally {
+    retryingSubscriptions.value = false;
+  }
+}
+
 onMounted(async () => {
-  if (host.available) {
-    try {
-      const dispose = await host.subscribeCompanionRecall(() => { companionRecall.value++; });
-      if (unmounted) dispose(); else unsubscribe.push(dispose);
-    } catch (error) { companionError.value = '宠物召回订阅失败：' + errorMessage(error); }
-    try {
-      const dispose = await host.subscribePackagesChanged(() => { void refreshCatalog(); });
-      if (unmounted) dispose(); else unsubscribe.push(dispose);
-    } catch (error) { packageError.value = `功能状态订阅失败：${errorMessage(error)}`; }
-    if (host.subscribeModuleToolsOpen) {
-      try {
-        const dispose = await host.subscribeModuleToolsOpen(({ moduleId, focus }) => {
-          if (!modules.value.some((module) => module.id === moduleId)) return;
-          const next = new Set(visited.value);
-          next.add(moduleId);
-          visited.value = next;
-          if (focus) navigate(moduleId);
-        });
-        if (unmounted) dispose(); else unsubscribe.push(dispose);
-      } catch (error) { packageError.value = `页签协同唤醒订阅失败：${errorMessage(error)}`; }
-    }
-    if (host.subscribeCompanionsChanged) {
-      try {
-        const dispose = await host.subscribeCompanionsChanged(() => { void refreshCustomCompanions(); });
-        if (unmounted) dispose(); else unsubscribe.push(dispose);
-      } catch (error) { companionError.value = '自定义桌宠订阅失败：' + errorMessage(error); }
-    }
-    if (host.subscribeCatalogDownloadProgress) {
-      try {
-        const dispose = await host.subscribeCatalogDownloadProgress((ev) => {
-          if (unmounted) return;
-          if (ev.phase === 'done' || ev.phase === 'cancelled' || ev.phase === 'failed') {
-            const next = { ...downloadProgress.value };
-            delete next[ev.downloadId];
-            downloadProgress.value = next;
-          } else {
-            downloadProgress.value = { ...downloadProgress.value, [ev.downloadId]: ev };
-          }
-        });
-        if (unmounted) dispose(); else unsubscribe.push(dispose);
-      } catch { /* non-fatal progress event subscription */ }
-    }
-    await refreshCustomCompanions();
+  if (!host.available) return;
+  await subscribe(() => host.subscribeCompanionRecall(() => { companionRecall.value++; }),
+    '宠物召回订阅失败');
+  await subscribe(() => host.subscribePackagesChanged(() => { void refreshCatalog(); }),
+    '功能状态订阅失败');
+  if (host.subscribeModuleToolsOpen) {
+    await subscribe(() => host.subscribeModuleToolsOpen!(({ moduleId, focus }) => openModule(moduleId, focus)),
+      '页签协同唤醒订阅失败');
   }
+  if (host.subscribeCompanionsChanged) {
+    await subscribe(() => host.subscribeCompanionsChanged!(() => { void refreshCustomCompanions(); }),
+      '自定义桌宠订阅失败');
+  }
+  if (host.subscribeCatalogDownloadProgress) {
+    await subscribe(() => host.subscribeCatalogDownloadProgress!(recordDownloadProgress),
+      '下载进度订阅失败');
+  }
+  if (unmounted) return;
+  await refreshCustomCompanions();
   await loadDesktopState();
-  if (host.available) {
-    try {
-      const dispose = await host.subscribeSettingsChanged(() => {
-        const request = ++settingsRequest;
-        void host.getSettings().then((value) => { if (!unmounted && request === settingsRequest) updateSettings(value); }).catch((error) => { if (!unmounted && request === settingsRequest) settingsError.value = errorMessage(error); });
-      });
-      if (unmounted) dispose(); else unsubscribe.push(dispose);
-    } catch (error) { settingsError.value = '设置订阅失败：' + errorMessage(error); }
-  }
+  await subscribe(subscribeSettings, '设置订阅失败');
   await refreshCatalog();
+  if (unmounted) return;
   if (info.value?.moduleSmoke) {
-    try {
-      const dispose = await host.subscribeSmokeNavigate((id) => { void refreshCatalog().then(() => { if (modules.value.some((module) => module.id === id)) navigate(id); }); });
-      if (unmounted) dispose(); else unsubscribe.push(dispose);
-    } catch (error) { packageError.value = `模块验证订阅失败：${errorMessage(error)}`; }
+    await subscribe(() => host.subscribeSmokeNavigate(id => {
+      const previous = route.value;
+      void refreshCatalog().then(() => {
+        if (!unmounted && previous === route.value) openModule(id, true);
+      });
+    }), '模块验证订阅失败');
   }
-  if (host.available) {
-    try { await host.frontendReady(); }
-    catch (error) { infoError.value = `前端就绪通知失败：${errorMessage(error)}`; }
-    if (!info.value?.moduleSmoke && settingsReady.value && settings.value.packageUpdates?.autoPrompt) {
-      void runUpdateScan(false);
-    }
-    if (!info.value?.moduleSmoke && settingsReady.value && settings.value.packageUpdates?.remoteCheckEnabled !== false) {
-      // Delay initial static catalog check by 10s so startup stays instant; respects host 6h ETag cache.
-      remoteStartupTimer = setTimeout(() => {
-        if (!unmounted) void checkRemoteUpdates(false);
-      }, 10_000);
-      remoteIntervalTimer = setInterval(() => {
-        if (!unmounted && settings.value.packageUpdates?.remoteCheckEnabled !== false && (settings.value.packageUpdates?.checkIntervalHours ?? 6) > 0) {
-          void checkRemoteUpdates(false);
-        }
-      }, 30 * 60 * 1000);
-    }
+  if (unmounted) return;
+  try { await host.frontendReady(); }
+  catch (error) { if (!unmounted) infoError.value = '前端就绪通知失败：' + errorMessage(error); }
+  if (unmounted) return;
+  if (!info.value?.moduleSmoke && settingsReady.value && settings.value.packageUpdates?.autoPrompt) {
+    void runUpdateScan(false);
   }
+  catalogSchedulerReady.value = true;
 });
 const isTopBarStyle = computed(() => uiStyle.value === 'lumen');
 const ZEN_STORAGE_KEY = 'mokudesk:workspace-zen:v1';
@@ -634,7 +268,7 @@ function onTopNavWheel(event: WheelEvent) {
   syncNavOverflow();
 }
 watch([modules, uiStyle], () => { void nextTick(syncNavOverflow); }, { deep: true });
-watch(currentPage, () => {
+watch(route, () => {
   void nextTick(() => {
     const el = navScrollRef.value;
     if (!el || !isTopBarStyle.value) return;
@@ -664,12 +298,31 @@ function startWindowDrag(event: MouseEvent) {
   }
   void host.startWindowDrag().catch(() => {});
 }
+// Only the workspace welcome panel consumes the pointer gradient.
+let pointerFrame: number | null = null;
+let pointerX = 0;
+let pointerY = 0;
+function cancelPointerFrame() {
+  if (pointerFrame !== null) window.cancelAnimationFrame(pointerFrame);
+  pointerFrame = null;
+}
+const showPointerGlow = computed(() => currentPage.value === 'workspace' && !isZenActive.value && uiStyle.value === 'lumen');
+watch(showPointerGlow, visible => { if (!visible) cancelPointerFrame(); }, { flush: 'sync' });
+onUnmounted(cancelPointerFrame);
+
 function onShellPointerMove(event: PointerEvent) {
-  if (uiStyle.value !== 'lumen') return;
+  if (!showPointerGlow.value || document.hidden) return;
   const el = event.currentTarget as HTMLElement | null;
   if (!el) return;
-  el.style.setProperty('--lumen-mx', `${event.clientX}px`);
-  el.style.setProperty('--lumen-my', `${event.clientY}px`);
+  pointerX = event.clientX;
+  pointerY = event.clientY;
+  if (pointerFrame !== null) return;
+  pointerFrame = window.requestAnimationFrame(() => {
+    pointerFrame = null;
+    if (document.hidden || !showPointerGlow.value) return;
+    el.style.setProperty('--lumen-mx', `${pointerX}px`);
+    el.style.setProperty('--lumen-my', `${pointerY}px`);
+  });
 }
 </script>
 
@@ -684,7 +337,7 @@ function onShellPointerMove(event: PointerEvent) {
       <div ref="navScrollRef" class="sidebar-scroll" @scroll="syncNavOverflow" @wheel="onTopNavWheel">
       <div class="navigation-label">工作空间</div>
       <nav class="navigation" aria-label="主导航"><button v-for="item in builtinNavigation" :key="item.id" class="nav-item" :class="{ active: currentPage === item.id }" :aria-current="currentPage === item.id ? 'page' : undefined" @click="navigate(item.id)"><component :is="item.icon" :size="18" :stroke-width="1.65" /><span>{{ item.label }}</span><span v-if="item.id === 'packages' && pendingPackagesBadge > 0" class="nav-update-badge" :title="`${pendingPackagesBadge} 项可用更新`">{{ pendingPackagesBadge }}</span><span v-else-if="item.id === 'version' && pendingAppUpdate" class="nav-update-dot" :title="`发现 MokuDesk v${pendingAppUpdate.latestVersion}`"></span><ChevronRight v-if="currentPage === item.id" :size="14" class="nav-arrow" /></button></nav>
-      <template v-if="modules.length"><div class="navigation-label module-nav-label">功能模块</div><nav class="navigation" aria-label="功能模块"><button v-for="module in modules" :key="module.id" class="nav-item" :class="{ active: currentPage === module.id }" :aria-current="currentPage === module.id ? 'page' : undefined" @click="navigate(module.id)"><Blocks :size="18" :stroke-width="1.65" /><span>{{ module.label }}</span></button></nav></template>
+      <template v-if="modules.length"><div class="navigation-label module-nav-label">功能模块</div><nav class="navigation" aria-label="功能模块"><button v-for="module in modules" :key="module.id" class="nav-item" :class="{ active: selectedModule?.id === module.id }" :aria-current="selectedModule?.id === module.id ? 'page' : undefined" @click="navigateModule(module.id)"><Blocks :size="18" :stroke-width="1.65" /><span>{{ module.label }}</span></button></nav></template>
       </div>
       <button v-if="isTopBarStyle && navCanScrollRight" class="nav-scroll-arrow is-right" aria-label="向右滚动导航" @click="scrollTopNav(1)"><ChevronRight :size="15" /></button>
       </div>
@@ -704,6 +357,7 @@ function onShellPointerMove(event: PointerEvent) {
         <div v-if="!host.available" class="preview-banner"><Monitor :size="15" /><span>浏览器预览，桌面能力不可用</span><span class="preview-detail">可预览界面与主题</span></div>
         <div v-if="initializing" class="alert" role="status">正在读取桌面环境与设置…</div>
         <div v-if="hostError" class="alert alert-error" role="alert"><strong>桌面状态读取失败</strong><span>{{ hostError }}</span><button class="button button-quiet button-small" :disabled="initializing" @click="loadDesktopState">重新读取状态与设置</button></div>
+        <div v-if="subscriptionError" class="alert alert-error" role="alert"><strong>桌面事件订阅失败</strong><span>{{ subscriptionError }}</span><button class="button button-quiet button-small" :disabled="retryingSubscriptions" @click="retrySubscriptions">重试订阅</button></div>
         <div v-if="packageError" class="alert alert-error" role="alert"><strong>功能目录或实例操作失败</strong><span>{{ packageError }}</span><button class="button button-quiet button-small" :disabled="catalogLoading" @click="refreshCatalog">重新读取功能目录</button></div>
         <div v-if="runtimeError" class="alert alert-error" role="alert"><strong>功能运行记录</strong><span>{{ runtimeError }}</span><div class="button-row"><button class="button button-quiet button-small" @click="navigate('packages')">查看功能管理</button><button class="button button-quiet button-small" @click="runtimeError = ''">知道了</button></div></div>
         <div v-if="updateNotice" class="alert alert-success update-inline-banner" role="status"><span>{{ updateNotice }}</span><button class="button button-quiet button-small" @click="updateNotice = ''">知道了</button></div>
@@ -717,12 +371,12 @@ function onShellPointerMove(event: PointerEvent) {
             <button class="button button-quiet button-small" @click="dismissAppBanner">忽略此版本</button>
           </div>
         </div>
-        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :palette="resolvedTheme" :stage-visual="stageVisual" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :companion-opacity="personalization.pet.opacity" :zen="workspaceZen" @navigate="navigate" @toggle-zen="setWorkspaceZen($event)" @select-visual="selectWorkspaceVisual" />
+        <WorkspacePage v-if="currentPage === 'workspace'" :modules="modules" :desktop="host.available" :ui-style="uiStyle" :palette="resolvedTheme" :stage-visual="stageVisual" :loading="catalogLoading" :companion="heroCompanion" :companion-action="personalization.pet.stageAction" :companion-opacity="personalization.pet.opacity" :zen="workspaceZen" @navigate="navigate" @open-module="navigateModule" @toggle-zen="setWorkspaceZen($event)" @select-visual="selectWorkspaceVisual" />
         <DiagnosticsPage v-else-if="currentPage === 'diagnostics'" :host="host" :info="info" @refresh="refreshInfo" />
         <SettingsPage v-else-if="currentPage === 'settings'" :host="host" :settings="settings" :settings-ready="settingsReady" :companions="mergedCompanions" :scan-report="scanReport" :scanning="scanningUpdates" :checking-remote="checkingRemoteUpdates" :initial-section="settingsInitialSection" @saved="updateSettings" @preview-theme="previewTheme" @preview-style="previewStyle" @preview-frosted="previewFrosted" @preview-stage-visual="previewStageVisual" @preview-personalization="previewPersonalization" @scan-updates="runUpdateScan(true)" @check-remote-updates="checkRemoteUpdates($event)" @open-plugin-library="openPluginLibrary" />
         <VersionPage v-else-if="currentPage === 'version'" :host-version="info?.appVersion" :host="host" :app-update="remoteReport?.appUpdate ?? null" :checking="checkingRemoteUpdates" :remote-enabled="settings.packageUpdates?.remoteCheckEnabled !== false" :downloads="downloadProgress" @check-updates="checkRemoteUpdates($event)" @settings-changed="updateSettings" />
-        <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" :remote-report="remoteReport" :checking-remote="checkingRemoteUpdates" :remote-enabled="settings.packageUpdates?.remoteCheckEnabled !== false" :downloads="downloadProgress" :initial-tab="packagesInitialTab" @changed="updateCatalog" @settings-changed="updateSettings" @refresh="refreshCatalog" @open="navigate" @scan-updates="runUpdateScan(true)" @check-remote-updates="checkRemoteUpdates($event)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
-        <PackageFrame v-for="module in mountedModules" v-show="currentPage === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :frosted="frostedGlass" :stage-visual="stageVisual" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
+        <PackagesPage v-else-if="currentPage === 'packages'" :host="host" :catalog="catalog" :loading="catalogLoading" :scan-report="scanReport" :scanning="scanningUpdates" :remote-report="remoteReport" :checking-remote="checkingRemoteUpdates" :remote-enabled="settings.packageUpdates?.remoteCheckEnabled !== false" :downloads="downloadProgress" :initial-tab="packagesInitialTab" @changed="updateCatalog" @settings-changed="updateSettings" @refresh="refreshCatalog" @open="navigateModule" @scan-updates="runUpdateScan(true)" @check-remote-updates="checkRemoteUpdates($event)" @open-switch-prompt="openSwitchPrompt()" @open-update-settings="openUpdateSettings" @imported-new="handleManualImported" />
+        <PackageFrame v-for="module in mountedModules" v-show="selectedModule?.id === module.id" :active="selectedModule?.id === module.id" :key="packageKey(module)" :module="module" :host="host" :theme="resolvedTheme" :ui-style="uiStyle" :frosted="frostedGlass" :stage-visual="stageVisual" :surface-effects="resolvedSurfaceEffects" :pet-portraits="petPortraits" @failure="runtimeError = $event" />
         <footer v-if="!selectedModule && !isZenActive" class="main-footer"><span>MOKUDESK / PERSONAL TOOLKIT</span><span>清晰的边界 · 按需的能力</span></footer>
       </main>
     </div>

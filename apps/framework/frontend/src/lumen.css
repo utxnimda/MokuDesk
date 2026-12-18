@@ -51,38 +51,10 @@
   padding-left: 0;
 }
 
-/* =========================================================================
-   2. Refined Anime Topbar (62px translucent sakura glass, single clean logo)
-   ========================================================================= */
-:root[data-ui-style="anime"] .app-shell {
-  grid-template-rows: 62px minmax(0, 1fr);
-}
-:root[data-ui-style="anime"] .sidebar {
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(18px) saturate(145%);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-}
-:root[data-ui-style="anime"] .brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-:root[data-ui-style="anime"] .brand strong {
-  font-size: 16px;
-}
-:root[data-ui-style="anime"] .brand div > span {
-  display: none;
-}
-:root[data-ui-style="anime"] .topbar {
-  height: 44px;
-}
-:root[data-ui-style="anime"] .sidebar-bottom {
-  gap: 6px;
-}
 .sidebar-scroll-wrap {
   display: contents;
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap {
   position: relative;
   align-self: stretch;
   display: flex;
@@ -90,27 +62,27 @@
   min-width: 0;
   overflow: hidden;
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap .sidebar-scroll {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap .sidebar-scroll {
   flex: 1 1 auto;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap .sidebar-scroll::-webkit-scrollbar {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap .sidebar-scroll::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap.can-scroll-right .sidebar-scroll {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap.can-scroll-right .sidebar-scroll {
   mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 34px), transparent 100%);
   -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 34px), transparent 100%);
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap.can-scroll-left .sidebar-scroll {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap.can-scroll-left .sidebar-scroll {
   mask-image: linear-gradient(90deg, transparent 0%, #000 34px, #000 100%);
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 34px, #000 100%);
 }
-:root:is([data-ui-style="anime"], [data-ui-style="lumen"]) .sidebar-scroll-wrap.can-scroll-left.can-scroll-right .sidebar-scroll {
+:root[data-ui-style="lumen"] .sidebar-scroll-wrap.can-scroll-left.can-scroll-right .sidebar-scroll {
   mask-image: linear-gradient(90deg, transparent 0%, #000 34px, #000 calc(100% - 34px), transparent 100%);
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 34px, #000 calc(100% - 34px), transparent 100%);
 }
@@ -140,21 +112,8 @@
 .nav-scroll-arrow.is-left { left: 2px; }
 .nav-scroll-arrow.is-right { right: 2px; }
 
-:root[data-ui-style="anime"] .sidebar-scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  padding: 0;
-}
-:root[data-ui-style="anime"] .navigation {
-  gap: 2px;
-}
-:root[data-ui-style="anime"] .nav-item {
-  padding: 6px 9px;
-}
-
 /* =========================================================================
-   3. UE5 Lumen Style ("虚幻炫光"): Bright Crystal-Sky WebGL2 Shader,
+   2. UE5 Lumen Style ("虚幻炫光"): Bright Crystal-Sky WebGL2 Shader,
       High-Clarity Frosted Glass & Holographic Energy Buttons
       (Default Bright Daylight Crystal Glass + Adaptive High-Contrast Dark Mode)
    ========================================================================= */
@@ -641,9 +600,6 @@
   border-color: var(--accent);
   box-shadow: 0 0 16px rgba(14, 165, 233, 0.24);
   color: var(--text);
-}
-:root[data-ui-style="anime"] .main-content:not(.is-module-view) {
-  padding-top: 20px;
 }
 :root[data-ui-style="lumen"] .main-content:not(.is-module-view) {
   padding: 20px calc(var(--lumen-edge) - 8px) 0 var(--lumen-edge);

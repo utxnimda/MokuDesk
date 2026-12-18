@@ -26,7 +26,8 @@ const props = withDefaults(defineProps<{
   zen: false,
 });
 defineEmits<{
-  navigate: [page: string];
+  navigate: [page: import('../core/navigation').BuiltinPage];
+  openModule: [id: string];
   toggleZen: [value: boolean];
   selectVisual: [visual: StageVisual];
 }>();
@@ -52,7 +53,7 @@ const shortcuts = [
   { page: 'packages', label: '功能管理', icon: Package },
   { page: 'settings', label: '外观与设置', icon: Settings2 },
   { page: 'diagnostics', label: '运行诊断', icon: Activity },
-];
+] as const;
 </script>
 
 <template>
@@ -130,7 +131,7 @@ const shortcuts = [
         <span class="outline-tag">等待扩展</span>
       </div>
       <div v-else class="workspace-module-grid">
-        <button v-for="module in modules" :key="module.id" class="workspace-module-card" :aria-label="`打开${module.label}`" @click="$emit('navigate', module.id)">
+        <button v-for="module in modules" :key="module.id" class="workspace-module-card" :aria-label="`打开${module.label}`" @click="$emit('openModule', module.id)">
           <span class="workspace-module-icon"><Blocks :size="24" :stroke-width="1.5" aria-hidden="true" /></span>
           <span class="workspace-module-copy"><strong>{{ module.label }}</strong><small>{{ module.selectedVersion ? `已选版本 ${module.selectedVersion}` : '版本信息待确认' }}</small></span>
           <ArrowUpRight class="workspace-module-arrow" :size="18" aria-hidden="true" />
