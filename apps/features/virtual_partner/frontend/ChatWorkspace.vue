@@ -88,7 +88,7 @@ function readFeedWidth(): number {
   }
 }
 
-const draft = ref('');
+const draft = defineModel<string>('draft', { required: true });
 const newTopicOpen = ref(false);
 const newTopicTitle = ref('');
 const transcript = ref<HTMLElement>();
@@ -300,7 +300,6 @@ function submit() {
   if (!clean || streaming.value) return;
   nearBottom = true;
   emit('send', clean);
-  draft.value = '';
 }
 
 function submitNewTopic() {

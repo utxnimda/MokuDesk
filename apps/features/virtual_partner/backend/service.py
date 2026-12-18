@@ -51,8 +51,17 @@ class PartnerService:
 
     def bootstrap(self, p: dict) -> dict:
         topic_id = p.get("topicId")
-        page = self.brain.messages_page(topic_id)
-        active = self.runtime.active_reply
+        with self.runtime.lock:
+            page = self.brain.messages_page(topic_id)
+            active = self.runtime.active_reply
+            if active and active.failure_pending:
+                # A refresh during a storage outage must not resurrect a reply
+                # which polling already reported as failed.
+                for message in page["messages"]:
+                    if message["id"] == active.id and message["status"] == "running":
+                        message.update(status="failed", text=active.error)
+            active_view = (active.view() if active and active.topic_id == page["topicId"]
+                           and active.status in ("running", "cancelling") else None)
         return {
             "identity": self.brain.identity(),
             "desktopEnabled": self.runtime.desktop_enabled,
@@ -62,9 +71,8 @@ class PartnerService:
             "messages": page["messages"],
             "hasOlder": page["hasOlder"],
             "oldestSeq": page["oldestSeq"],
-            "activeReply": active.view() if (active and active.topic_id == page["topicId"]
-                                             and active.status in ("running", "cancelling")) else None,
-            "liveBehavior": self.runtime.live_behavior(),
+            "activeReply": active_view,
+            "liveBehavior": self.runtime.scheduler.live_behavior(),
             "behaviors": self.brain.behaviors_state(),
             "memoryStats": self.brain.memory_stats(),
             "recentFacts": self.brain.list_facts()[:6],
@@ -94,24 +102,24 @@ class PartnerService:
         return self.companion.presence(p)
 
     def topic_create(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         return self.brain.create_topic(p["title"])
 
     def topic_switch(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         self.brain.switch_topic(p["topicId"])
         return self.bootstrap({"topicId": p["topicId"]})
 
     def chat_send(self, p: dict) -> dict:
-        return self.runtime.start_chat(
+        return self.runtime.chat.start_chat(
             p["topicId"], p["text"], p["requestId"], focus_episode_id=p.get("focusEpisodeId")
         )
 
     def chat_poll(self, p: dict) -> dict:
-        return self.runtime.poll_reply(p["id"])
+        return self.runtime.chat.poll_reply(p["id"])
 
     def chat_cancel(self, p: dict) -> dict:
-        return self.runtime.cancel_reply(p["id"])
+        return self.runtime.chat.cancel_reply(p["id"])
 
     def chat_earlier(self, p: dict) -> dict:
         return self.brain.messages_page(p["topicId"], before_seq=p["beforeSeq"])
@@ -179,7 +187,7 @@ class PartnerService:
         return {"episode": ep}
 
     def memory_episode_reply(self, p: dict) -> dict:
-        return self.runtime.draft_episode_reply(p["id"], p["incoming"])
+        return self.runtime.behaviors.draft_episode_reply(p["id"], p["incoming"])
 
     # ---------- Autonomous Behaviors ----------
 
@@ -201,15 +209,15 @@ class PartnerService:
         )
 
     def behaviors_run(self, p: dict) -> dict:
-        return self.runtime.run_behavior_manual(
+        return self.runtime.scheduler.run_behavior_manual(
             p["id"], p["requestId"], target_url=p.get("target")
         )
 
     def behaviors_tick(self, _p: dict) -> dict:
-        return self.runtime.tick_behaviors()
+        return self.runtime.scheduler.tick_behaviors()
 
     def behaviors_live(self, _p: dict) -> dict:
-        return {"live": self.runtime.live_behavior(), "behaviors": self.brain.behaviors_state()}
+        return {"live": self.runtime.scheduler.live_behavior(), "behaviors": self.brain.behaviors_state()}
 
     def behaviors_settings(self, p: dict) -> dict:
         kwargs = {}
@@ -225,7 +233,7 @@ class PartnerService:
     # ---------- Identity & Model Connections ----------
 
     def identity_save(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         kwargs = {}
         if "examples" in p:
             kwargs["examples"] = p["examples"]
@@ -238,23 +246,23 @@ class PartnerService:
         return self.connection.profiles()
 
     def select_source(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         res = self.connection.select_source(p["source"])
         self.runtime.invalidate_lookup()
         return res
 
     def set_inference_mode(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         return self.connection.set_inference_mode(p["inferenceMode"])
 
     def select_connection(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         res = self.connection.select_profile(p["id"])
         self.runtime.invalidate_lookup()
         return res
 
     def upsert_connection(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         res = self.connection.save_profile(
             p["id"], p["name"], p["baseUrl"], p["model"], p.get("apiKey"), create=p["create"]
         )
@@ -274,7 +282,7 @@ class PartnerService:
         return self.connection.list_shared_models()
 
     def shared_select_model(self, p: dict) -> dict:
-        self.runtime.require_idle_chat()
+        self.runtime.chat.require_idle_chat()
         return self.connection.select_shared_model(p["model"])
 
     # ---------- Bilibili Account & Remote Interactions ----------
@@ -307,16 +315,16 @@ class PartnerService:
         return self._require_bili().ensure_fav_folder(p["title"])
 
     def bili_like(self, p: dict) -> dict:
-        return self.runtime.bili_like(p["episodeId"], p["liked"])
+        return self.runtime.bilibili_actions.bili_like(p["episodeId"], p["liked"])
 
     def bili_favorite(self, p: dict) -> dict:
-        return self.runtime.bili_favorite(p["episodeId"], p["favorited"], media_id=p.get("mediaId"))
+        return self.runtime.bilibili_actions.bili_favorite(p["episodeId"], p["favorited"], media_id=p.get("mediaId"))
 
     def bili_comments(self, p: dict) -> dict:
-        return self.runtime.bili_list_comments(p["episodeId"])
+        return self.runtime.bilibili_actions.bili_list_comments(p["episodeId"])
 
     def bili_comment(self, p: dict) -> dict:
-        return self.runtime.bili_post_comment(
+        return self.runtime.bilibili_actions.bili_post_comment(
             p["episodeId"],
             p["message"],
             root=p.get("root"),
@@ -325,19 +333,19 @@ class PartnerService:
         )
 
     def bili_reply_draft(self, p: dict) -> dict:
-        return self.runtime.bili_draft_reply(p["episodeId"], p["incoming"])
+        return self.runtime.bilibili_actions.bili_draft_reply(p["episodeId"], p["incoming"])
 
     def bili_verify(self, p: dict) -> dict:
-        return self.runtime.bili_verify(p["episodeId"])
+        return self.runtime.bilibili_actions.bili_verify(p["episodeId"])
 
     def bili_stream(self, p: dict) -> dict:
-        return self.runtime.bili_stream(p["episodeId"])
+        return self.runtime.bilibili_actions.bili_stream(p["episodeId"])
 
     def bili_open(self, p: dict) -> dict:
-        return self.runtime.bili_open(p["episodeId"])
+        return self.runtime.bilibili_actions.bili_open(p["episodeId"])
 
     def bili_cover(self, p: dict) -> dict:
-        return self.runtime.bili_cover(p["episodeId"])
+        return self.runtime.bilibili_actions.bili_cover(p["episodeId"])
 
     # ---------- AcFun Account & Remote Interactions ----------
 
@@ -365,29 +373,29 @@ class PartnerService:
         return self._require_acfun().configure_auto(p)
 
     def acfun_banana(self, p: dict) -> dict:
-        return self.runtime.acfun_banana(p["episodeId"], p.get("count", 1))
+        return self.runtime.acfun_actions.acfun_banana(p["episodeId"], p.get("count", 1))
 
     def acfun_comments(self, p: dict) -> dict:
-        return self.runtime.acfun_list_comments(p["episodeId"])
+        return self.runtime.acfun_actions.acfun_list_comments(p["episodeId"])
 
     def acfun_comment(self, p: dict) -> dict:
-        return self.runtime.acfun_post_comment(
+        return self.runtime.acfun_actions.acfun_post_comment(
             p["episodeId"], p["message"], reply_to=p.get("replyTo"), reply_to_author=p.get("replyToAuthor", "")
         )
 
     def acfun_reply_draft(self, p: dict) -> dict:
-        return self.runtime.acfun_draft_reply(p["episodeId"], p["incoming"])
+        return self.runtime.acfun_actions.acfun_draft_reply(p["episodeId"], p["incoming"])
 
     def acfun_post_draft(self, p: dict) -> dict:
-        return self.runtime.acfun_draft_post(p.get("topicHint", ""), episode_id=p.get("episodeId"))
+        return self.runtime.acfun_actions.acfun_draft_post(p.get("topicHint", ""), episode_id=p.get("episodeId"))
 
     def acfun_post(self, p: dict) -> dict:
-        return self.runtime.acfun_publish_post(
+        return self.runtime.acfun_actions.acfun_publish_post(
             p["content"], visible_for_fans=bool(p.get("visibleForFans", False)), episode_id=p.get("episodeId")
         )
 
     def acfun_open(self, p: dict) -> dict:
-        return self.runtime.acfun_open(p["episodeId"])
+        return self.runtime.acfun_actions.acfun_open(p["episodeId"])
 
     def close(self) -> None:
         self.runtime.close()

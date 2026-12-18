@@ -611,7 +611,34 @@ class PartnerBrain:
                 self._db.execute("PRAGMA foreign_keys = ON")
         with self._db:
             initialize_avatar(self._db)
+            # Additive v1 ledger in schema 2. A missing acknowledgement never permits a retry.
+            self._db.execute("""CREATE TABLE IF NOT EXISTS bili_inbox_delivery_v1 (
+                mid INTEGER NOT NULL, event_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('not_sent', 'unknown', 'accepted', 'confirmed')),
+                rpid INTEGER, updated_at INTEGER NOT NULL,
+                PRIMARY KEY(mid, event_id)
+            )""")
             self._db.execute("UPDATE messages SET status='interrupted', updated_at=? WHERE status='running'", (_now(),))
+            # The exclusive worker connection is held until its executor threads
+            # return. Only a new owner can reconcile interrupted runs.
+            self._db.execute("""CREATE TABLE IF NOT EXISTS behavior_runs_v1 (
+                behavior_id TEXT PRIMARY KEY, trigger_source TEXT NOT NULL
+            )""")
+            stopped = self._db.execute("""
+                SELECT behavior_id, trigger_source, last_message FROM behaviors
+                LEFT JOIN behavior_runs_v1 USING(behavior_id) WHERE last_status='running'
+            """).fetchall()
+            for row in stopped:
+                bid = row["behavior_id"]
+                source = row["trigger_source"] or ("auto" if row["last_message"] == "正在自动执行…" else "manual")
+                message = "上次执行中断。"
+                if bid in ("bilibili_explore", "bilibili_followup", "bilibili_inbox", "acfun_explore"):
+                    message += "外发结果可能未知，请先到对应平台核对。"
+                self._db.execute(
+                    "UPDATE behaviors SET last_status='interrupted', last_message=? WHERE behavior_id=?", (message, bid)
+                )
+                self._append_log_locked(bid, source, "interrupted", message, None, _now())
+            self._db.execute("DELETE FROM behavior_runs_v1")
 
     def close(self) -> None:
         with self._lock:
@@ -781,6 +808,45 @@ class PartnerBrain:
                 "INSERT OR IGNORE INTO forgotten_refs(source_ref, forgotten_at) VALUES (?, ?)",
                 (source_ref, _now()),
             )
+
+    def inbox_delivery(self, mid: int, event_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT status, rpid FROM bili_inbox_delivery_v1 WHERE mid=? AND event_id=?", (mid, event_id)
+            ).fetchone()
+            if row is not None:
+                return dict(row)
+            # Legacy receipts have no account identity. Never replay them on upgrade.
+            if self.is_ref_seen("inbox:" + event_id):
+                return {"status": "legacy", "rpid": None}
+            return None
+
+    def claim_inbox_event(self, mid: int, event_id: str, *, sending: bool, automatic: bool) -> bool:
+        """Commit the intent before the POST. A crash at any later point is ambiguous."""
+        with self._lock, self._db:
+            behavior = self._db.execute(
+                "SELECT enabled, auto_enabled FROM behaviors WHERE behavior_id='bilibili_inbox'"
+            ).fetchone()
+            if not behavior["enabled"] or (automatic and not behavior["auto_enabled"]):
+                return False
+            if self.inbox_delivery(mid, event_id) is not None:
+                return False
+            self._db.execute(
+                "INSERT INTO bili_inbox_delivery_v1 VALUES (?, ?, ?, NULL, ?)",
+                (mid, event_id, "unknown" if sending else "not_sent", _now()),
+            )
+            return True
+
+    def update_inbox_delivery(self, mid: int, event_id: str, status: str, rpid: int | None) -> None:
+        previous = {"not_sent": "unknown", "accepted": "unknown", "confirmed": "accepted"}[status]
+        with self._lock, self._db:
+            change = self._db.execute(
+                """UPDATE bili_inbox_delivery_v1 SET status=?, rpid=?, updated_at=?
+                   WHERE mid=? AND event_id=? AND status=?""",
+                (status, rpid, _now(), mid, event_id, previous),
+            )
+            if change.rowcount != 1:
+                raise StoreError("INBOX_STATE", "收件箱发送记录已变化，请在 B 站核对回复。")
 
     def add_episode(
         self,
@@ -1262,6 +1328,23 @@ class PartnerBrain:
                 "oldestSeq": items[0]["seq"] if items else None,
             }
 
+    def _existing_turn(self, request_id: str, topic_id: str, kind: str, text: str, episode_id=None):
+        previous = self._db.execute("SELECT * FROM messages WHERE request_id=?", (request_id,)).fetchone()
+        if not previous:
+            return None
+        if (previous["topic_id"], previous["kind"], previous["text"], previous["episode_id"]) != (
+            topic_id, kind, text, episode_id
+        ):
+            raise StoreError("REQUEST_CONFLICT", "此请求编号已用于其他消息，请核对话题和内容后重新发送。")
+        # A turn inserts the user and assistant rows together in one transaction.
+        reply = self._db.execute(
+            "SELECT id FROM messages WHERE topic_id=? AND seq=? AND role='assistant'",
+            (topic_id, previous["seq"] + 1),
+        ).fetchone()
+        if not reply:
+            raise StoreError("REPLY_MISSING", "该消息已发送，但回复记录不完整，请刷新会话。")
+        return {"userMessageId": previous["id"], "replyId": reply["id"]}
+
     def begin_chat(self, topic_id: str, text: str, request_id: str, *, focus_episode_id: str | None = None,
                    check_connection=None, select_topic: bool = True) -> dict:
         tid = _key(topic_id)
@@ -1271,17 +1354,9 @@ class PartnerBrain:
         with self._lock, self._db:
             if not self._db.execute("SELECT 1 FROM topics WHERE id=?", (tid,)).fetchone():
                 raise StoreError("NOT_FOUND", "找不到这个话题。")
-            existing = self._db.execute("SELECT * FROM messages WHERE request_id=?", (req_id,)).fetchone()
+            existing = self._existing_turn(req_id, tid, "chat", question, focus_episode_id)
             if existing:
-                reply = self._db.execute(
-                    "SELECT * FROM messages WHERE topic_id=? AND seq>? AND role='assistant' ORDER BY seq ASC LIMIT 1",
-                    (tid, existing["seq"]),
-                ).fetchone()
-                return {
-                    "created": False,
-                    "userMessageId": existing["id"],
-                    "replyId": reply["id"] if reply else existing["id"],
-                }
+                return {"created": False, **existing}
             if focus_episode_id and not self._db.execute(
                 "SELECT 1 FROM episodes WHERE id=? AND archived=0", (focus_episode_id,)
             ).fetchone():
@@ -1315,9 +1390,9 @@ class PartnerBrain:
         with self._lock, self._db:
             if not self._db.execute("SELECT 1 FROM topics WHERE id=?", (tid,)).fetchone():
                 raise StoreError("NOT_FOUND", "找不到这个话题。")
-            existing = self._db.execute("SELECT * FROM messages WHERE request_id=?", (req_id,)).fetchone()
+            existing = self._existing_turn(req_id, tid, "memory", raw_text)
             if existing:
-                return {"userMessageId": existing["id"], "replyId": existing["id"]}
+                return existing
             fact = self.upsert_fact(category="preference", subject="用户嘱托", content=memory_content, importance=8, pinned=True)
             epoch = int(self._identity_row()["epoch"])
             u_id = "msg." + _uid()
@@ -1407,6 +1482,10 @@ class PartnerBrain:
             "recalled": recalled,
             "question": user_row["text"],
         }
+
+    def reply_record(self, reply_id: str) -> sqlite3.Row | None:
+        with self._lock:
+            return self._db.execute("SELECT * FROM messages WHERE id=?", (reply_id,)).fetchone()
 
     def finish_reply(self, reply_id: str, status: str, text: str = "", refs: dict | None = None) -> None:
         if status not in _TERMINAL:
@@ -1565,7 +1644,8 @@ class PartnerBrain:
             )
             return self.behaviors_state()
 
-    def reserve_due_behavior(self, is_eligible=None) -> tuple[str, str] | None:
+    def reserve_due_behavior(self, is_eligible=None, *, consolidation_threshold: int | None = None) -> tuple[str, str] | None:
+        """A threshold can advance consolidation, never waive its automatic budget or policy."""
         with self._lock, self._db:
             now_ms = _now()
             ident = self._identity_row()
@@ -1576,9 +1656,13 @@ class PartnerBrain:
                 item for item in state["items"]
                 if item["enabled"] and item["autoEnabled"]
                 and item["nextAt"] is not None
-                and now_ms >= item["nextAt"]
+                and (now_ms >= item["nextAt"] if consolidation_threshold is None else item["id"] == "memory_consolidate")
                 and item["attemptsToday"] < item["dailyLimit"]
             ]
+            if consolidation_threshold is not None and (
+                not due_items or len(self.unconsolidated_episodes(consolidation_threshold)) < consolidation_threshold
+            ):
+                return None
             due_items.sort(key=lambda i: (i["nextAt"], i["id"]))
             for item in due_items:
                 bid = item["id"]
@@ -1602,6 +1686,7 @@ class PartnerBrain:
                        WHERE behavior_id=?""",
                     (next_due, today_iso, item["attemptsToday"] + 1, now_ms, bid),
                 )
+                self._db.execute("INSERT OR REPLACE INTO behavior_runs_v1 VALUES (?, 'auto')", (bid,))
                 return bid, f"auto.{bid}." + _uid()
             return None
 
@@ -1623,7 +1708,10 @@ class PartnerBrain:
                 "UPDATE behaviors SET last_run_at=?, last_status=?, last_message=? WHERE behavior_id=?",
                 (now, status, (message or "")[:240], behavior_id),
             )
-            if status != "running":
+            if status == "running":
+                self._db.execute("INSERT OR REPLACE INTO behavior_runs_v1 VALUES (?, ?)", (behavior_id, trigger_source))
+            else:
+                self._db.execute("DELETE FROM behavior_runs_v1 WHERE behavior_id=?", (behavior_id,))
                 self._append_log_locked(behavior_id, trigger_source, status, message, episode_id, now, log_id)
 
     def memory_stats(self) -> dict:

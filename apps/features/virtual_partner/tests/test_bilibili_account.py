@@ -2,6 +2,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -15,6 +16,7 @@ from apps.features.virtual_partner.backend.bilibili_account import (
 )
 from apps.features.virtual_partner.backend.bilibili_media import BilibiliMediaProxy, is_safe_media_url
 from apps.features.virtual_partner.backend.memory import PartnerBrain
+from apps.features.virtual_partner.backend.runtime import ActiveBehavior
 from apps.features.virtual_partner.backend.service import PartnerService
 
 
@@ -53,6 +55,169 @@ class FakeConnection:
     def reply(self, instructions, memory, history, on_delta, cancelled, *, expected_target=None):
         on_delta(self.reply_text)
         return self.reply_text
+
+
+class InboxDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.account = BilibiliAccount(self.root, vault=FakeVault())
+        self.nav = self.enterContext(patch.object(self.account, "_fetch_nav", return_value=(42, "测试账号")))
+        self.enterContext(patch.object(self.account, "_fetch_fav_folders", return_value=[]))
+        self.enterContext(patch.object(self.account, "_with_buvid", side_effect=lambda cookies: cookies))
+        self.account.save_cookie("SESSDATA=fixture; bili_jct=fixture")
+        self.account.configure_auto({"autoInboxReply": True})
+        self.item = {"inboxId": "reply:71", "kind": "reply", "businessId": 1, "oid": 12, "root": 13,
+                     "rpid": 14, "author": "测试画友", "title": "画画", "message": "怎么练习留白？"}
+        self.enterContext(patch.object(self.account, "fetch_inbox", return_value=[self.item]))
+        self.verdict = {"safe": True, "reply": "可以试试先用铅笔轻轻勾勒边界。"}
+        self.generate = self.enterContext(patch("apps.features.virtual_partner.backend.cognition.evaluate_and_reply_inbox",
+                                                return_value=self.verdict))
+        self.send = self.enterContext(patch("apps.features.virtual_partner.backend.bilibili_account._http_json",
+                                            return_value=({"code": 0, "data": {"rpid": 99}}, [])))
+        self.verify = self.enterContext(patch.object(self.account, "verify_comment", return_value={"status": "public"}))
+        self.enterContext(patch("apps.features.virtual_partner.backend.bilibili_account.time.sleep", return_value=None))
+        self.open_runtime()
+
+    def open_runtime(self):
+        self.brain = PartnerBrain(self.root)
+        self.runtime = PartnerService(self.brain, FakeConnection(""), self.account).runtime
+        self.addCleanup(self.runtime.close)
+        self.job = ActiveBehavior("bilibili_inbox", uuid4().hex, "manual")
+
+    def run_inbox(self):
+        return self.runtime.bilibili_actions._do_bilibili_inbox(self.job, False)
+
+    def interrupt_draft(self, change):
+        waiting, resume = threading.Event(), threading.Event()
+
+        def draft(*args):
+            waiting.set()
+            if not resume.wait(4):
+                raise AssertionError("draft was not resumed")
+            return self.verdict
+
+        self.generate.side_effect = draft
+        outcomes = []
+        thread = threading.Thread(target=lambda: outcomes.append(self.run_inbox()))
+        thread.start()
+        try:
+            self.assertTrue(waiting.wait(4))
+            change()
+        finally:
+            resume.set()
+            thread.join(4)
+        self.assertEqual(len(outcomes), 1)
+        self.send.assert_not_called()
+
+    def test_disable_while_generating(self):
+        self.interrupt_draft(lambda: self.account.configure_auto({"autoInboxReply": False}))
+
+    def test_revoke_at_final_cookie_lookup(self):
+        def revoke(cookies):
+            self.account.configure_auto({"autoInboxReply": False})
+            return cookies
+
+        self.account._with_buvid.side_effect = revoke
+        self.run_inbox()
+        self.send.assert_not_called()
+
+    def test_new_account_keeps_inbox_reply_disabled(self):
+        self.nav.return_value = (84, "第二账号")
+        saved = self.account.save_cookie("SESSDATA=fixture2; bili_jct=fixture2")
+        self.assertFalse(saved["autoActions"]["autoInboxReply"])
+
+    def test_cancel_while_generating(self):
+        self.interrupt_draft(self.job.stop.set)
+
+    def test_switch_accounts_while_generating(self):
+        def switch():
+            self.nav.return_value = (84, "第二账号")
+            self.account.save_cookie("SESSDATA=fixture2; bili_jct=fixture2")
+            self.account.configure_auto({"autoInboxReply": True})
+
+        self.interrupt_draft(switch)
+
+    def test_handled_during_generation_is_not_sent(self):
+        self.interrupt_draft(lambda: self.brain.mark_ref_handled("inbox:reply:71"))
+
+    def test_unknown_post_is_not_repeated_after_restart(self):
+        self.account.fetch_inbox.return_value.append({**self.item, "inboxId": "reply:72"})
+        self.send.side_effect = BilibiliAccountError("BILIBILI_NETWORK", "模拟提交后连接中断")
+        self.runtime.behaviors._execute_behavior(self.job, False, None, None)
+        state = self.brain.behaviors_state()
+        activity = next(item for item in state["items"] if item["id"] == "bilibili_inbox")
+        self.assertEqual(activity["lastStatus"], "failed")
+        self.assertIn("发送结果未知", activity["lastMessage"])
+        self.assertIn("请在 B 站核对", state["logs"][0]["message"])
+        self.send.assert_called_once()
+        self.account.fetch_inbox.return_value.pop()
+        self.runtime.close()
+        self.open_runtime()
+        self.run_inbox()
+        self.send.assert_called_once()
+        self.verify.assert_not_called()
+        self.assertEqual(self.brain.inbox_delivery(42, "reply:71")["status"], "unknown")
+
+    def test_crash_between_submission_and_acknowledgement_surfaces_uncertainty(self):
+        self.send.side_effect = SystemExit("模拟提交后进程意外退出")
+        with self.assertRaises(SystemExit):
+            self.run_inbox()
+        self.runtime.close()
+        self.open_runtime()
+        self.assertIn("请在 B 站核对", self.run_inbox()[1])
+        self.send.assert_called_once()
+
+    def test_explicit_rejection_is_not_sent(self):
+        self.send.return_value = ({"code": -101}, [])
+        self.runtime.behaviors._execute_behavior(self.job, False, None, None)
+        log = self.brain.behaviors_state()["logs"][0]
+        self.assertEqual(log["status"], "failed")
+        self.assertIn("未发送", log["message"])
+        self.assertEqual(self.brain.inbox_delivery(42, "reply:71")["status"], "not_sent")
+
+    def test_quota_reduced_during_second_draft(self):
+        self.account.fetch_inbox.return_value.append({**self.item, "inboxId": "reply:72"})
+
+        def draft(*args):
+            if self.generate.call_count == 2:
+                self.account.configure_auto({"replyQuota": 1})
+            return self.verdict
+
+        self.generate.side_effect = draft
+        self.run_inbox()
+        self.send.assert_called_once()
+        self.assertIsNone(self.brain.inbox_delivery(42, "reply:72"))
+
+    def test_unconfirmed_verification_stops_batch(self):
+        self.account.fetch_inbox.return_value.append({**self.item, "inboxId": "reply:72"})
+        self.verify.return_value = {"status": "unknown", "label": "模拟无法回查"}
+        summary = self.run_inbox()[1]
+        self.send.assert_called_once()
+        self.assertIn("请在 B 站核对", summary)
+        self.assertEqual(self.brain.inbox_delivery(42, "reply:71")["status"], "accepted")
+
+    def test_failed_verification_keeps_accepted_receipt_after_restart(self):
+        self.verify.side_effect = BilibiliAccountError("BILIBILI_NETWORK", "模拟回查失败")
+        self.run_inbox()
+        self.runtime.close()
+        self.open_runtime()
+        self.run_inbox()
+        self.send.assert_called_once()
+        receipt = self.brain.inbox_delivery(42, "reply:71")
+        self.assertEqual((receipt["status"], receipt["rpid"]), ("accepted", 99))
+
+    def test_confirmed_same_event_is_scoped_to_account(self):
+        self.run_inbox()
+        self.run_inbox()
+        self.nav.return_value = (84, "第二账号")
+        self.account.save_cookie("SESSDATA=fixture2; bili_jct=fixture2")
+        self.account.configure_auto({"autoInboxReply": True})
+        self.run_inbox()
+        self.assertEqual(self.send.call_count, 2)
+        for mid in (42, 84):
+            self.assertEqual(self.brain.inbox_delivery(mid, "reply:71")["status"], "confirmed")
 
 
 class BilibiliAccountTests(unittest.TestCase):
@@ -368,7 +533,7 @@ class BilibiliAccountTests(unittest.TestCase):
         rec_video = {"bvid": bv_rec, "title": "推荐水彩速写", "author": "画友", "description": "推荐流未读视频详细简介"}
         with patch("apps.features.virtual_partner.backend.bilibili_account._http_json", side_effect=fake_http), \
              patch("apps.features.virtual_partner.backend.bilibili_account.time.sleep", return_value=None), \
-             patch("apps.features.virtual_partner.backend.runtime.random.random", return_value=0.8), \
+             patch("apps.features.virtual_partner.backend.bilibili_actions.random.random", return_value=0.8), \
              patch.object(bilibili, "discover_videos", return_value=[{"bvid": BV, "title": "已看热门", "author": "A", "description": "旧"}]), \
              patch.object(bilibili, "read_video", return_value=rec_video):
             self.account.save_cookie("SESSDATA=s1; bili_jct=c1")

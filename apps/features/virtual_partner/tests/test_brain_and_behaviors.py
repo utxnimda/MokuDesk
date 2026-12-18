@@ -110,6 +110,92 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
             PartnerBrain(self.root)
         self.assertEqual(schema_err.exception.code, "DATA_SCHEMA")
 
+    def test_reopen_recovers_running_behavior_once_without_refunding_or_resending(self):
+        self.configure_memory_auto()
+        self.now_ms += FIRST_DELAY_MS + 1
+        self.assertEqual(self.brain.reserve_due_behavior()[0], "memory_consolidate")
+        self.brain.record_behavior_result("bilibili_inbox", "manual", "running", "执行中")
+        self.brain.claim_inbox_event(42, "reply:33", sending=True, automatic=False)
+        with self.assertRaises(StoreError) as busy:
+            PartnerBrain(self.root)
+        self.assertEqual(busy.exception.code, "PARTNER_IN_USE")
+        self.service.close()
+        for _ in range(2):
+            with closing(PartnerBrain(self.root)) as brain:
+                state = brain.behaviors_state()
+                items = {item["id"]: item for item in state["items"]}
+                self.assertEqual(items["memory_consolidate"]["lastStatus"], "interrupted")
+                self.assertEqual(items["memory_consolidate"]["attemptsToday"], 1)
+                self.assertIn("核对", items["bilibili_inbox"]["lastMessage"])
+                self.assertEqual(brain.inbox_delivery(42, "reply:33")["status"], "unknown")
+                self.assertEqual(sum(log["status"] == "interrupted" for log in state["logs"]), 2)
+        self.brain = PartnerBrain(self.root)
+        self.service = PartnerService(self.brain, self.conn)
+        self.addCleanup(self.service.close)
+        self.assertEqual(self.service.behaviors_run({"id": "memory_consolidate", "requestId": "retry"})["status"], "running")
+        self.wait_behavior_idle()
+
+    def test_reply_storage_outage_is_visible_and_next_send_recovers_without_replay(self):
+        tid = self.brain.identity()["currentTopicId"]
+        self.service.companion_control({"enabled": True, "paused": True})
+        self.brain._db.execute("""CREATE TEMP TRIGGER fail_finish BEFORE UPDATE OF status ON messages
+                                 WHEN OLD.status='running' BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        with patch.object(self.service.runtime.scheduler, "_maybe_trigger_auto_consolidation") as trigger:
+            sent = self.service.chat_send({"topicId": tid, "text": "第一轮", "requestId": "req-fail"})
+            self.service.runtime.active_reply.thread.join(3)
+            result = self.service.chat_poll({"id": sent["id"]})
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("存储", result["error"])
+            message = next(m for m in self.service.bootstrap({})["messages"] if m["id"] == sent["id"])
+            self.assertEqual(message["status"], "failed")
+            self.assertIn("存储", message["text"])
+            panel = self.service.companion_snapshot({"tick": False, "topicId": tid})
+            self.assertIn("存储", panel["reply"]["error"])
+            trigger.assert_not_called()
+        self.brain._db.execute("DROP TRIGGER fail_finish")
+        sent2 = self.service.chat_send({"topicId": tid, "text": "第二轮", "requestId": "req-recover"})
+        self.service.runtime.active_reply.thread.join(3)
+        self.assertEqual(self.service.chat_poll({"id": sent2["id"]})["status"], "completed")
+        self.assertEqual(self.service.chat_poll({"id": sent["id"]})["status"], "failed")
+        self.assertEqual(len(self.conn.calls), 2)
+
+    def test_shutdown_holds_exclusive_connection_until_the_executor_exits(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def blocked(job, post_to_chat):
+            entered.set()
+            release.wait(6)
+            return "skipped", "结束", None
+
+        with patch.object(self.service.runtime.bilibili_actions, "_do_bilibili_inbox", side_effect=blocked):
+            self.service.behaviors_run({"id": "bilibili_inbox", "requestId": "inbox-exit"})
+            self.assertTrue(entered.wait(2))
+            job = self.service.runtime.active_behavior
+            try:
+                self.service.close()
+                self.assertTrue(job.stop.is_set())
+                with self.assertRaises(StoreError) as busy:
+                    PartnerBrain(self.root)
+                self.assertEqual(busy.exception.code, "PARTNER_IN_USE")
+            finally:
+                release.set()
+                job.thread.join(2)
+        with closing(PartnerBrain(self.root)) as reopened:
+            item = next(i for i in reopened.behaviors_state()["items"] if i["id"] == "bilibili_inbox")
+            self.assertEqual(item["lastStatus"], "interrupted")
+
+    def test_reply_acknowledgement_cannot_cross_topics_or_changed_content(self):
+        first = self.brain.identity()["currentTopicId"]
+        second = self.brain.create_topic("第二话题")["id"]
+        req = {"topicId": first, "text": "原文", "requestId": "same-id"}
+        sent = self.service.chat_send(req)
+        self.service.runtime.active_reply.thread.join(3)
+        self.assertEqual(self.service.chat_send(req)["id"], sent["id"])
+        for change in ({"topicId": second}, {"text": "新草稿"}, {"text": "记住：新草稿"}):
+            with self.subTest(change=change), self.assertRaises(StoreError):
+                self.service.chat_send({**req, **change})
+        self.assertEqual(len(self.conn.calls), 1)
+
     def test_chat_remember_command_and_streaming_reply_with_memory_context(self):
         boot = self.service.bootstrap({})
         tid = boot["currentTopicId"]
@@ -208,12 +294,11 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertEqual(self.brain.identity()["focus"], "虚拟伙伴新架构")
         self.assertTrue(any(e["kind"] == "reflection" for e in self.brain.list_episodes()))
 
-        # Accumulating 5 unconsolidated episodes automatically triggers silent consolidation
+        # Manual-only consolidation must leave accumulated episodes alone.
         for idx in range(5):
             self.brain.add_episode(kind="note", title=f"见闻{idx}", summary=f"第 {idx} 条动态")
-        self.assertTrue(self.service.runtime._maybe_trigger_auto_consolidation())
-        self.wait_behavior_idle()
-        self.assertEqual(len(self.brain.unconsolidated_episodes(10)), 0)
+        self.assertFalse(self.service.runtime.scheduler._maybe_trigger_auto_consolidation())
+        self.assertEqual(len(self.brain.unconsolidated_episodes(10)), 5)
 
         # Enable proactive_checkin with daily time 15:00 and verify quiet-hours blocking
         self.service.behaviors_configure({
@@ -232,6 +317,76 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.wait_behavior_idle()
         msgs = self.service.bootstrap({})["messages"]
         self.assertTrue(any("新架构清爽多了" in m["text"] for m in msgs if m["kind"] == "proactive"))
+
+    def configure_memory_auto(self, **override):
+        self.service.behaviors_configure({
+            "id": "memory_consolidate", "enabled": True, "autoEnabled": True, "postToChat": True,
+            "triggerMode": "interval", "intervalMinutes": 60, "randomMinMinutes": 30, "randomMaxMinutes": 90,
+            "dailyTimes": ["22:30"], "dailyLimit": 1, **override,
+        })
+
+    def test_threshold_respects_consolidation_switches_quiet_hours_and_clock(self):
+        for idx in range(5):
+            self.brain.add_episode(kind="note", title=f"见闻{idx}", summary="待整理")
+        runtime = self.service.runtime
+        with patch.object(runtime.scheduler, "_launch_behavior") as launch:
+            for enabled, auto, hour, desktop, paused in [
+                (False, False, 14, False, False), (False, True, 14, False, False),
+                (True, False, 14, False, False), (True, True, 23, False, False),
+                (True, True, 14, True, False), (True, True, 14, True, True),
+            ]:
+                with self.subTest(enabled=enabled, auto=auto, hour=hour, desktop=desktop, paused=paused):
+                    self.configure_memory_auto(enabled=enabled, autoEnabled=auto)
+                    self.now_ms = ts(2026, 12, 7, hour, 30)
+                    self.service.companion_control({"enabled": desktop, "paused": paused})
+                    self.assertFalse(runtime.scheduler._maybe_trigger_auto_consolidation(cooldown_ms=0))
+            launch.assert_not_called()
+        self.assertEqual(self.conn.calls, [])
+
+    def test_threshold_and_tick_share_one_atomic_budget(self):
+        self.configure_memory_auto()
+        for idx in range(5):
+            self.brain.add_episode(kind="note", title=f"见闻{idx}", summary="待整理")
+        self.now_ms += FIRST_DELAY_MS + 1
+        runtime = self.service.runtime
+        start = threading.Barrier(3)
+
+        def trigger():
+            start.wait(timeout=3)
+            runtime.scheduler._maybe_trigger_auto_consolidation(cooldown_ms=0)
+
+        with patch.object(runtime.scheduler, "_launch_behavior") as launch:
+            threads = [threading.Thread(target=trigger) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            start.wait(timeout=3)
+            for thread in threads:
+                thread.join(3)
+                self.assertFalse(thread.is_alive())
+            launch.assert_called_once()
+            self.assertFalse(launch.call_args.kwargs["post_to_chat"])
+            self.assertIsNone(runtime.scheduler.tick_behaviors()["startedId"])
+            self.assertFalse(runtime.scheduler._maybe_trigger_auto_consolidation(cooldown_ms=0))
+            launch.assert_called_once()
+            item = next(i for i in self.brain.behaviors_state()["items"] if i["id"] == "memory_consolidate")
+            self.assertEqual(item["attemptsToday"], 1)
+            self.now_ms = ts(2026, 12, 8, 14)
+            self.assertEqual(runtime.scheduler.tick_behaviors()["startedBehaviorId"], "memory_consolidate")
+            self.assertFalse(runtime.scheduler._maybe_trigger_auto_consolidation(cooldown_ms=0))
+            self.assertEqual(launch.call_count, 2)
+
+    def test_allowed_threshold_runs_silently_once(self):
+        self.configure_memory_auto()
+        self.conn.reply_fn = lambda *_: '{"reflection":"记下了今天的见闻。","facts":[]}'
+        for idx in range(5):
+            self.brain.add_episode(kind="note", title=f"见闻{idx}", summary="待整理")
+        self.assertTrue(self.service.runtime.scheduler._maybe_trigger_auto_consolidation())
+        self.wait_behavior_idle()
+        self.assertEqual(len(self.conn.calls), 1)
+        self.assertEqual(self.brain.unconsolidated_episodes(10), [])
+        self.assertFalse(any(m["kind"] == "proactive" for m in self.service.bootstrap({})["messages"]))
+        item = next(i for i in self.brain.behaviors_state()["items"] if i["id"] == "memory_consolidate")
+        self.assertEqual(item["attemptsToday"], 1)
 
     def test_proactive_flood_never_hides_earlier_direct_chat_messages(self):
         tid = self.brain.identity()["currentTopicId"]
@@ -305,7 +460,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
             hold.wait(3)
             return "我在看星星。"
 
-        with patch("apps.features.virtual_partner.backend.runtime.cognition.stream_chat_reply", side_effect=fake_stream):
+        with patch("apps.features.virtual_partner.backend.chat.cognition.stream_chat_reply", side_effect=fake_stream):
             sent = self.service.companion_send(payload)
             try:
                 self.assertTrue(ready.wait(2))
@@ -313,6 +468,9 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
                 self.assertIsNone(self.service.bootstrap({})["activeReply"])
                 self.assertEqual(self.service.bootstrap({})["currentTopicId"], second)
                 self.assertIsNone(self.service.companion_snapshot({"tick": False})["reply"])
+                with self.assertRaises(StoreError) as busy:
+                    self.service.chat_send({"topicId": second, "text": "来自主窗口", "requestId": "tab-race"})
+                self.assertEqual(busy.exception.code, "PARTNER_BUSY")
             finally:
                 hold.set()
             self.service.runtime.active_reply.thread.join(3)
@@ -342,7 +500,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
             self.brain.post_proactive_message("一起画画吧", episode_id=ep["id"], refs={"kind": "bilibili"})
             return "completed", "完成", ep["id"]
 
-        with patch.object(self.service.runtime, "_do_bilibili_explore", side_effect=explore):
+        with patch.object(self.service.runtime.bilibili_actions, "_do_bilibili_explore", side_effect=explore):
             self.service.behaviors_run({"id": "bilibili_explore", "requestId": "fixture", "target": VIDEO_A["bvid"]})
             try:
                 self.assertTrue(ready.wait(2))
@@ -360,7 +518,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertTrue(done["media"]["inline"])
         self.assertEqual(done["media"], self.service.companion_snapshot({"tick": False})["messages"][-1]["media"])
         self.service.runtime.bili_account = Mock()
-        with patch("apps.features.virtual_partner.backend.runtime.open_canonical_bili_url") as opener:
+        with patch("apps.features.virtual_partner.backend.bilibili_actions.open_canonical_bili_url") as opener:
             with self.assertRaises(ProtocolError):
                 self.service.companion_source({"url": url + "?bad"})
             self.service.companion_source({"url": url})
@@ -385,7 +543,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         self.assertNotIn("私有念头", str(data))
         self.assertEqual(data["messages"][-1]["media"]["views"], 123)
         self.assertEqual(self.service.companion_media(req)["coverDataUrl"], cover)
-        with patch.object(self.service.runtime, "bili_stream", return_value={
+        with patch.object(self.service.runtime.bilibili_actions, "bili_stream", return_value={
             "streamUrl": "http://127.0.0.1:8080/stream/" + "a"*32 + ".mp4", "quality": "高清", "secret": "hidden",
         }) as stream:
             result = self.service.companion_media({**req, "action": "stream"})
@@ -408,7 +566,7 @@ class PartnerBrainAndBehaviorsTests(unittest.TestCase):
         for action in ("stream", "cover", "invalid"):
             with self.assertRaises(ProtocolError):
                 self.service.companion_media({"episodeId": ep["id"], "action": action})
-        with patch.object(self.service.runtime, "acfun_open", return_value={"opened": True, "url": "private"}):
+        with patch.object(self.service.runtime.acfun_actions, "acfun_open", return_value={"opened": True, "url": "private"}):
             self.assertEqual(self.service.companion_media({"episodeId": ep["id"], "action": "open"}), {"opened": True})
         self.service.companion_control({"enabled": False, "paused": False})
         with self.assertRaises(ProtocolError):

@@ -203,6 +203,65 @@ function sampleBootstrap(): BootstrapSnapshot {
 }
 
 describe('Virtual Partner v1.0.0 rebuilt UI', () => {
+  it('keeps rejected drafts and clears only the acknowledged topic and revision', async () => {
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('Document', EventTarget);
+    vi.stubGlobal('ShadowRoot', EventTarget);
+    const snap = sampleBootstrap();
+    const submitted: { topicId: string; text: string; requestId: string }[] = [];
+    let reply!: (value: unknown) => void;
+    const callWorker = vi.fn(async (method: string, params: any) => {
+      if (method === 'partner.bootstrap' || method === 'partner.topic.switch')
+        return { ...snap, currentTopicId: params.topicId || snap.currentTopicId };
+      if (method === 'partner.chat.send') {
+        submitted.push(params);
+        if (submitted.length === 1) throw new Error('智能面板正在回复');
+        return new Promise(resolve => { reply = resolve; });
+      }
+      throw new Error('Unexpected RPC: ' + method);
+    });
+    const root = new StubEl('div');
+    const app = renderer.createApp(PartnerApp, { host: { available: true, callWorker } as unknown as LimitedHost });
+    app.provide(Vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    mounted.push(app);
+    await flush();
+    const el = (label: string) => root.nodes.find(n => n.props['aria-label'] === label)!;
+    const input = () => el('给伙伴写消息');
+    const type = async (text: string) => {
+      input().value = text;
+      input().props['onUpdate:modelValue'](text);
+      await flush();
+    };
+    const switchTo = async (value: string) => {
+      el('切换话题').props.onChange({ target: { value } });
+      await flush();
+    };
+    await type('保留内容');
+    el('发送消息').click();
+    await flush();
+    expect(input().value).toBe('保留内容');
+    expect(root.label).toContain('智能面板正在回复');
+    el('发送消息').click();
+    await flush();
+    await type('新草稿');
+    await switchTo('topic-2');
+    expect(input().value).toBe('');
+    await type('另一话题');
+    reply({ status: 'completed', id: 'answer-2' });
+    await flush();
+    expect(input().value).toBe('另一话题');
+    await switchTo(snap.currentTopicId);
+    expect(input().value).toBe('新草稿');
+    el('发送消息').click();
+    await flush();
+    expect(input().value).toBe('新草稿');
+    reply({ status: 'completed', id: 'answer-3' });
+    await flush();
+    expect(input().value).toBe('');
+    expect(new Set(submitted.map(s => s.requestId)).size).toBe(3);
+  });
+
   it('filters activity by the exact card label across layouts, categories and earlier pages', async () => {
     vi.stubGlobal('document', new EventTarget());
     const snap = sampleBootstrap();

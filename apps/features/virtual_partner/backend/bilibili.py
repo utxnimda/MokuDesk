@@ -2,16 +2,11 @@
 from __future__ import annotations
 
 import http.client
-import ipaddress
 import json
-from queue import Empty, Queue
 import re
-import socket
-import ssl
-import threading
 import time
 
-from opendesk_worker.ai_http import _ResponseInput
+from . import transport
 
 
 _HOST = 'api.bilibili.com'
@@ -20,7 +15,6 @@ _VIDEO_URL = re.compile(r'(?ai:https://www\.bilibili\.com)/video/(' + _BV.patter
 _COUNT = 5
 _MAX_BYTES = 2 * 1024 * 1024
 _TIMEOUT = 5
-_DNS_SLOTS = threading.BoundedSemaphore(2)
 
 
 class BilibiliError(ValueError):
@@ -46,56 +40,14 @@ def target_bvid(value):
     raise BilibiliError('INVALID_TARGET', '请填写有效的 BV 号，或 https://www.bilibili.com/video/ 开头的视频链接。')
 
 
-def _remaining(deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError
-    return remaining
-
-
-def _public_addresses(deadline):
-    # System DNS has no per-query timeout. Bound both the wait and outstanding lookups.
-    if not _DNS_SLOTS.acquire(blocking=False):
-        raise BilibiliError('BILIBILI_DNS', 'B 站域名解析仍在等待，请稍后重试。')
-    result = Queue(maxsize=1)
-
-    def resolve():
-        try:
-            result.put(socket.getaddrinfo(_HOST, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP))
-        except OSError as error:
-            result.put(error)
-        finally:
-            _DNS_SLOTS.release()
-
-    threading.Thread(target=resolve, name='bilibili-dns', daemon=True).start()
+def _connect(deadline: float):
+    host = _HOST
     try:
-        addresses = result.get(timeout=_remaining(deadline))
-    except Empty:
-        raise TimeoutError from None
-    if isinstance(addresses, OSError):
-        raise addresses
-    if not addresses:
-        raise OSError('DNS returned no addresses')
-    for _, _, _, _, address in addresses:
-        ip = ipaddress.ip_address(address[0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise BilibiliError('BILIBILI_ADDRESS', 'B 站域名解析到了非公网地址，本次读取已停止。')
-    return addresses
-
-
-def _connect(deadline):
-    # Connect to the verified address directly; still verify TLS against Bilibili's hostname.
-    for family, socktype, protocol, _, address in _public_addresses(deadline):
-        with socket.socket(family, socktype, protocol) as raw:
-            raw.settimeout(_remaining(deadline))
-            try:
-                raw.connect(address)
-            except OSError as error:
-                last_error = error
-                continue
-            raw.settimeout(_remaining(deadline))
-            return ssl.create_default_context().wrap_socket(raw, server_hostname=_HOST)
-    raise last_error
+        return transport.connect(host, deadline)
+    except transport.DNSBusy:
+        raise BilibiliError('BILIBILI_DNS', 'B 站域名解析繁忙，请稍后重试。') from None
+    except transport.NonPublicAddress:
+        raise BilibiliError('BILIBILI_ADDRESS', 'B 站域名解析到了非公网地址，本次操作已中止。') from None
 
 
 def _read_body(response):
@@ -104,13 +56,13 @@ def _read_body(response):
     if (response.headers.get_content_type() != 'application/json'
             or response.getheader('Content-Encoding', 'identity').lower() != 'identity'):
         raise _invalid_metadata()
-    if response.length is not None and response.length > _MAX_BYTES:
-        raise BilibiliError('BILIBILI_LIMIT', 'B 站返回的资料超过读取上限。')
-    raw = response.read(_MAX_BYTES + 1)
-    if len(raw) > _MAX_BYTES:
-        raise BilibiliError('BILIBILI_LIMIT', 'B 站返回的资料超过读取上限。')
-    if response.length not in (None, 0):
-        raise _invalid_metadata()
+    try:
+        raw = transport.read_bounded(response, _MAX_BYTES)
+    except transport.ResponseLimit:
+        raise BilibiliError('BILIBILI_LIMIT', 'B 站返回内容超过安全读取上限。') from None
+    except transport.IncompleteBody:
+        raise BilibiliError('BILIBILI_FORMAT', 'B 站返回的数据不完整，请稍后重试。') from None
+    return raw
     return raw
 
 
@@ -118,22 +70,12 @@ def _request(path):
     deadline = time.monotonic() + _TIMEOUT
     try:
         with _connect(deadline) as sock:
-            connection = http.client.HTTPSConnection(_HOST)
-            connection.sock = sock
-            try:
-                sock.settimeout(_remaining(deadline))
-                connection.request('GET', path, headers={
-                    'Accept': 'application/json', 'User-Agent': 'MokuDesk-VirtualPartner',
-                    'Accept-Encoding': 'identity',
-                })
-                # Check the absolute deadline throughout headers, chunks and payload reads.
-                sock.setblocking(False)
-                with http.client.HTTPResponse(_ResponseInput(sock, lambda: _remaining(deadline)), method='GET') as response:
-                    response.begin()
-                    raw = _read_body(response)
-                _remaining(deadline)
-            finally:
-                connection.close()
+            headers = {
+                'Accept': 'application/json', 'User-Agent': 'MokuDesk-VirtualPartner',
+                'Accept-Encoding': 'identity',
+            }
+            with transport.request(sock, _HOST, deadline, 'GET', path, headers) as response:
+                raw = _read_body(response)
     except TimeoutError:
         raise BilibiliError('BILIBILI_TIMEOUT', '读取 B 站资料超时，请稍后重试。') from None
     except (OSError, http.client.HTTPException):

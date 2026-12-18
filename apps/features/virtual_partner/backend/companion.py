@@ -253,7 +253,7 @@ class CompanionBridge:
                 return {"enabled": False}
             self._reading_topic = topic_id if reading else None
             self._reading_until = monotonic() + 5
-            live = self.runtime.live_behavior()
+            live = self.runtime.scheduler.live_behavior()
             return {"enabled": True, "runId": live["runId"] if live else None,
                     **self.runtime.brain.desktop_presence(topic_id)}
 
@@ -279,15 +279,17 @@ class CompanionBridge:
             # Validate the topic and capture prior history before the first automatic run.
             if tick and not runtime.desktop_paused and now >= self._next_tick:
                 self._next_tick = now + 60
-                runtime.tick_behaviors(desktop=True)
+                runtime.scheduler.tick_behaviors(desktop=True)
             reply = None
             active = runtime.active_reply
             if active and active.topic_id == self._cache["topicId"]:
                 if active.status in ("running", "cancelling"):
                     reply = {"status": active.status, "text": active.text[:MAX_ANSWER]}
                 elif active.status == "failed":
-                    reply = {"status": "failed", "text": "", "error": "本轮回答未完成，请检查模型连接后重试。"}
-            return {**self._cache, "reply": reply, "live": _live(runtime.live_behavior()),
+                    error = ("本轮回答未能写入本地存储，请检查磁盘后重试。" if active.storage_failure
+                             else "本轮回答未完成，请检查模型连接后重试。")
+                    reply = {"status": "failed", "text": "", "error": error}
+            return {**self._cache, "reply": reply, "live": _live(runtime.scheduler.live_behavior()),
                     "readingTopicId": self._reading_topic if now < self._reading_until else None}
 
     def _require_enabled(self) -> None:
@@ -297,7 +299,7 @@ class CompanionBridge:
     def send(self, p: dict) -> dict:
         with self.runtime.lock:
             self._require_enabled()
-            return self.runtime.start_chat(
+            return self.runtime.chat.start_chat(
                 _key(p["topicId"]), _checked(p["text"], MAX_QUESTION, "消息"), _key(p["requestId"]),
                 focus_episode_id=_key(p["focusEpisodeId"]) if "focusEpisodeId" in p else None,
                 select_topic=False,
@@ -318,12 +320,12 @@ class CompanionBridge:
                 raise ProtocolError("INVALID_TARGET", "这条见闻已失效，请刷新后再试。")
         acfun = media["source"] == "acfun"
         if action == "open":
-            result = (self.runtime.acfun_open if acfun else self.runtime.bili_open)(episode_id)
+            result = (self.runtime.acfun_actions.acfun_open if acfun else self.runtime.bilibili_actions.bili_open)(episode_id)
             return {"opened": result["opened"]}
         if action == "cover":
             cover = episode["meta"].get("coverDataUrl") or ""
             if not cover:
-                result = (self.runtime.acfun_cover if acfun else self.runtime.bili_cover)(episode_id)
+                result = (self.runtime.acfun_actions.acfun_cover if acfun else self.runtime.bilibili_actions.bili_cover)(episode_id)
                 cover = result["coverDataUrl"]
                 media = _media(result["episode"]).get("media", media)
             if not isinstance(cover, str) or len(cover) > 246_000 or (
@@ -332,7 +334,7 @@ class CompanionBridge:
                 raise ProtocolError("INVALID_COVER", "封面格式无效，可直接打开原网页。")
             return {"coverDataUrl": cover, "duration": media["duration"], **_views(media.get("views"))}
         if action == "stream" and media["inline"]:
-            result = self.runtime.bili_stream(episode_id)
+            result = self.runtime.bilibili_actions.bili_stream(episode_id)
             return {"streamUrl": result["streamUrl"], "quality": result["quality"],
                     **_views(result.get("views"))}
         raise ProtocolError("INVALID_PARAMS", "此见闻不支持该操作。")
@@ -348,7 +350,7 @@ class CompanionBridge:
             for event in self.snapshot(params)["events"]:
                 if event.get("url") == url:
                     if event["source"] == "bilibili":
-                        return self.runtime.bili_open(event["episodeId"])
+                        return self.runtime.bilibili_actions.bili_open(event["episodeId"])
                     if event["source"] == "acfun":
-                        return self.runtime.acfun_open(event["episodeId"])
+                        return self.runtime.acfun_actions.acfun_open(event["episodeId"])
             raise ProtocolError("INVALID_TARGET", "请从最近见闻中选择可打开的原文。")

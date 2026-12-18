@@ -185,9 +185,9 @@ class AcfunTests(unittest.TestCase):
         self.addCleanup(service.close)
 
         with patch("apps.features.virtual_partner.backend.acfun_account._http_json", side_effect=fake_http), \
-             patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_page_cover_url", return_value=""), \
+             patch("apps.features.virtual_partner.backend.acfun_actions.fetch_acfun_page_cover_url", return_value=""), \
              patch("apps.features.virtual_partner.backend.acfun_account.time.sleep", return_value=None), \
-             patch("apps.features.virtual_partner.backend.runtime.random.random", return_value=0.8):
+             patch("apps.features.virtual_partner.backend.acfun_actions.random.random", return_value=0.8):
             self.account.save_cookie("acPasstoken=tok; auth_key=1001")
             service.acfun_auto_save({"autoBanana": True, "bananaCount": 2, "autoComment": True, "autoReply": True, "autoPost": True, "minScore": 4})
 
@@ -253,8 +253,8 @@ class AcfunTests(unittest.TestCase):
             meta={"platform": "acfun", "contentType": "article", "acId": 49088106, "coverDataUrl": ""},
         )
         fake_cover = "data:image/png;base64,iVBORw0KGgo="
-        with patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_page_cover_url", return_value="https://imgs.aixifan.com/sample_cover.png"), \
-             patch("apps.features.virtual_partner.backend.runtime.fetch_acfun_cover_data_url", return_value=fake_cover):
+        with patch("apps.features.virtual_partner.backend.acfun_actions.fetch_acfun_page_cover_url", return_value="https://imgs.aixifan.com/sample_cover.png"), \
+             patch("apps.features.virtual_partner.backend.acfun_actions.fetch_acfun_cover_data_url", return_value=fake_cover):
             res = service.bili_cover({"episodeId": ep["id"]})
         self.assertEqual(res["coverDataUrl"], fake_cover)
         self.assertEqual(brain.get_episode(ep["id"])["meta"]["coverDataUrl"], fake_cover)

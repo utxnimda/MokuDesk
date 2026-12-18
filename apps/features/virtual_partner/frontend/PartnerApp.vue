@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Brain, Columns2, LayoutPanelTop, MessageCircle, Settings2, Sparkles, Zap } from '@lucide/vue';
 import { errorMessage, type LimitedHost } from '../../../framework/module-sdk/src/index';
 import PartnerAvatar from './PartnerAvatar.vue';
@@ -105,6 +105,16 @@ const loadingEarlier = ref(false);
 const error = ref('');
 const failedAvatar = ref('');
 const chatRef = ref<InstanceType<typeof ChatWorkspace>>();
+// Keep drafts across topic and layout changes. Each edit makes a new revision,
+// even when the user retypes the same text while an acknowledgement is pending.
+const drafts = reactive(new Map<string, { text: string }>());
+const pendingSends = new Map<string, string>();
+const topicDraft = computed({
+  get: () => drafts.get(snapshot.value?.currentTopicId ?? '')?.text ?? '',
+  set(text: string) {
+    if (snapshot.value) drafts.set(snapshot.value.currentTopicId, { text });
+  },
+});
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let liveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -188,8 +198,9 @@ async function pollReply(replyId: string) {
       scheduleReplyPoll(replyId);
     } else {
       snapshot.value.activeReply = null;
-      if (res.status === 'failed' && res.error) error.value = res.error;
       await loadBootstrap(snapshot.value.currentTopicId);
+      if (!disposed && res.status === 'failed' && res.error && snapshot.value?.currentTopicId === res.topicId)
+        error.value = res.error;
     }
   } catch (cause) {
     if (!disposed) error.value = errorMessage(cause);
@@ -198,24 +209,28 @@ async function pollReply(replyId: string) {
 
 async function sendMessage(text: string) {
   if (!snapshot.value || chatBusy.value) return;
+  const topicId = snapshot.value.currentTopicId;
+  if (pendingSends.has(topicId)) return;
+  const draft = drafts.get(topicId);
+  const requestId = makeReqId();
+  pendingSends.set(topicId, requestId);
   error.value = '';
-  const params: Record<string, unknown> = {
-    topicId: snapshot.value.currentTopicId,
-    text,
-    requestId: makeReqId(),
-  };
+  const params: Record<string, unknown> = { topicId, text, requestId };
   if (focusEpisode.value) params.focusEpisodeId = focusEpisode.value.id;
   try {
     const res = await props.host.callWorker<{ id: string; status: string }>('partner.chat.send', params);
-    focusEpisode.value = null;
-    if (res.status === 'running') {
-      await loadBootstrap(snapshot.value.currentTopicId);
-      scheduleReplyPoll(res.id);
-    } else {
-      await loadBootstrap(snapshot.value.currentTopicId);
-    }
+    if (disposed || pendingSends.get(topicId) !== requestId) return;
+    if (!res?.id || !['running', 'existing', 'completed'].includes(res.status))
+      throw new Error('未收到有效的发送确认，请先核对会话记录。');
+    if (drafts.get(topicId) === draft) drafts.delete(topicId);
+    if (snapshot.value?.currentTopicId !== topicId) return;
+    if (focusEpisode.value?.id === params.focusEpisodeId) focusEpisode.value = null;
+    await loadBootstrap(topicId);
+    if (!disposed && snapshot.value?.currentTopicId === topicId && res.status === 'running') scheduleReplyPoll(res.id);
   } catch (cause) {
-    error.value = errorMessage(cause);
+    if (!disposed && snapshot.value?.currentTopicId === topicId) error.value = errorMessage(cause);
+  } finally {
+    if (pendingSends.get(topicId) === requestId) pendingSends.delete(topicId);
   }
 }
 
@@ -491,6 +506,7 @@ onBeforeUnmount(() => {
         <template v-if="activeTab === 'chat'">
           <ChatWorkspace
             ref="chatRef"
+            v-model:draft="topicDraft"
             :host="host"
             :identity="snapshot.identity"
             :fallback-avatar="fallback"
@@ -609,6 +625,7 @@ onBeforeUnmount(() => {
     <main v-else class="vp-companion-shell" aria-label="双栏陪伴工作台">
       <ChatWorkspace
         ref="chatRef"
+        v-model:draft="topicDraft"
         :host="host"
         :identity="snapshot.identity"
         :fallback-avatar="fallback"

@@ -4,14 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import ipaddress
 import re
-import socket
-import ssl
 import threading
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
+from . import transport
 
 
 _ALLOWED_CDN_SUFFIXES = (
@@ -25,6 +23,7 @@ _USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
 _TOKEN_RE = re.compile(r'^/stream/([0-9a-f]{32})\.mp4$')
 _TTL_SECONDS = 20 * 60
 _MAX_ENTRIES = 12
+_MAX_STREAM_BYTES = 2 * 1024 * 1024 * 1024
 
 
 @dataclass
@@ -39,6 +38,8 @@ def is_safe_media_url(url: str) -> bool:
         return False
     try:
         parsed = urlsplit(url)
+        if parsed.port == 0:
+            return False
     except ValueError:
         return False
     if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None:
@@ -47,31 +48,6 @@ def is_safe_media_url(url: str) -> bool:
     if any(host.endswith(suffix) for suffix in _ALLOWED_CDN_SUFFIXES):
         return True
     return False
-
-
-def _connect_public(parsed, timeout: float = 12.0):
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-    if not infos:
-        raise OSError('No DNS addresses')
-    for _, _, _, _, addr in infos:
-        ip = ipaddress.ip_address(addr[0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise OSError('Non-public CDN address rejected')
-    last_err: OSError | None = None
-    for family, socktype, proto, _, addr in infos:
-        raw = socket.socket(family, socktype, proto)
-        raw.settimeout(timeout)
-        try:
-            raw.connect(addr)
-            if parsed.scheme == 'https':
-                return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
-            return raw
-        except OSError as exc:
-            raw.close()
-            last_err = exc
-    raise last_err or OSError('Unable to connect to media CDN')
 
 
 class BilibiliMediaProxy:
@@ -83,12 +59,14 @@ class BilibiliMediaProxy:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._port: int = 0
+        self._stop = threading.Event()
 
     def _ensure_started(self) -> int:
         with self._lock:
             if self._server is not None:
                 return self._port
             proxy = self
+            stopped = self._stop = threading.Event()
 
             class Handler(BaseHTTPRequestHandler):
                 protocol_version = 'HTTP/1.1'
@@ -126,52 +104,51 @@ class BilibiliMediaProxy:
                     rng = self.headers.get('Range')
                     if rng and re.fullmatch(r'bytes=\d*-\d*', rng.strip()):
                         headers['Range'] = rng.strip()
-                    conn: http.client.HTTPConnection | None = None
+                    tls = parsed.scheme == 'https'
+                    deadline = time.monotonic() + 12
+                    stream_deadline = time.monotonic() + _TTL_SECONDS
+                    sent_headers = False
                     try:
-                        sock = _connect_public(parsed, timeout=12.0)
-                        conn = (http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection)(
-                            parsed.hostname, port=parsed.port
-                        )
-                        conn.sock = sock
-                        conn.request('HEAD' if head_only else 'GET', req_path, headers=headers)
-                        upstream = conn.getresponse()
-                        if upstream.status not in (200, 206):
+                        with transport.connect(parsed.hostname, deadline, tls=tls,
+                                               port=parsed.port or (443 if tls else 80)) as sock:
+                            with transport.request(
+                                sock, parsed.hostname, deadline, 'HEAD' if head_only else 'GET',
+                                req_path, headers, port=parsed.port, tls=tls,
+                                stream_deadline=stream_deadline, stopped=stopped,
+                            ) as upstream:
+                                if (upstream.status not in (200, 206)
+                                        or upstream.getheader('Content-Encoding', 'identity').lower() != 'identity'
+                                        or (upstream.length or 0) > _MAX_STREAM_BYTES):
+                                    raise OSError('Rejected media response')
+                                self.send_response(upstream.status)
+                                self.send_header('Content-Type', upstream.getheader('Content-Type') or 'video/mp4')
+                                self.send_header('Accept-Ranges', 'bytes')
+                                self.send_header('Cache-Control', 'no-store')
+                                if upstream.length is None:
+                                    self.close_connection = True
+                                    self.send_header('Connection', 'close')
+                                for hdr in ('Content-Length', 'Content-Range'):
+                                    val = upstream.getheader(hdr)
+                                    if val:
+                                        self.send_header(hdr, val)
+                                sent_headers = True
+                                self.end_headers()
+                                if not head_only:
+                                    budget = _MAX_STREAM_BYTES
+                                    while chunk := upstream.read(min(65536, budget + 1)):
+                                        budget -= len(chunk)
+                                        if budget < 0 or stopped.is_set():
+                                            raise OSError('Media relay interrupted')
+                                        self.connection.settimeout(min(12, transport.remaining(stream_deadline)))
+                                        self.wfile.write(chunk)
+                                    if upstream.length not in (None, 0):
+                                        raise transport.IncompleteBody
+                    except (OSError, http.client.HTTPException):
+                        self.close_connection = True
+                        if not sent_headers:
                             self.send_response(502)
                             self.send_header('Content-Length', '0')
                             self.end_headers()
-                            return
-                        self.send_response(upstream.status)
-                        self.send_header('Content-Type', upstream.getheader('Content-Type') or 'video/mp4')
-                        self.send_header('Accept-Ranges', 'bytes')
-                        self.send_header('Cache-Control', 'no-store')
-                        for hdr in ('Content-Length', 'Content-Range'):
-                            val = upstream.getheader(hdr)
-                            if val:
-                                self.send_header(hdr, val)
-                        self.end_headers()
-                        if head_only:
-                            return
-                        while True:
-                            chunk = upstream.read(65536)
-                            if not chunk:
-                                break
-                            try:
-                                self.wfile.write(chunk)
-                            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-                                break
-                    except OSError:
-                        try:
-                            self.send_response(502)
-                            self.send_header('Content-Length', '0')
-                            self.end_headers()
-                        except OSError:
-                            pass
-                    finally:
-                        if conn is not None:
-                            try:
-                                conn.close()
-                            except OSError:
-                                pass
 
             server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             server.daemon_threads = True
@@ -214,6 +191,7 @@ class BilibiliMediaProxy:
             thread = self._thread
             self._server = None
             self._thread = None
+            self._stop.set()
             self._entries.clear()
         if server is not None:
             try:

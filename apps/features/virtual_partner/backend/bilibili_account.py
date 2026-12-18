@@ -2,26 +2,23 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 import http.client
-import ipaddress
 import json
 import os
 from pathlib import Path
-from queue import Empty, Queue
 import re
-import socket
-import ssl
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import webbrowser
 
-from opendesk_worker.ai_http import _ResponseInput
 from opendesk_worker.ai_storage import MISSING, config_lock, read_json, write_json
 from opendesk_worker.secrets import SecretStoreError, WindowsSecretStore
 
-from . import bilibili, compliance
+from . import bilibili, compliance, transport
 
 
 _PASSPORT_HOST = 'passport.bilibili.com'
@@ -36,7 +33,6 @@ _MAX_COVER_BYTES = 180 * 1024
 _COVER_HOST_SUFFIX = '.hdslb.com'
 _CANONICAL_BILI_OPEN_RE = re.compile(r'^https://www\.bilibili\.com/(?:video/BV[1-9A-HJ-NP-Za-km-z]{10}/?|read/cv\d{1,12})$')
 _TIMEOUT = 10
-_DNS_SLOTS = threading.BoundedSemaphore(4)
 _USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
 
 _DEFAULT_META = {
@@ -55,6 +51,25 @@ _DEFAULT_META = {
     'replyQuota': 2,
     'minScore': 4,
 }
+
+
+@dataclass(frozen=True)
+class InboxSession:
+    mid: int
+    credential_ref: str = field(repr=False)
+    auto_reply: bool
+    quota: int
+
+    def matches(self, meta: dict) -> bool:
+        return self.mid == meta.get("mid") and self.credential_ref == meta.get("credentialRef")
+
+
+@dataclass(frozen=True)
+class InboxSubmission:
+    session: InboxSession
+    sent: int
+    reserve: Callable[[], bool]
+    record: Callable[[str, int | None], None]
 
 
 def format_duration(seconds: object) -> str:
@@ -87,57 +102,15 @@ class BilibiliAccountError(ValueError):
         self.code = code
 
 
-def _remaining(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError
-    return remaining
-
-
-def _public_addresses(host: str, deadline: float):
+def _connect(host: str, deadline: float):
     if host not in _ALLOWED_HOSTS:
         raise BilibiliAccountError('BILIBILI_HOST', '拒绝访问非 B 站官方域名。')
-    if not _DNS_SLOTS.acquire(blocking=False):
-        raise BilibiliAccountError('BILIBILI_DNS', 'B 站域名解析繁忙，请稍后重试。')
-    result: Queue = Queue(maxsize=1)
-
-    def resolve():
-        try:
-            result.put(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP))
-        except OSError as exc:
-            result.put(exc)
-        finally:
-            _DNS_SLOTS.release()
-
-    threading.Thread(target=resolve, name='bili-acct-dns', daemon=True).start()
     try:
-        addresses = result.get(timeout=_remaining(deadline))
-    except Empty:
-        raise TimeoutError from None
-    if isinstance(addresses, OSError):
-        raise addresses
-    if not addresses:
-        raise OSError('DNS returned no addresses')
-    for _, _, _, _, address in addresses:
-        ip = ipaddress.ip_address(address[0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise BilibiliAccountError('BILIBILI_ADDRESS', 'B 站域名解析到了非公网地址，本次操作已中止。')
-    return addresses
-
-
-def _connect(host: str, deadline: float):
-    last_error: OSError | None = None
-    for family, socktype, protocol, _, address in _public_addresses(host, deadline):
-        with socket.socket(family, socktype, protocol) as raw:
-            raw.settimeout(_remaining(deadline))
-            try:
-                raw.connect(address)
-            except OSError as exc:
-                last_error = exc
-                continue
-            raw.settimeout(_remaining(deadline))
-            return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
-    raise last_error or OSError('Unable to connect')
+        return transport.connect(host, deadline)
+    except transport.DNSBusy:
+        raise BilibiliAccountError('BILIBILI_DNS', 'B 站域名解析繁忙，请稍后重试。') from None
+    except transport.NonPublicAddress:
+        raise BilibiliAccountError('BILIBILI_ADDRESS', 'B 站域名解析到了非公网地址，本次操作已中止。') from None
 
 
 def _read_json_response(response: http.client.HTTPResponse) -> tuple[dict, list[str]]:
@@ -146,13 +119,12 @@ def _read_json_response(response: http.client.HTTPResponse) -> tuple[dict, list[
     if (response.headers.get_content_type() != 'application/json'
             or response.getheader('Content-Encoding', 'identity').lower() != 'identity'):
         raise BilibiliAccountError('BILIBILI_FORMAT', 'B 站返回的数据格式异常，请稍后重试。')
-    if response.length is not None and response.length > _MAX_BYTES:
-        raise BilibiliAccountError('BILIBILI_LIMIT', 'B 站返回内容超过安全读取上限。')
-    raw = response.read(_MAX_BYTES + 1)
-    if len(raw) > _MAX_BYTES:
-        raise BilibiliAccountError('BILIBILI_LIMIT', 'B 站返回内容超过安全读取上限。')
-    if response.length not in (None, 0):
-        raise BilibiliAccountError('BILIBILI_FORMAT', 'B 站返回的数据不完整，请稍后重试。')
+    try:
+        raw = transport.read_bounded(response, _MAX_BYTES)
+    except transport.ResponseLimit:
+        raise BilibiliAccountError('BILIBILI_LIMIT', 'B 站返回内容超过安全读取上限。') from None
+    except transport.IncompleteBody:
+        raise BilibiliAccountError('BILIBILI_FORMAT', 'B 站返回的数据不完整，请稍后重试。') from None
     set_cookies = response.headers.get_all('Set-Cookie') or []
     try:
         parsed = json.loads(raw.decode('utf-8'))
@@ -193,19 +165,8 @@ def _http_json(
         headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8'
     try:
         with _connect(host, deadline) as sock:
-            conn = http.client.HTTPSConnection(host)
-            conn.sock = sock
-            try:
-                sock.settimeout(_remaining(deadline))
-                conn.request(method, path, body=body, headers=headers)
-                sock.setblocking(False)
-                with http.client.HTTPResponse(_ResponseInput(sock, lambda: _remaining(deadline)), method=method) as resp:
-                    resp.begin()
-                    parsed, set_cookies = _read_json_response(resp)
-                _remaining(deadline)
-                return parsed, set_cookies
-            finally:
-                conn.close()
+            with transport.request(sock, host, deadline, method, path, headers, body=body) as resp:
+                return _read_json_response(resp)
     except TimeoutError:
         raise BilibiliAccountError('BILIBILI_TIMEOUT', '请求 B 站超时，请检查网络后重试。') from None
     except (OSError, http.client.HTTPException):
@@ -312,50 +273,24 @@ def fetch_cover_data_url(pic_url: object) -> str:
         path += '@480w_270h_1c.webp'
     deadline = time.monotonic() + 6.0
     try:
-        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-        if not infos:
+        if parsed.port == 0:
             return ''
-        for _, _, _, _, addr in infos:
-            ip = ipaddress.ip_address(addr[0])
-            if not ip.is_global or ip.is_multicast or ip.is_reserved:
-                return ''
-        sock = None
-        for family, socktype, protocol, _, addr in infos:
-            raw_sock = socket.socket(family, socktype, protocol)
-            raw_sock.settimeout(_remaining(deadline))
-            try:
-                raw_sock.connect(addr)
-                sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host)
-                break
-            except OSError:
-                raw_sock.close()
-        if sock is None:
+        headers = {
+            'User-Agent': _USER_AGENT,
+            'Referer': 'https://www.bilibili.com/',
+            'Accept': 'image/webp,image/jpeg,image/png,*/*;q=0.5',
+            'Accept-Encoding': 'identity',
+        }
+        with transport.connect(host, deadline, port=parsed.port or 443) as sock:
+            with transport.request(sock, host, deadline, 'GET', path, headers, port=parsed.port) as resp:
+                if resp.status != 200 or resp.getheader('Content-Encoding', 'identity').lower() != 'identity':
+                    return ''
+                data = transport.read_bounded(resp, _MAX_COVER_BYTES)
+        mime = _detect_image_mime(data)
+        if not mime:
             return ''
-        with sock:
-            conn = http.client.HTTPSConnection(host, port=parsed.port)
-            conn.sock = sock
-            try:
-                conn.request('GET', path, headers={
-                    'User-Agent': _USER_AGENT,
-                    'Referer': 'https://www.bilibili.com/',
-                    'Accept': 'image/webp,image/jpeg,image/png,*/*;q=0.5',
-                    'Accept-Encoding': 'identity',
-                })
-                resp = conn.getresponse()
-                if resp.status != 200:
-                    return ''
-                if resp.length is not None and resp.length > _MAX_COVER_BYTES:
-                    return ''
-                data = resp.read(_MAX_COVER_BYTES + 1)
-                if not data or len(data) > _MAX_COVER_BYTES:
-                    return ''
-                mime = _detect_image_mime(data)
-                if not mime:
-                    return ''
-                return f'data:{mime};base64,' + base64.b64encode(data).decode('ascii')
-            finally:
-                conn.close()
-    except (OSError, http.client.HTTPException, TimeoutError):
+        return f'data:{mime};base64,' + base64.b64encode(data).decode('ascii')
+    except (OSError, http.client.HTTPException, ValueError):
         return ''
 
 
@@ -475,10 +410,15 @@ class BilibiliAccount:
             if not refresh or not meta.get('credentialRef') or not self._vault.has(meta['credentialRef']):
                 return self._public_from(meta)
             cookies = self._read_cookies(meta)
+            ref = meta['credentialRef']
         mid, uname = self._fetch_nav(cookies)
         folders = self._fetch_fav_folders(cookies, mid)
         with config_lock(self._lock):
             meta = self._read_meta()
+            if meta.get('credentialRef') != ref:
+                return self._public_from(meta)
+            if meta.get('mid') != mid:
+                meta['autoInboxReply'] = False
             meta['mid'] = mid
             meta['uname'] = uname
             meta['favFolders'] = folders
@@ -625,6 +565,8 @@ class BilibiliAccount:
             except (SecretStoreError, OSError):
                 raise BilibiliAccountError('BILIBILI_KEY_UNAVAILABLE', 'Windows 无法加密保存 B 站凭据，请检查凭据环境。') from None
             meta['credentialRef'] = new_ref
+            if meta.get('mid') != mid:
+                meta['autoInboxReply'] = False
             meta['mid'] = mid
             meta['uname'] = uname
             meta['favFolders'] = folders
@@ -912,9 +854,20 @@ class BilibiliAccount:
             return {'favorited': favorited, 'folderTitle': '专栏收藏', 'already': False, 'verified': True}
         raise _map_bili_error(res['code'], '专栏收藏' if favorited else '取消专栏收藏')
 
-    def fetch_inbox(self, *, limit: int = 10) -> list[dict]:
+    def inbox_session(self) -> InboxSession | None:
+        with config_lock(self._lock):
+            meta = self._read_meta()
+            view = self._public_from(meta)
+            if not view["loggedIn"]:
+                return None
+            return InboxSession(view["mid"], meta["credentialRef"], meta["autoInboxReply"] is True,
+                                view["autoActions"]["replyQuota"])
+
+    def fetch_inbox(self, *, limit: int = 10, session: InboxSession | None = None) -> list[dict]:
         """Fetch recent Bilibili 'reply me' and '@ me' inbox items for safe reply consideration."""
         cookies, meta = self._require_cookies()
+        if session is not None and not session.matches(meta):
+            raise BilibiliAccountError("BILIBILI_ACCOUNT_CHANGED", "B 站账号已更换，请重新检查消息。")
         own_mid = meta.get('mid')
         cap = max(2, min(int(limit), 20))
         collected: list[dict] = []
@@ -1367,6 +1320,7 @@ class BilibiliAccount:
         enforce_compliance: bool = True,
         verify: bool = True,
         verify_delay: float = 1.6,
+        inbox: InboxSubmission | None = None,
     ) -> dict:
         clean_bv = bilibili.target_bvid(bvid) if bvid else None
         if not isinstance(message, str):
@@ -1382,7 +1336,7 @@ class BilibiliAccount:
             raise BilibiliAccountError('INVALID_PARAMS', '回复目标楼层编号无效。')
         if parent is not None and (type(parent) is not int or parent <= 0):
             raise BilibiliAccountError('INVALID_PARAMS', '回复目标评论编号无效。')
-        cookies, _ = self._require_cookies()
+        cookies, credential_meta = self._require_cookies()
         if type(aid) is int and aid > 0:
             target_oid = aid
         elif clean_bv:
@@ -1403,6 +1357,18 @@ class BilibiliAccount:
         if effective_root is not None:
             form['root'] = effective_root
             form['parent'] = parent if parent is not None else effective_root
+        if inbox is not None:
+            # Credential lookup may itself involve I/O. Recheck both the exact cookies'
+            # binding and current consent at admission, without locking across the network.
+            with config_lock(self._lock):
+                current = self._read_meta()
+                if (not inbox.session.matches(credential_meta) or not inbox.session.matches(current)
+                        or not self._vault.has(inbox.session.credential_ref)):
+                    raise BilibiliAccountError("BILIBILI_ACCOUNT_CHANGED", "账号已切换或退出，未发送回复。")
+                if (not inbox.session.auto_reply or current.get("autoInboxReply") is not True
+                        or inbox.sent >= min(inbox.session.quota, int(current["replyQuota"]))
+                        or not inbox.reserve()):
+                    raise BilibiliAccountError("BILIBILI_INBOX_STOPPED", "授权、额度或任务状态已变化，未发送回复。")
         res, _ = _http_json(
             _API_HOST,
             'POST',
@@ -1412,14 +1378,20 @@ class BilibiliAccount:
             referer=referer,
         )
         if res['code'] != 0:
+            if inbox is not None:
+                inbox.record("not_sent", None)
             raise _map_bili_error(res['code'], '回复评论' if effective_root else '发表评论')
         data = res.get('data') if isinstance(res.get('data'), dict) else {}
         rpid = data.get('rpid') if type(data.get('rpid')) is int else None
+        if inbox is not None:
+            inbox.record("accepted", rpid)
         verification = None
         if verify:
             if verify_delay > 0:
                 time.sleep(min(verify_delay, 2.0))
             verification = self.verify_comment(clean_bv, target_oid, rpid, reply_type=reply_type, root=effective_root, cookies=cookies)
+            if inbox is not None and verification.get("status") in ("public", "self_only", "submitted"):
+                inbox.record("confirmed", rpid)
         return {
             'aid': target_oid,
             'rpid': rpid,

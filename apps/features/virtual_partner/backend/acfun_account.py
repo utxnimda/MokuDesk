@@ -4,26 +4,20 @@ from __future__ import annotations
 import base64
 from http.cookies import SimpleCookie
 import http.client
-import ipaddress
 import json
 import os
 from pathlib import Path
-from queue import Empty, Queue
 import random
 import re
-import socket
-import ssl
-import threading
 import time
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 import webbrowser
 
-from opendesk_worker.ai_http import _ResponseInput
 from opendesk_worker.ai_storage import MISSING, config_lock, read_json, write_json
 from opendesk_worker.secrets import SecretStoreError, WindowsSecretStore
 
-from . import compliance
+from . import compliance, transport
 
 
 _WWW_HOST = 'www.acfun.cn'
@@ -39,7 +33,6 @@ _TOKEN_RE = re.compile(r'^[A-Za-z0-9._~+/-]{8,512}={0,2}$')
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_COVER_BYTES = 180 * 1024
 _TIMEOUT = 10
-_DNS_SLOTS = threading.BoundedSemaphore(4)
 _USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
 
 _APP_DEVICE = {
@@ -117,57 +110,15 @@ def _clean_text(value: object, limit: int) -> str:
     return text[:limit]
 
 
-def _remaining(deadline: float) -> float:
-    rem = deadline - time.monotonic()
-    if rem <= 0:
-        raise TimeoutError
-    return rem
-
-
-def _public_addresses(host: str, deadline: float):
+def _connect(host: str, deadline: float):
     if host not in _ALLOWED_HOSTS:
         raise AcfunAccountError('ACFUN_HOST', '拒绝访问非 AcFun 官方域名。')
-    if not _DNS_SLOTS.acquire(blocking=False):
-        raise AcfunAccountError('ACFUN_DNS', 'AcFun 域名解析繁忙，请稍后重试。')
-    result: Queue = Queue(maxsize=1)
-
-    def resolve():
-        try:
-            result.put(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP))
-        except OSError as exc:
-            result.put(exc)
-        finally:
-            _DNS_SLOTS.release()
-
-    threading.Thread(target=resolve, name='acfun-dns', daemon=True).start()
     try:
-        addresses = result.get(timeout=_remaining(deadline))
-    except Empty:
-        raise TimeoutError from None
-    if isinstance(addresses, OSError):
-        raise addresses
-    if not addresses:
-        raise OSError('DNS returned no addresses')
-    for _, _, _, _, addr in addresses:
-        ip = ipaddress.ip_address(addr[0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise AcfunAccountError('ACFUN_ADDRESS', 'AcFun 域名解析到了非公网地址，本次操作已中止。')
-    return addresses
-
-
-def _connect(host: str, deadline: float):
-    last_err: OSError | None = None
-    for family, socktype, protocol, _, addr in _public_addresses(host, deadline):
-        with socket.socket(family, socktype, protocol) as raw:
-            raw.settimeout(_remaining(deadline))
-            try:
-                raw.connect(addr)
-            except OSError as exc:
-                last_err = exc
-                continue
-            raw.settimeout(_remaining(deadline))
-            return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
-    raise last_err or OSError('Unable to connect to AcFun')
+        return transport.connect(host, deadline)
+    except transport.DNSBusy:
+        raise AcfunAccountError('ACFUN_DNS', 'AcFun 域名解析繁忙，请稍后重试。') from None
+    except transport.NonPublicAddress:
+        raise AcfunAccountError('ACFUN_ADDRESS', 'AcFun 域名解析到了非公网地址，本次操作已中止。') from None
 
 
 def _read_json_response(response: http.client.HTTPResponse) -> tuple[dict, list[str]]:
@@ -175,11 +126,12 @@ def _read_json_response(response: http.client.HTTPResponse) -> tuple[dict, list[
         raise AcfunAccountError('ACFUN_HTTP', f'AcFun 返回 HTTP {response.status}，请稍后重试。')
     if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
         raise AcfunAccountError('ACFUN_FORMAT', 'AcFun 返回了不支持的压缩响应。')
-    if response.length is not None and response.length > _MAX_BYTES:
-        raise AcfunAccountError('ACFUN_LIMIT', 'AcFun 返回内容超过安全读取上限。')
-    raw = response.read(_MAX_BYTES + 1)
-    if len(raw) > _MAX_BYTES:
-        raise AcfunAccountError('ACFUN_LIMIT', 'AcFun 返回内容超过安全读取上限。')
+    try:
+        raw = transport.read_bounded(response, _MAX_BYTES)
+    except transport.ResponseLimit:
+        raise AcfunAccountError('ACFUN_LIMIT', 'AcFun 返回内容超过安全读取上限。') from None
+    except transport.IncompleteBody:
+        raise AcfunAccountError('ACFUN_FORMAT', 'AcFun 返回的数据不完整，请稍后重试。') from None
     set_cookies = response.headers.get_all('Set-Cookie') or []
     try:
         parsed = json.loads(raw.decode('utf-8'))
@@ -224,19 +176,8 @@ def _http_json(
         headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'
     try:
         with _connect(host, deadline) as sock:
-            conn = http.client.HTTPSConnection(host)
-            conn.sock = sock
-            try:
-                sock.settimeout(_remaining(deadline))
-                conn.request(method, path, body=body, headers=headers)
-                sock.setblocking(False)
-                with http.client.HTTPResponse(_ResponseInput(sock, lambda: _remaining(deadline)), method=method) as resp:
-                    resp.begin()
-                    parsed, set_cookies = _read_json_response(resp)
-                _remaining(deadline)
-                return parsed, set_cookies
-            finally:
-                conn.close()
+            with transport.request(sock, host, deadline, method, path, headers, body=body) as resp:
+                return _read_json_response(resp)
     except TimeoutError:
         raise AcfunAccountError('ACFUN_TIMEOUT', '请求 AcFun 超时，请稍后重试。') from None
     except (OSError, http.client.HTTPException):
@@ -306,7 +247,7 @@ def _acfun_cover_candidates(url: str, host: str) -> list[str]:
     return [url]
 
 
-def _download_acfun_cover_once(url: str) -> str:
+def _download_acfun_cover_once(url: str, deadline: float) -> str:
     try:
         parsed = urlsplit(url)
     except ValueError:
@@ -315,52 +256,25 @@ def _download_acfun_cover_once(url: str) -> str:
     if not host or not any(host.endswith(suf) for suf in _COVER_HOST_SUFFIXES) or parsed.username is not None:
         return ''
     path = (parsed.path or '/') + (f'?{parsed.query}' if parsed.query else '')
-    deadline = time.monotonic() + 6.0
     try:
-        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-        if not infos:
+        if parsed.port == 0:
             return ''
-        for _, _, _, _, addr in infos:
-            ip = ipaddress.ip_address(addr[0])
-            if not ip.is_global or ip.is_multicast or ip.is_reserved:
-                return ''
-        sock = None
-        for family, socktype, protocol, _, addr in infos:
-            raw_sock = socket.socket(family, socktype, protocol)
-            raw_sock.settimeout(_remaining(deadline))
-            try:
-                raw_sock.connect(addr)
-                sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host)
-                break
-            except OSError:
-                raw_sock.close()
-        if sock is None:
+        headers = {
+            'User-Agent': _USER_AGENT,
+            'Referer': 'https://www.acfun.cn/',
+            'Accept': 'image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5',
+            'Accept-Encoding': 'identity',
+        }
+        with transport.connect(host, deadline, port=parsed.port or 443) as sock:
+            with transport.request(sock, host, deadline, 'GET', path, headers, port=parsed.port) as resp:
+                if resp.status != 200 or resp.getheader('Content-Encoding', 'identity').lower() != 'identity':
+                    return ''
+                data = transport.read_bounded(resp, _MAX_COVER_BYTES)
+        mime = _detect_image_mime(data)
+        if not mime:
             return ''
-        with sock:
-            conn = http.client.HTTPSConnection(host, port=parsed.port)
-            conn.sock = sock
-            try:
-                conn.request('GET', path, headers={
-                    'User-Agent': _USER_AGENT,
-                    'Referer': 'https://www.acfun.cn/',
-                    'Accept': 'image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5',
-                    'Accept-Encoding': 'identity',
-                })
-                resp = conn.getresponse()
-                if resp.status != 200:
-                    return ''
-                if resp.length is not None and resp.length > _MAX_COVER_BYTES:
-                    return ''
-                data = resp.read(_MAX_COVER_BYTES + 1)
-                if not data or len(data) > _MAX_COVER_BYTES:
-                    return ''
-                mime = _detect_image_mime(data)
-                if not mime:
-                    return ''
-                return f'data:{mime};base64,' + base64.b64encode(data).decode('ascii')
-            finally:
-                conn.close()
-    except (OSError, http.client.HTTPException, TimeoutError):
+        return f'data:{mime};base64,' + base64.b64encode(data).decode('ascii')
+    except (OSError, http.client.HTTPException, ValueError):
         return ''
 
 
@@ -381,8 +295,9 @@ def fetch_acfun_cover_data_url(pic_url: object) -> str:
         return ''
     if not host or not any(host.endswith(suf) for suf in _COVER_HOST_SUFFIXES):
         return ''
+    deadline = time.monotonic() + 6.0
     for candidate in _acfun_cover_candidates(url, host):
-        data_url = _download_acfun_cover_once(candidate)
+        data_url = _download_acfun_cover_once(candidate, deadline)
         if data_url:
             return data_url
     return ''
@@ -397,20 +312,15 @@ def fetch_acfun_page_cover_url(ac_id: int, content_type: str = 'video') -> str:
     deadline = time.monotonic() + 8.0
     try:
         with _connect(_WWW_HOST, deadline) as sock:
-            conn = http.client.HTTPSConnection(_WWW_HOST)
-            conn.sock = sock
-            try:
-                conn.request('GET', path, headers={
-                    'User-Agent': _USER_AGENT,
-                    'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-                    'Accept-Encoding': 'identity',
-                })
-                resp = conn.getresponse()
-                if resp.status != 200:
+            headers = {
+                'User-Agent': _USER_AGENT,
+                'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                'Accept-Encoding': 'identity',
+            }
+            with transport.request(sock, _WWW_HOST, deadline, 'GET', path, headers) as resp:
+                if resp.status != 200 or resp.getheader('Content-Encoding', 'identity').lower() != 'identity':
                     return ''
-                raw = resp.read(512 * 1024)
-            finally:
-                conn.close()
+                raw = transport.read_bounded(resp, 512 * 1024)
         html = raw.decode('utf-8', 'ignore')
         fallback_generic = ''
         for pattern in (
