@@ -90,5 +90,8 @@ flowchart TB
   - 通过 `LimitedHost.surface` 仅允许已认证主页面申请独立透明辅助窗，借用主页面同一 Worker。
 - **独立顶层应用窗口（`standalone`）**
   - `hostApi: 2` Web App 插件可声明包内有界 `standalone` 入口，交出数据锁后独立运行，退出宿主后仍保持存活。
+- **可选手机远程访问（`remote_access` / `remote_gateway` / `remote_tunnel`）**
+  - 默认关闭（零端口监听），配置保存于 `config/framework/remote-access.json`。开启后支持三种通道：**一键托管官方 `cloudflared` 出站 HTTP/2 隧道**（Windows Job Object 回收进程树，SHA-256 验签按需下载）、**局域网直连**与 **Tailscale Serve**。
+  - 所有 AI 密钥、本地代理与业务数据始终保留在桌面主机；仅向已配对设备（120 秒一次性二维码 + `HttpOnly` Cookie + 随时一键撤销）开放声明了 `manifest.mobile.supported: true` 且经桌面端勾选的插件，借用同一受管 Worker（`remote_leases` 多视图租约），Web App 独立隧道经 30 秒一次性票据安全跳转。
 - **进程回收边界**
   - 宿主仅管理并回收自己启动的子进程树（Windows Job Object），绝不按进程名误杀外部应用。

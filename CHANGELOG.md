@@ -2,6 +2,13 @@
 
 <!-- Generated from config/version.json by scripts/version.mjs. Do not edit directly. -->
 
+## 1.9.0 — 2026-12-18
+
+新增可选的跨平台手机远程访问（iOS / Android PWA）：支持一键 Cloudflare 出站隧道、局域网直连与 Tailscale HTTPS，内置扫码配对、多视图 Worker 租约及按模块显式开放机制。
+
+- **桌面工作台 0.2.0**（调整，`core.workbench`）：新增默认关闭的远程网关（支持一键托管官方 cloudflared 出站 HTTP/2 隧道、局域网直连与 Tailscale Serve 三模式）、120 秒一次性配对二维码、跨子域 30 秒一次性跳转票据、已配对设备一键撤销、桌面「设置 → 手机远程」面板及内置 4-Tab 五配色跨平台 Mobile Shell PWA。
+- **页签包与版本管理 0.5.0**（调整，`core.module-packages`）：模块包 manifest.json 新增可选 mobile 显式声明与白名单方法校验，构建器支持专用手机入口多入口打包，SDK 暴露只读 viewport 视口信息，ModuleManager 新增多视图 remote\_leases 租约。
+
 ## 1.8.1 — 2026-12-18
 
 加固三层宿主通信、包安装与回退事务、跨页签授权撤权及 Windows NSIS 安装/升级/卸载归属保护与中断恢复。

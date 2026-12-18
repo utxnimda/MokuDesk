@@ -119,3 +119,22 @@ worker/_internal/...
 只有主窗可调用 `smart_request`。其他窗口仅通过 `smart_surface` 读取各自的展示数据和发送白名单内的意图。菜单操作额外核验当前代次。小窗无包令牌、Worker 通用调用或文件访问权限。
 
 宿主 1.4.0 的头像气泡使用 `quickSend` 转交输入。桌宠仅提交当前话题、请求标识、文本和可选的提醒标识。宿主校验可见性、锁屏状态、字段和文本长度，主窗根据快照解析原话题或见闻后调用现有 `companion.send`。桌宠收到的摘要至多含一条回答和六条动态，隐藏预览时不下发消息或动态正文。
+
+## 6. 可选手机远程访问契约（`manifest.mobile`）
+
+未声明 `mobile` 或 `supported: false` 的包默认不对手机远程网关暴露。需要支持手机端的插件可在 `manifest.json` 中显式声明：
+
+```json
+{
+  "mobile": {
+    "supported": true,
+    "mode": "dedicated",
+    "entry": "frontend/mobile.html",
+    "methods": ["demo.hello"]
+  }
+}
+```
+
+- `mode` 仅允许 `dedicated`（独立手机入口，须提供 `frontend/*.html` 并由构建器多入口打包）、`responsive`（复用主页面）或 `webapp-proxy`（仅限 `hostApi: 2` 且 `webApp: true` 的外部 Web 应用）。
+- `methods` 必须是 `manifest.methods` 的去重子集，禁止 `runtime.*`、`module.*` 或保留方法；远程网关在执行边界强制复核设备会话、用户逐模块勾选授权与该方法白名单。
+- 手机壳通过 `nimdadesk:connect` 下发只读 `viewport: { formFactor: "mobile" }`，插件可经 `bridge.host.viewport` 感知运行形态。
