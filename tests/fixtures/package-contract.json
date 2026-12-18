@@ -19,7 +19,16 @@
     {"patch":{"methods":["Demo.Case"]},"pack":false,"importable":true},
     {"patch":{"methods":["module.private"]},"pack":false,"importable":false},
     {"patch":{"methods":["runtime.private"]},"pack":false,"importable":false},
-    {"patch":{"methods":["demo.run","demo.run"]},"pack":false,"importable":false}
+    {"patch":{"methods":["demo.run","demo.run"]},"pack":false,"importable":false},
+    {"patch":{"mobile":{"supported":true,"mode":"dedicated","entry":"frontend/mobile.html","methods":["demo.run"]}},"pack":true,"importable":true},
+    {"patch":{"mobile":{"supported":true,"mode":"responsive","methods":["demo.run"]}},"pack":true,"importable":true},
+    {"patch":{"hostApi":2,"webApp":true,"mobile":{"supported":true,"mode":"webapp-proxy","methods":["demo.run"]}},"pack":true,"importable":true},
+    {"patch":{"mobile":{"supported":false,"mode":"responsive","methods":[]}},"pack":true,"importable":true},
+    {"patch":{"mobile":{"supported":true,"mode":"dedicated","methods":["demo.run"]}},"pack":false,"importable":false},
+    {"patch":{"mobile":{"supported":true,"mode":"dedicated","entry":"../mobile.html","methods":["demo.run"]}},"pack":false,"importable":false},
+    {"patch":{"mobile":{"supported":true,"mode":"webapp-proxy","methods":["demo.run"]}},"pack":false,"importable":false},
+    {"patch":{"mobile":{"supported":true,"mode":"responsive","methods":["demo.undeclared"]}},"pack":false,"importable":false},
+    {"patch":{"mobile":{"supported":true,"mode":"native","methods":["demo.run"]}},"pack":false,"importable":false}
   ],
   "versions": [
     {"version":"1.0.0","channel":"stable","accepted":true},

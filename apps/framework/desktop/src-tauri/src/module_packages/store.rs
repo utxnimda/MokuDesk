@@ -40,9 +40,83 @@ pub struct Manifest {
     pub worker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standalone: Option<StandaloneEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile: Option<MobileManifest>,
     pub methods: Vec<String>,
     pub data_schema: u32,
     pub source: Source,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MobileMode {
+    Dedicated,
+    Responsive,
+    WebappProxy,
+}
+
+/// Optional mobile remote-access contract. Omitted means desktop-only (fail-closed).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MobileManifest {
+    pub supported: bool,
+    pub mode: MobileMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<String>,
+}
+
+impl MobileManifest {
+    pub fn validate(&self, web_app: bool, declared_methods: &HashSet<&String>) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        for method in &self.methods {
+            if !declared_methods.contains(method) || !seen.insert(method) {
+                return Err(
+                    "PACKAGE_MOBILE_INVALID: mobile methods must be a unique subset of manifest.methods"
+                        .into(),
+                );
+            }
+        }
+        if let Some(entry) = &self.entry {
+            safe_relative(entry)?;
+            if !entry.starts_with("frontend/") || !entry.ends_with(".html") {
+                return Err(
+                    "PACKAGE_MOBILE_INVALID: mobile entry must be an HTML file under frontend/"
+                        .into(),
+                );
+            }
+        }
+        if self.supported {
+            match self.mode {
+                MobileMode::Dedicated => {
+                    if self.entry.is_none() {
+                        return Err("PACKAGE_MOBILE_INVALID: dedicated mode requires mobile.entry".into());
+                    }
+                    if web_app {
+                        return Err("PACKAGE_MOBILE_INVALID: webApp modules must use webapp-proxy mode".into());
+                    }
+                }
+                MobileMode::Responsive => {
+                    if self.entry.is_some() {
+                        return Err("PACKAGE_MOBILE_INVALID: only dedicated mode may declare mobile.entry".into());
+                    }
+                    if web_app {
+                        return Err("PACKAGE_MOBILE_INVALID: webApp modules must use webapp-proxy mode".into());
+                    }
+                }
+                MobileMode::WebappProxy => {
+                    if !web_app {
+                        return Err("PACKAGE_MOBILE_INVALID: webapp-proxy mode requires hostApi=2 and webApp=true".into());
+                    }
+                    if self.entry.is_some() {
+                        return Err("PACKAGE_MOBILE_INVALID: webapp-proxy mode must not declare mobile.entry".into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A package-owned desktop entry. Callers cannot supply executable paths or arguments.
@@ -284,6 +358,9 @@ impl Manifest {
                 );
             }
         }
+        if let Some(mobile) = &self.mobile {
+            mobile.validate(self.web_app, &names)?;
+        }
         if let Some(commit) = &self.source.commit {
             if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err("PACKAGE_SOURCE_INVALID: commit must be a full Git hash".into());
@@ -418,6 +495,10 @@ pub fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 }
 
 impl Store {
+    pub fn version_dir(&self, id: &str, version: &str, digest: &str) -> PathBuf {
+        self.root.join("store").join(id).join(version).join(digest)
+    }
+
     fn load_registry(data_root: PathBuf) -> Result<Self, String> {
         let root = data_root.join("module-packages");
         let state_path = root.join("registry.json");
@@ -942,7 +1023,18 @@ fn inspect_archive(path: &Path) -> Result<(Manifest, BTreeMap<String, String>), 
             .worker
             .as_ref()
             .is_some_and(|entry| !files.contains_key(entry))
-        || manifest.standalone.as_ref().is_some_and(|entry| !files.contains_key(&entry.entry))
+        || manifest
+            .standalone
+            .as_ref()
+            .is_some_and(|entry| !files.contains_key(&entry.entry))
+        || manifest.mobile.as_ref().is_some_and(|mobile| {
+            mobile.supported
+                && mobile.mode == MobileMode::Dedicated
+                && mobile
+                    .entry
+                    .as_ref()
+                    .is_some_and(|entry| !files.contains_key(entry))
+        })
     {
         return Err("PACKAGE_ENTRY_MISSING".into());
     }

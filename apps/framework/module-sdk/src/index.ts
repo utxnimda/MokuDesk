@@ -44,10 +44,16 @@ export interface ModuleIdentity {
   digest: string;
   generation: string;
 }
+export type HostFormFactor = 'desktop' | 'mobile';
+export interface HostViewport {
+  readonly formFactor: HostFormFactor;
+}
 export interface LimitedHost {
   readonly available: boolean;
   /** Live host appearance snapshot, transparent backdrop negotiation, and change subscription. */
   readonly appearance?: HostAppearanceClient;
+  /** Read-only form factor reported by the current host shell (defaults to desktop). */
+  readonly viewport?: HostViewport;
   /** Undefined on older hosts; context is null in the owning main view. */
   readonly surface?: ModuleSurfaceClient;
   /** Optional display state only. It never grants or revokes worker capabilities. */
@@ -69,6 +75,7 @@ export interface ConnectMessage {
   frosted?: unknown;
   stageVisual?: unknown;
   hostBackdrop?: unknown;
+  viewport?: unknown;
   moduleSurface?: unknown;
   moduleTools?: unknown;
   moduleToolsV2?: unknown;
@@ -169,6 +176,7 @@ export function createModuleBridge(options: { visibility?: boolean; petPortraits
   let port: MessagePort | null = null;
   let sequence = 0;
   let surface: ModuleSurfaceClient | undefined;
+  let viewport: HostViewport = Object.freeze({ formFactor: 'desktop' });
   let resolveReady!: (identity: ModuleIdentity) => void;
   let rejectReady!: (reason: Error) => void;
   const pending = new Map<string, { resolve(value: unknown): void; reject(reason: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -270,6 +278,12 @@ export function createModuleBridge(options: { visibility?: boolean; petPortraits
       };
     }
     const identity = event.data.identity;
+    if (isRecord(event.data.viewport) && (event.data.viewport.formFactor === 'mobile' || event.data.viewport.formFactor === 'desktop')) {
+      viewport = Object.freeze({ formFactor: event.data.viewport.formFactor });
+      if (viewport.formFactor === 'mobile') {
+        document.documentElement.dataset.formFactor = 'mobile';
+      }
+    }
     applyHostAppearance(event.data);
     if (isRecord(event.data.moduleSurface) && (event.data.moduleSurface.context === null || isSurfaceContext(event.data.moduleSurface.context))) {
       const context = event.data.moduleSurface.context as ModuleSurfaceContext | null;
@@ -367,6 +381,7 @@ export function createModuleBridge(options: { visibility?: boolean; petPortraits
   const host: LimitedHost = {
     get available() { return active && accepted && port !== null; },
     get appearance() { return appearanceClient; },
+    get viewport() { return viewport; },
     get surface() { return surface; },
     get visibility() { return visibility; },
     get tools() { return tools; },

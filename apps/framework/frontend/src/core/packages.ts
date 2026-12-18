@@ -1,3 +1,9 @@
+export interface PackageMobileContract {
+  supported: boolean;
+  mode: 'dedicated' | 'responsive' | 'webapp-proxy';
+  entry?: string;
+  methods?: string[];
+}
 export interface PackageVersion {
   version: string;
   digest: string;
@@ -5,6 +11,7 @@ export interface PackageVersion {
   originSourceId?: string | null;
   compatible: boolean;
   webApp?: boolean;
+  mobile?: PackageMobileContract | null;
   error: string | null;
   sourceCommit?: string | null;
   sourceRepository?: string | null;

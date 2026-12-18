@@ -24,7 +24,12 @@ function underRoot(...parts) {
 const windowsDevice = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 export function validateManifest(manifest, { allowIncompatibleFixture = false } = {}) {
-  const keys = ['schemaVersion', 'id', 'label', 'version', 'hostApi', 'target', 'frontend', 'worker', 'methods', 'dataSchema', 'source', ...(Object.hasOwn(manifest ?? {}, 'webApp') ? ['webApp'] : []), ...(Object.hasOwn(manifest ?? {}, 'standalone') ? ['standalone'] : [])].sort();
+  const keys = [
+    'schemaVersion', 'id', 'label', 'version', 'hostApi', 'target', 'frontend', 'worker', 'methods', 'dataSchema', 'source',
+    ...(Object.hasOwn(manifest ?? {}, 'webApp') ? ['webApp'] : []),
+    ...(Object.hasOwn(manifest ?? {}, 'standalone') ? ['standalone'] : []),
+    ...(Object.hasOwn(manifest ?? {}, 'mobile') ? ['mobile'] : []),
+  ].sort();
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) || Object.keys(manifest).sort().join('|') !== keys.join('|')) throw new Error('Unexpected module manifest fields.');
   if (manifest.schemaVersion !== 1 || typeof manifest.id !== 'string' || manifest.id.length > 64
     || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(manifest.id) || windowsDevice.test(manifest.id)
@@ -43,6 +48,30 @@ export function validateManifest(manifest, { allowIncompatibleFixture = false } 
       || entry.entry.length > 240 || entry.entry.split('/').some((s) => windowsDevice.test(s.split('.')[0])) || !Array.isArray(entry.args) || entry.args.length > 16
       || entry.args.some(arg => typeof arg !== 'string' || Buffer.byteLength(arg) > 2048 || /[\u0000-\u001f]/.test(arg))) {
       throw new Error('Invalid package standalone entry.');
+    }
+  }
+  if (Object.hasOwn(manifest, 'mobile')) {
+    const mobile = manifest.mobile;
+    const allowedMobileKeys = ['supported', 'mode', ...(Object.hasOwn(mobile ?? {}, 'entry') ? ['entry'] : []), ...(Object.hasOwn(mobile ?? {}, 'methods') ? ['methods'] : [])].sort();
+    if (!mobile || typeof mobile !== 'object' || Array.isArray(mobile) || Object.keys(mobile).sort().join('|') !== allowedMobileKeys.join('|')
+      || typeof mobile.supported !== 'boolean' || !['dedicated', 'responsive', 'webapp-proxy'].includes(mobile.mode)) {
+      throw new Error('Invalid package mobile contract.');
+    }
+    const mobileMethods = mobile.methods ?? [];
+    if (!Array.isArray(mobileMethods) || new Set(mobileMethods).size !== mobileMethods.length
+      || mobileMethods.some((m) => typeof m !== 'string' || !manifest.methods.includes(m))) {
+      throw new Error('Mobile methods must be a unique subset of manifest.methods.');
+    }
+    if (mobile.entry !== undefined && (typeof mobile.entry !== 'string'
+      || !/^frontend\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.html$/.test(mobile.entry)
+      || mobile.entry.length > 240 || mobile.entry.split('/').some((s) => windowsDevice.test(s.split('.')[0])))) {
+      throw new Error('Mobile entry must be an HTML file under frontend/.');
+    }
+    if (mobile.supported) {
+      if (mobile.mode === 'dedicated' && !mobile.entry) throw new Error('Dedicated mobile mode requires a frontend/*.html entry.');
+      if (mobile.mode !== 'dedicated' && mobile.entry !== undefined) throw new Error('Only dedicated mobile mode may declare a separate entry.');
+      if (mobile.mode === 'webapp-proxy' && manifest.webApp !== true) throw new Error('webapp-proxy mobile mode requires hostApi 2 and webApp true.');
+      if (mobile.mode !== 'webapp-proxy' && manifest.webApp === true) throw new Error('WebApp modules must use webapp-proxy mobile mode.');
     }
   }
   const source = manifest.source;
@@ -211,13 +240,18 @@ async function buildPackage(sourceId, destination, override = {}) {
   }
   const frontend = underRoot('dist/module-build', manifest.id, manifest.version, 'frontend');
   if (!existsSync(join(source, 'frontend/index.html'))) throw new Error('Module frontend entry is missing: ' + manifest.id);
+  const mobileEntry = manifest.mobile?.supported && manifest.mobile.mode === 'dedicated' ? manifest.mobile.entry : null;
+  if (mobileEntry && !existsSync(join(source, mobileEntry))) throw new Error('Module dedicated mobile entry is missing: ' + mobileEntry);
   const { build } = await import('vite');
   const { default: vue } = await import('@vitejs/plugin-vue');
+  const rollupInput = mobileEntry
+    ? { main: join(source, 'frontend/index.html'), mobile: join(source, mobileEntry) }
+    : undefined;
   await build({
     configFile: false, root: join(source, 'frontend'), base: './', plugins: [vue()], envDir: false,
     resolve: { alias: { '@opendesk/module-sdk': underRoot('apps/framework/module-sdk/src/index.ts') } },
     define: { __MODULE_ID__: JSON.stringify(manifest.id), __MODULE_VERSION__: JSON.stringify(manifest.version), __MODULE_MARKER__: JSON.stringify(marker) },
-    build: { outDir: frontend, emptyOutDir: true, target: 'es2022', sourcemap: false },
+    build: { outDir: frontend, emptyOutDir: true, target: 'es2022', sourcemap: false, ...(rollupInput ? { rollupOptions: { input: rollupInput } } : {}) },
   });
   // Keep paths short enough for Windows DLL-copy APIs even in a long staging root.
   const temporary = underRoot('.cache/mp', randomUUID().replaceAll('-', '').slice(0, 12));
