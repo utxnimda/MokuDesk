@@ -3,10 +3,12 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+mod bundled;
 
 pub const HOST_API: u32 = 2;
 pub(super) const MAX_ZIP: u64 = 128 * 1024 * 1024;
@@ -14,7 +16,7 @@ const MAX_FILE: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL: u64 = 512 * 1024 * 1024;
 const MAX_FILES: usize = 4096;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Source {
     pub commit: Option<String>,
@@ -23,7 +25,7 @@ pub struct Source {
     pub repository: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
     pub schema_version: u32,
@@ -44,7 +46,7 @@ pub struct Manifest {
 }
 
 /// A package-owned desktop entry. Callers cannot supply executable paths or arguments.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StandaloneEntry {
     pub entry: String,
@@ -87,7 +89,7 @@ pub struct Selection {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Receipt {
     pub id: String,
@@ -101,12 +103,24 @@ pub struct Receipt {
     pub created_at: u64,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InstallIntent {
+    receipt: Receipt,
+    target: String,
+    source: String,
+    origin_source_id: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct State {
     pub schema_version: u32,
     pub versions: Vec<Installed>,
     pub selections: BTreeMap<String, Selection>,
+    // Older registries record user selections, but contain no proof of a successful UI handshake.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed: BTreeMap<String, Selection>,
     pub data_schemas: BTreeMap<String, u32>,
     pub imports: Vec<Receipt>,
 }
@@ -116,6 +130,7 @@ impl Default for State {
             schema_version: 1,
             versions: Vec::new(),
             selections: BTreeMap::new(),
+            confirmed: BTreeMap::new(),
             data_schemas: BTreeMap::new(),
             imports: Vec::new(),
         }
@@ -128,23 +143,6 @@ pub struct Store {
     pub state: State,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BundledCatalog {
-    schema_version: u32,
-    host_version: String,
-    modules: Vec<BundledEntry>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BundledEntry {
-    id: String,
-    version: String,
-    file: String,
-    sha256: String,
-    default_enabled: bool,
-}
-
 pub fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 80
@@ -155,7 +153,7 @@ pub fn valid_id(value: &str) -> bool {
         && !value.ends_with('.')
         && safe_relative(value).is_ok()
 }
-fn valid_version(value: &str) -> bool {
+pub(super) fn valid_version(value: &str) -> bool {
     let parts: Vec<_> = value.split('.').collect();
     parts.len() == 3
         && parts.iter().all(|part| {
@@ -339,8 +337,6 @@ fn package_io(stage: &str, path: &Path, error: &std::io::Error) -> String {
 }
 
 fn publish_staging(store_root: &Path, staging: &Path, destination: &Path) -> Result<(), String> {
-    // The only retried operation is this same-store directory rename. Never
-    // change ACLs, overwrite a destination, re-extract, or retry arbitrary I/O.
     let root = store_root
         .canonicalize()
         .map_err(|e| package_io("publish.resolve_store", store_root, &e))?;
@@ -364,23 +360,46 @@ fn publish_staging(store_root: &Path, staging: &Path, destination: &Path) -> Res
             .file_name()
             .ok_or("PACKAGE_PUBLISH_PATH_INVALID")?,
     );
+    match publish_directory(&source, &target)? {
+        Publication::Published => Ok(()),
+        Publication::Existing => Err(format!(
+            "PACKAGE_STORE_CONFLICT: refusing to overwrite existing destination '{}'",
+            target.display()
+        )),
+    }
+}
+
+pub(super) enum Publication {
+    Published,
+    Existing,
+}
+
+// Callers validate both paths and own the staging directory. Retry only this rename
+// while Windows holds a transient lock. Never change permissions or overwrite a target.
+pub(super) fn publish_directory(source: &Path, target: &Path) -> Result<Publication, String> {
+    publish_directory_using(source, target, |from, to| fs::rename(from, to))
+}
+
+fn publish_directory_using(
+    source: &Path,
+    target: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<Publication, String> {
     let started = std::time::Instant::now();
-    let budget = std::time::Duration::from_secs(2);
+    let budget = std::time::Duration::from_secs(5);
     let mut attempts = 0u32;
     loop {
-        match fs::symlink_metadata(&target) {
-            Ok(_) => {
-                return Err(format!(
-                    "PACKAGE_STORE_CONFLICT: refusing to overwrite existing destination '{}'",
-                    target.display()
-                ))
-            }
+        match fs::symlink_metadata(target) {
+            Ok(_) => return Ok(Publication::Existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(package_io("publish.check_destination", &target, &error)),
+            Err(error) => return Err(package_io("publish.check_destination", target, &error)),
         }
         attempts += 1;
-        match fs::rename(&source, &target) {
-            Ok(()) => return Ok(()),
+        match rename(source, target) {
+            Ok(()) => return Ok(Publication::Published),
+            // A competing publisher may win after the preflight. The caller must
+            // reject an installation conflict or verify the entire existing cache.
+            Err(_) if fs::symlink_metadata(target).is_ok() => return Ok(Publication::Existing),
             Err(error) => {
                 let elapsed = started.elapsed();
                 let transient = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33));
@@ -395,50 +414,11 @@ fn publish_staging(store_root: &Path, staging: &Path, destination: &Path) -> Res
 }
 
 pub fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let parent = path.parent().ok_or("Invalid state path")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let temporary = parent.join(format!(".state-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|e| e.to_string())?;
-        file.write_all(&bytes).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-            };
-            let from: Vec<u16> = temporary.as_os_str().encode_wide().chain(Some(0)).collect();
-            let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-            if unsafe {
-                MoveFileExW(
-                    from.as_ptr(),
-                    to.as_ptr(),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-                )
-            } == 0
-            {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-        }
-        #[cfg(not(windows))]
-        fs::rename(&temporary, path).map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    crate::atomic_file::write_json(path, value, ".state")
 }
 
 impl Store {
-    pub fn new(data_root: PathBuf, bundled_root: &Path) -> Result<Self, String> {
+    fn load_registry(data_root: PathBuf) -> Result<Self, String> {
         let root = data_root.join("module-packages");
         let state_path = root.join("registry.json");
         let state: State = if state_path.exists() {
@@ -455,9 +435,7 @@ impl Store {
         };
         store.validate_state()?;
         fs::create_dir_all(store.root.join("imports")).map_err(|e| e.to_string())?;
-        if bundled_root.join("app-manifest.json").exists() {
-            store.install_bundled(bundled_root)?;
-        }
+        store.recover_imports()?;
         Ok(store)
     }
     fn validate_state(&self) -> Result<(), String> {
@@ -488,6 +466,11 @@ impl Store {
                 return Err(
                     "MODULE_CONFIG_INVALID: selected version and data schema differ".into(),
                 );
+            }
+        }
+        for (id, entry) in &self.state.confirmed {
+            if !valid_id(id) || !valid_version(&entry.version) || !valid_digest(&entry.digest) {
+                return Err("MODULE_CONFIG_INVALID: invalid confirmed identity".into());
             }
         }
         for (id, schema) in &self.state.data_schemas {
@@ -554,6 +537,115 @@ impl Store {
             .map_err(|e| format!("MODULE_FILES_MISSING: {e}"))?;
         verify_root_files(installed, &root)
     }
+    /// Only a durable intent can authorize completion of an interrupted publication.
+    /// An unrecognized directory never becomes installed just because its name looks valid.
+    fn recover_imports(&mut self) -> Result<(), String> {
+        let pending = self.root.join("pending");
+        if !pending.try_exists().map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        if is_link(&fs::symlink_metadata(&pending).map_err(|e| e.to_string())?) {
+            return Err("PACKAGE_RECOVERY_CONFLICT: redirected intent directory".into());
+        }
+        for item in fs::read_dir(&pending).map_err(|e| e.to_string())? {
+            let path = item.map_err(|e| e.to_string())?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                if let Err(error) = self.recover_import(&path) {
+                    // Keep ambiguous evidence for inspection. One damaged import must not
+                    // prevent the rest of the workbench from starting.
+                    eprintln!("PACKAGE_RECOVERY_CONFLICT: {}: {error}", path.display());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn recover_import(&mut self, path: &Path) -> Result<(), String> {
+        let ordinary = |path: &Path| -> Result<(), String> {
+            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            if is_link(&meta) { return Err("redirected recovery path".into()); }
+            Ok(())
+        };
+        ordinary(path)?;
+        let intent: InstallIntent = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let receipt = intent.receipt;
+        let id = &receipt.id;
+        if uuid::Uuid::parse_str(id).is_err() || path.file_stem() != Some(id.as_ref())
+            || receipt.status != "installed" || receipt.error.is_some()
+            || !matches!(intent.source.as_str(), "imported" | "bundled")
+        {
+            return Err("invalid install intent".into());
+        }
+        let imports = self.root.join("imports");
+        let receipt_dir = imports.join(id);
+        let original = receipt_dir.join("original.ndpkg");
+        let receipt_path = receipt_dir.join("receipt.json");
+        for file in [&imports, &receipt_dir, &original] { ordinary(file)?; }
+        if original != Path::new(&receipt.stored_path) || fs::metadata(&original).map_err(|e| e.to_string())?.len() > MAX_ZIP {
+            return Err("invalid retained package".into());
+        }
+        let digest = sha256_file(&original)?;
+        if receipt.digest.as_ref() != Some(&digest) { return Err("retained digest mismatch".into()); }
+        let (manifest, files) = inspect_archive(&original)?;
+        manifest.validate()?;
+        let target = format!("store/{}/{}/{}", manifest.id, manifest.version, digest);
+        if receipt.module_id.as_ref() != Some(&manifest.id) || receipt.version.as_ref() != Some(&manifest.version)
+            || intent.target != target
+        {
+            return Err("retained identity mismatch".into());
+        }
+        let installed = Installed { manifest, digest, source: intent.source, origin_source_id: intent.origin_source_id, files };
+        let staging = self.root.join("staging").join(id);
+        let published = self.path(&installed).try_exists().map_err(|e| e.to_string())?;
+        let has_receipt = receipt_path.try_exists().map_err(|e| e.to_string())?;
+        if has_receipt {
+            ordinary(&receipt_path)?;
+            let saved: Receipt = serde_json::from_slice(&fs::read(&receipt_path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            if saved != receipt { return Err("receipt mismatch".into()); }
+        }
+        if !published && !has_receipt {
+            // Interrupted extraction. Do not publish or activate a partially extracted package.
+            if staging.try_exists().map_err(|e| e.to_string())? {
+                ordinary(&self.root.join("staging"))?;
+                ordinary(&staging)?;
+                fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
+            }
+        } else {
+            if staging.try_exists().map_err(|e| e.to_string())? {
+                return Err("ambiguous publication".into());
+            }
+            ordinary(&self.root.join("store"))?;
+            self.verify_files(&installed)?;
+            let target_path = self.path(&installed);
+            let parent = target_path.parent().ok_or("missing install parent")?;
+            for item in fs::read_dir(parent).map_err(|e| e.to_string())? {
+                if item.map_err(|e| e.to_string())?.path() != target_path {
+                    return Err("conflicting version content preserved".into());
+                }
+            }
+            let mut next = self.state.clone();
+            if let Some(old) = next.versions.iter().find(|v| v.manifest.id == installed.manifest.id
+                && v.manifest.version == installed.manifest.version)
+            {
+                if old.digest != installed.digest || old.files != installed.files {
+                    return Err("registered content mismatch".into());
+                }
+            } else {
+                next.versions.push(installed);
+            }
+            if let Some(old) = next.imports.iter().find(|r| r.id == *id) {
+                if old != &receipt { return Err("registered receipt mismatch".into()); }
+            } else {
+                if !has_receipt { atomic_json(&receipt_path, &receipt)?; }
+                next.imports.push(receipt);
+                self.commit(next)?;
+            }
+        }
+        fs::remove_file(path).map_err(|e| e.to_string())
+    }
+
     pub fn import_package(
         &mut self,
         path: &Path,
@@ -574,6 +666,7 @@ impl Store {
         if !local_absolute_file(path) || !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
             return Err("PACKAGE_SOURCE_INVALID: select a local package file".into());
         }
+        self.recover_imports()?;
         let id = uuid::Uuid::new_v4().to_string();
         let receipt_root = self.root.join("imports").join(&id);
         fs::create_dir_all(&receipt_root)
@@ -605,6 +698,8 @@ impl Store {
                 .unwrap_or_default()
                 .as_millis() as u64,
         };
+        let intent_path = self.root.join("pending").join(format!("{}.json", receipt.id));
+        let mut intent_saved = false;
         let result = (|| {
             let digest = sha256_file(&original)?;
             receipt.digest = Some(digest.clone());
@@ -651,16 +746,39 @@ impl Store {
             };
             let destination = self.path(&installed);
             let staging = self.root.join("staging").join(&receipt.id);
-            fs::create_dir_all(&staging)
-                .map_err(|e| package_io("extract.create_staging", &staging, &e))?;
-            extract_archive(&original, &staging)?;
-            if destination.exists() {
+            if destination.try_exists().map_err(|e| e.to_string())? {
                 return Err("PACKAGE_STORE_CONFLICT: unindexed directory preserved".into());
             }
             let parent = destination.parent().ok_or("Invalid package store path")?;
             fs::create_dir_all(parent)
                 .map_err(|e| package_io("publish.create_parent", parent, &e))?;
-            publish_staging(&self.root, &staging, &destination)?;
+            // A retained directory with a different digest still occupies this ID/version.
+            if fs::read_dir(parent).map_err(|e| e.to_string())?.next().is_some() {
+                return Err("PACKAGE_STORE_CONFLICT: unindexed version content preserved".into());
+            }
+            fs::create_dir_all(self.root.join("staging")).map_err(|e| e.to_string())?;
+            fs::create_dir(&staging)
+                .map_err(|e| package_io("extract.create_staging", &staging, &e))?;
+            let intent = InstallIntent {
+                receipt: Receipt { status: "installed".into(), ..receipt.clone() },
+                target: format!("store/{}/{}/{}", installed.manifest.id, installed.manifest.version, installed.digest),
+                source: installed.source.clone(),
+                origin_source_id: installed.origin_source_id.clone(),
+            };
+            let publication = (|| {
+                atomic_json(&intent_path, &intent)?;
+                intent_saved = true;
+                extract_archive(&original, &staging)?;
+                publish_staging(&self.root, &staging, &destination)
+            })();
+            if let Err(error) = publication {
+                if intent_saved {
+                    fs::remove_file(&intent_path).map_err(|e| format!("{error}; intent cleanup failed: {e}"))?;
+                    intent_saved = false;
+                }
+                fs::remove_dir_all(&staging).map_err(|e| format!("{error}; staging cleanup failed: {e}"))?;
+                return Err(error);
+            }
             receipt.status = "installed".into();
             Ok(Some(installed))
         })();
@@ -673,62 +791,12 @@ impl Store {
         atomic_json(&receipt_root.join("receipt.json"), &receipt)?;
         next.imports.push(receipt.clone());
         self.commit(next)?;
+        if intent_saved {
+            if let Err(error) = fs::remove_file(intent_path) {
+                eprintln!("PACKAGE_INTENT_CLEANUP_FAILED: {error}");
+            }
+        }
         Ok(receipt)
-    }
-    fn install_bundled(&mut self, root: &Path) -> Result<(), String> {
-        let catalog: BundledCatalog = serde_json::from_slice(
-            &fs::read(root.join("app-manifest.json")).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("BUNDLED_CATALOG_INVALID: {e}"))?;
-        if catalog.schema_version != 1 || !valid_version(&catalog.host_version) {
-            return Err("BUNDLED_CATALOG_INVALID".into());
-        }
-        let mut seen = HashSet::new();
-        for entry in catalog.modules {
-            if !valid_id(&entry.id)
-                || !valid_version(&entry.version)
-                || !valid_digest(&entry.sha256)
-                || !seen.insert(entry.id.clone())
-            {
-                return Err("BUNDLED_CATALOG_INVALID: invalid or duplicate entry".into());
-            }
-            let path = root.join(safe_relative(&entry.file)?);
-            if self
-                .lookup(&entry.id, &entry.version, &entry.sha256)
-                .is_err()
-            {
-                let receipt = self.import_package(&path, "bundled", Some(&entry.sha256))?;
-                if receipt.status == "rejected" {
-                    return Err(format!(
-                        "BUNDLED_PACKAGE_REJECTED: {}",
-                        receipt.error.unwrap_or_default()
-                    ));
-                }
-                if receipt.module_id.as_deref() != Some(&entry.id)
-                    || receipt.version.as_deref() != Some(&entry.version)
-                {
-                    return Err("BUNDLED_CATALOG_IDENTITY_MISMATCH".into());
-                }
-            }
-            // A newer host never overwrites an existing pin or disabled selection.
-            if !self.state.selections.contains_key(&entry.id) {
-                let installed = self.lookup(&entry.id, &entry.version, &entry.sha256)?;
-                self.check_schema(&installed)?;
-                let mut next = self.state.clone();
-                next.data_schemas
-                    .insert(entry.id.clone(), installed.manifest.data_schema);
-                next.selections.insert(
-                    entry.id,
-                    Selection {
-                        version: entry.version,
-                        digest: entry.sha256,
-                        enabled: entry.default_enabled,
-                    },
-                );
-                self.commit(next)?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -917,9 +985,162 @@ fn extract_archive(path: &Path, staging: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod bundled_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
+    #[test]
+    fn settings_and_registry_replace_preserve_existing_content_and_clean_up_on_error() {
+        let root = std::env::temp_dir().join(format!("atomic-{}", uuid::Uuid::new_v4()));
+        let dest = root.join("state.json");
+        let value = serde_json::json!({"label": "中文", "version": 1});
+        let writers: [fn(&Path, &serde_json::Value) -> Result<(), String>; 2] =
+            [crate::settings::write_config, atomic_json];
+        for write in writers {
+            write(&dest, &serde_json::json!({})).unwrap();
+            write(&dest, &value).unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), serde_json::to_vec_pretty(&value).unwrap());
+            fs::remove_file(&dest).unwrap();
+            fs::create_dir(&dest).unwrap();
+            fs::write(dest.join("keep"), b"before").unwrap();
+            assert!(write(&dest, &value).is_err());
+            assert_eq!(fs::read(dest.join("keep")).unwrap(), b"before");
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+            fs::remove_dir_all(&dest).unwrap();
+        }
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn stage_b_shared_module_contract() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../tests/fixtures/package-contract.json"
+        )).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let mut raw = fixture["manifest"].clone();
+            raw.as_object_mut().unwrap().extend(case["patch"].as_object().unwrap().clone());
+            let accepted = serde_json::from_value::<Manifest>(raw).is_ok_and(|m| m.validate().is_ok());
+            assert_eq!(case["importable"], accepted, "{case}");
+        }
+        for case in fixture["versions"].as_array().unwrap() {
+            let version = case["version"].as_str().unwrap();
+            assert_eq!(case["accepted"], valid_version(version));
+            assert_eq!(case["accepted"], super::super::scanner::semver_key(version).is_some(), "{case}");
+        }
+        let settings = crate::settings::Settings::default();
+        let mut defaults = serde_json::to_value(settings).unwrap();
+        for (field, cases) in [("theme", "themes"), ("uiStyle", "styles"), ("stageVisual", "visuals")] {
+            assert!(fixture[cases].as_array().unwrap().contains(&defaults[field]));
+            for value in fixture[cases].as_array().unwrap() {
+                defaults[field] = value.clone();
+                let parsed: crate::settings::Settings = serde_json::from_value(defaults.clone()).unwrap();
+                assert_eq!(serde_json::to_value(parsed).unwrap()[field], *value);
+            }
+        }
+    }
+
+    #[test]
+    fn stage_b_uncommitted_publication_recovers_once_and_refuses_tampering() {
+        for failure in ["no-receipt", "no-registry", "modified", "invalid-receipt", "bad-original"] {
+            let root = temporary();
+            let data = root.join("data");
+            let mut store = Store::new(data.clone(), &root).unwrap();
+            let pkg = package(&root, "demo.ndpkg", "1.1.0", 1, "updated");
+            let digest = sha256_file(&pkg).unwrap();
+            let target = store.root.join("store/demo/1.1.0").join(&digest);
+            let registry = store.root.join("registry.json");
+            // Force the final registry replace to fail after the verified directory is visible.
+            fs::create_dir(&registry).unwrap();
+            assert!(store.import_package(&pkg, "imported", None).is_err());
+            assert!(target.is_dir());
+            fs::remove_dir(registry).unwrap();
+            let receipt = fs::read_dir(store.root.join("imports")).unwrap().next().unwrap().unwrap().path();
+            match failure {
+                "no-receipt" => fs::remove_file(receipt.join("receipt.json")).unwrap(),
+                "modified" => fs::write(target.join("frontend/index.html"), "edited").unwrap(),
+                "invalid-receipt" => fs::write(receipt.join("receipt.json"), "{}").unwrap(),
+                "bad-original" => fs::write(receipt.join("original.ndpkg"), "bad").unwrap(),
+                _ => {}
+            }
+            let mut reopened = Store::new(data.clone(), &root).unwrap();
+            if matches!(failure, "no-receipt" | "no-registry") {
+                assert_eq!(reopened.state.versions.len(), 1, "{failure}");
+                assert_eq!(reopened.state.imports.len(), 1);
+                assert_eq!(reopened.import_package(&pkg, "imported", None).unwrap().status, "duplicate");
+                assert_eq!(Store::new(data, &root).unwrap().state.versions.len(), 1);
+            } else {
+                assert!(reopened.state.versions.is_empty());
+                assert_eq!(reopened.import_package(&pkg, "imported", None).unwrap().status, "rejected");
+                assert!(target.is_dir());
+            }
+            assert!(reopened.state.selections.is_empty());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn stage_b_partial_extraction_cleanup_and_retry_preserve_the_selected_version() {
+        let root = temporary();
+        let data = root.join("data");
+        let mut store = Store::new(data.clone(), &root).unwrap();
+        let good = package(&root, "a.ndpkg", "1.0.0", 1, "good");
+        let existing = store.import_package(&good, "imported", None).unwrap();
+        let mut next = store.state.clone();
+        next.selections.insert("demo".into(), Selection {
+            version: "1.0.0".into(), digest: existing.digest.unwrap(), enabled: false,
+        });
+        next.data_schemas.insert("demo".into(), 1);
+        store.commit(next).unwrap();
+        let registry = store.root.join("registry.json");
+        let original = fs::read(&registry).unwrap();
+        fs::remove_file(&registry).unwrap();
+        fs::create_dir(&registry).unwrap();
+        let update = package(&root, "b.ndpkg", "1.1.0", 1, "updated");
+        assert!(store.import_package(&update, "imported", None).is_err());
+        fs::remove_dir(&registry).unwrap();
+        fs::write(&registry, original).unwrap();
+        // Restore the on-disk state just before the atomic publish, with partial extraction.
+        let intent_path = fs::read_dir(store.root.join("pending")).unwrap().next().unwrap().unwrap().path();
+        let intent: InstallIntent = serde_json::from_slice(&fs::read(&intent_path).unwrap()).unwrap();
+        let partial = store.root.join("staging").join(&intent.receipt.id);
+        let unrelated = store.root.join("staging/keep.tmp");
+        fs::write(&unrelated, "unrelated").unwrap();
+        fs::remove_file(store.root.join("imports").join(&intent.receipt.id).join("receipt.json")).unwrap();
+        fs::rename(store.root.join(intent.target), &partial).unwrap();
+        fs::write(partial.join("frontend/index.html"), "partial").unwrap();
+        let mut recovered = Store::new(data, &root).unwrap();
+        assert!(!partial.exists());
+        assert!(!intent_path.exists());
+        assert!(unrelated.exists());
+        assert_eq!(recovered.state.versions.len(), 1);
+        assert_eq!(recovered.import_package(&update, "imported", None).unwrap().status, "installed");
+        assert_eq!(recovered.state.versions.len(), 2);
+        assert_eq!(recovered.state.selections["demo"].version, "1.0.0");
+        assert!(!recovered.state.selections["demo"].enabled);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage_b_unknown_directory_preserved_without_staging_leaks() {
+        let root = temporary();
+        let mut store = Store::new(root.join("data"), &root).unwrap();
+        let pkg = package(&root, "demo.ndpkg", "1.0.0", 1, "ok");
+        let target = store.root.join("store/demo/1.0.0").join(sha256_file(&pkg).unwrap());
+        fs::create_dir_all(&target).unwrap();
+        let marker = target.join("keep");
+        fs::write(&marker, "user file").unwrap();
+        let receipt = store.import_package(&pkg, "imported", None).unwrap();
+        assert_eq!(receipt.status, "rejected");
+        assert!(!store.root.join("staging").join(receipt.id).exists());
+        let changed = package(&root, "changed.ndpkg", "1.0.0", 1, "different digest");
+        assert_eq!(store.import_package(&changed, "imported", None).unwrap().status, "rejected");
+        assert!(store.state.versions.is_empty());
+        assert_eq!(fs::read_to_string(marker).unwrap(), "user file");
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn standalone_entry_is_a_bounded_package_executable() {
         let valid = StandaloneEntry { entry: "worker/module-worker.exe".into(), args: vec!["--standalone".into()] };
@@ -1095,12 +1316,12 @@ mod tests {
         let root = temporary();
         let bundled = root.join("bundled");
         fs::create_dir_all(&bundled).unwrap();
-        let initial = package(&bundled, "demo.ndpkg", "1.0.3", 1, "first");
+        let initial = package(&bundled, "demo-1.0.3.ndpkg", "1.0.3", 1, "first");
         let write_catalog = |version: &str, path: &Path| {
-            atomic_json(&bundled.join("app-manifest.json"), &serde_json::json!({"schemaVersion":1,"hostVersion":"0.3.0","modules":[{"id":"demo","version":version,"file":"demo.ndpkg","sha256":sha256_file(path).unwrap(),"defaultEnabled":true}]})).unwrap();
+            atomic_json(&bundled.join("app-manifest.json"), &serde_json::json!({"schemaVersion":1,"hostVersion":env!("CARGO_PKG_VERSION"),"modules":[{"id":"demo","version":version,"file":format!("demo-{version}.ndpkg"),"sha256":sha256_file(path).unwrap(),"defaultEnabled":true}]})).unwrap();
         };
         write_catalog("1.0.3", &initial);
-        let mut store = Store::new(root.join("data"), &bundled).unwrap();
+        let mut store = Store::with_bundles(root.join("data"), &bundled, &["demo".into()], None).unwrap();
         assert!(store.state.selections["demo"].enabled);
         let custom = package(&root, "custom.ndpkg", "1.0.4", 1, "custom");
         let receipt = store.import_package(&custom, "imported", None).unwrap();
@@ -1114,14 +1335,64 @@ mod tests {
             },
         );
         store.commit(next).unwrap();
-        let updated = package(&bundled, "demo.ndpkg", "1.0.5", 1, "updated");
+        let updated = package(&bundled, "demo-1.0.5.ndpkg", "1.0.5", 1, "updated");
         write_catalog("1.0.5", &updated);
-        let reopened = Store::new(root.join("data"), &bundled).unwrap();
+        let reopened = Store::with_bundles(root.join("data"), &bundled, &["demo".into()], None).unwrap();
         assert_eq!(reopened.state.selections["demo"].version, "1.0.4");
         assert!(!reopened.state.selections["demo"].enabled);
         assert_eq!(reopened.state.versions.len(), 3);
         fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn publishing_survives_a_transient_directory_lock_without_reextraction() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let root = temporary();
+        let staging = root.join("staging/import");
+        let target = root.join("store/demo/test");
+        fs::create_dir_all(&staging).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(staging.join("entry"), b"original").unwrap();
+        let guard = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&staging).unwrap();
+        assert!(fs::rename(&staging, &target).is_err());
+        let locker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2300));
+            drop(guard);
+        });
+        let result = publish_staging(&root, &staging, &target);
+        locker.join().unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(target.join("entry")).unwrap(), b"original");
+        assert!(!staging.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_publication_between_check_and_rename_keeps_both_directories() {
+        let root = temporary();
+        let staging = root.join("ours");
+        let target = root.join("destination");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("entry"), b"ours").unwrap();
+        let result = publish_directory_using(&staging, &target, |_, to| {
+            // Another host wins after the preflight check and before the rename.
+            fs::create_dir(to).unwrap();
+            fs::write(to.join("entry"), b"theirs").unwrap();
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        });
+        assert!(matches!(result, Ok(Publication::Existing)));
+        assert_eq!(fs::read(staging.join("entry")).unwrap(), b"ours");
+        assert_eq!(fs::read(target.join("entry")).unwrap(), b"theirs");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn publishing_never_overwrites_existing_destination() {
         let root = temporary();

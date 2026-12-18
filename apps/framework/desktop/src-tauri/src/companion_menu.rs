@@ -189,6 +189,25 @@ impl MenuSession {
     }
 }
 
+type MenuAnchor = tauri::PhysicalPosition<f64>;
+type PetBounds = tauri::PhysicalRect<i32, u32>;
+
+fn menu_anchor(
+    cursor: Result<MenuAnchor, String>,
+    bounds: impl FnOnce() -> Result<PetBounds, String>,
+) -> Result<MenuAnchor, String> {
+    match cursor {
+        Ok(point) => Ok(point),
+        Err(error) => {
+            let pet = bounds().map_err(|reason| format!("{error}; companion bounds: {reason}"))?;
+            Ok(MenuAnchor::new(
+                f64::from(pet.position.x) + f64::from(pet.size.width) / 2.0,
+                f64::from(pet.position.y) + f64::from(pet.size.height) / 2.0,
+            ))
+        }
+    }
+}
+
 /// Cursor, position and work area are physical pixels. Scale only the fixed logical menu size.
 fn layout(
     cursor: tauri::PhysicalPosition<f64>,
@@ -233,7 +252,25 @@ pub fn show(
     can_animate: bool,
 ) -> Result<MenuContext, String> {
     let state = app.state::<AppState>();
-    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
+    // A desktop session can temporarily have no accessible global cursor.
+    // Keep the menu on the pet's monitor without moving the pointer.
+    let cursor = menu_anchor(
+        app.cursor_position().map_err(|error| {
+            state
+                .diagnostics
+                .record("warn", "companion.menu_cursor", &error.to_string());
+            error.to_string()
+        }),
+        || {
+            let window = app
+                .get_webview_window(crate::companion::LABEL)
+                .ok_or("Companion window unavailable")?;
+            Ok(PetBounds {
+                position: window.outer_position().map_err(|e| e.to_string())?,
+                size: window.outer_size().map_err(|e| e.to_string())?,
+            })
+        },
+    )?;
     let monitor = app
         .monitor_from_point(cursor.x, cursor.y)
         .map_err(|e| e.to_string())?
@@ -395,6 +432,25 @@ mod tests {
             .authorize(context.generation, &pet, Some("test-model"))
             .is_err());
     }
+    #[test]
+    fn menu_uses_pet_center_only_if_cursor_is_unavailable() {
+        let mouse = tauri::PhysicalPosition::new(28.0, -61.0);
+        assert_eq!(
+            menu_anchor(Ok(mouse), || panic!("unneeded window query")).unwrap(),
+            mouse
+        );
+        let pet = tauri::PhysicalRect {
+            position: tauri::PhysicalPosition::new(-701, 36),
+            size: tauri::PhysicalSize::new(260, 200),
+        };
+        assert_eq!(
+            menu_anchor(Err("no cursor".into()), || Ok(pet)).unwrap(),
+            tauri::PhysicalPosition::new(-571.0, 136.0)
+        );
+        let error = menu_anchor(Err("no cursor".into()), || Err("no pet".into())).unwrap_err();
+        assert!(error.contains("no cursor") && error.contains("no pet"));
+    }
+
     #[test]
     fn physical_geometry_handles_negative_origin_dpi_and_small_work_area() {
         let area = tauri::PhysicalRect {

@@ -646,58 +646,7 @@ impl SettingsStore {
 }
 
 pub(crate) fn write_config(path: &Path, settings: &impl Serialize) -> Result<(), String> {
-    let parent = path.parent().ok_or("Invalid settings path")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let staged = parent.join(format!("settings-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        use std::io::Write;
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&staged)
-            .map_err(|e| e.to_string())?;
-        file.write_all(
-            serde_json::to_string_pretty(settings)
-                .map_err(|e| e.to_string())?
-                .as_bytes(),
-        )
-        .map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        replace_file(&staged, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&staged);
-    }
-    result?;
-    Ok(())
-}
-
-fn replace_file(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-        };
-        let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
-        if unsafe {
-            MoveFileExW(
-                from.as_ptr(),
-                to.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        } == 0
-        {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        fs::rename(from, to).map_err(|e| e.to_string())
-    }
+    crate::atomic_file::write_json(path, settings, "settings")
 }
 
 #[cfg(test)]

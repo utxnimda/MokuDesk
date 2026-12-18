@@ -1,21 +1,22 @@
 use super::{static_server::StaticServer, store::Installed};
-use crate::{diagnostics::Diagnostics, process_job::OwnedJob};
+use crate::{
+    diagnostics::Diagnostics,
+    managed_io::{self, FrameError, ManagedIo, WorkerKind, RESPONSE_LIMIT},
+    process_job::OwnedJob,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
 };
 
-const REQUEST_LIMIT: usize = 65_536;
-const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(8);
 const WEB_APP_START_WAIT: Duration = Duration::from_secs(45);
 
@@ -220,7 +221,13 @@ impl Session {
     async fn open_standalone(&mut self) -> Result<Value, String> {
         let entry = self.installed.manifest.standalone.clone()
             .ok_or("MODULE_STANDALONE_UNAVAILABLE: this package has no independent desktop entry")?;
-        let code_root = super::standalone::prepare_code(&self.installed, &self.root)?;
+        let installed = self.installed.clone();
+        let source = self.root.clone();
+        let code_root = tauri::async_runtime::spawn_blocking(move || {
+            super::standalone::prepare_code(&installed, &source)
+        })
+        .await
+        .map_err(|error| format!("MODULE_STANDALONE_CACHE_FAILED: {error}"))??;
         let worker = self.worker.as_mut().ok_or("MODULE_WORKER_UNAVAILABLE")?;
         let prepared = worker.request_with_wait("module.prepareStandalone", json!({}),
             Duration::from_secs(20)).await.map_err(|error| error.message)?;
@@ -282,45 +289,10 @@ impl ModuleWorker {
             .env("OPENDESK_AI_CONFIG_DIR", ai_config)
             // hostApi 1 compatibility alias; shares the new data path without creating an old directory.
             .env("NIMDADESK_MODULE_DATA_DIR", data)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env_remove("PYTHONPATH")
-            .env_remove("PYTHONHOME")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x08000000 | 0x00000004);
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("MODULE_START_FAILED: {e}"))?;
-        let job = match OwnedJob::attach(child.id().ok_or("MODULE_PROCESS_EXITED")?) {
-            Ok(job) => job,
-            Err(error) => {
-                let _ = child.kill().await;
-                return Err(format!("MODULE_OWNERSHIP_FAILED: {error}"));
-            }
-        };
-        let stdin = child.stdin.take().ok_or("MODULE_STDIN_UNAVAILABLE")?;
-        let stdout = BufReader::new(child.stdout.take().ok_or("MODULE_STDOUT_UNAVAILABLE")?);
-        if let Some(stderr) = child.stderr.take() {
-            let diagnostics = diagnostics.clone();
-            let id = installed.manifest.id.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut stream = BufReader::new(stderr);
-                while let Ok(line) = bounded_line(&mut stream, 65_536).await {
-                    if line.is_empty() {
-                        break;
-                    }
-                    // Package stderr is not trusted to be free of prompts or credentials.
-                    diagnostics.record(
-                        "info",
-                        "module.stderr",
-                        &format!("moduleId={id} bytes={}", line.len()),
-                    );
-                }
-            });
-        }
+            .env("PYTHONDONTWRITEBYTECODE", "1");
+        let kind = WorkerKind::Module(installed.manifest.id.clone());
+        let ManagedIo { child, stdin, stdout, job } =
+            managed_io::spawn(&mut command, kind, diagnostics.clone()).await?;
         let mut worker = Self {
             child,
             stdin,
@@ -434,17 +406,10 @@ impl ModuleWorker {
         if self.pending_response.is_some() {
             self.read_response().await?;
         }
-        let mut frame = serde_json::to_vec(
-            &json!({"protocolVersion":1,"id":id,"method":method,"params":params}),
-        )
-        .map_err(|e| e.to_string())?;
-        if frame.len() > REQUEST_LIMIT {
-            return Err(CallError {
-                message: "MODULE_REQUEST_TOO_LARGE".into(),
-                fatal: false,
-            });
-        }
-        frame.push(b'\n');
+        let frame = managed_io::request_frame(id, method, params)?.ok_or_else(|| CallError {
+            message: "MODULE_REQUEST_TOO_LARGE".into(),
+            fatal: false,
+        })?;
         self.pending_response = Some(id.to_owned());
         self.stdin
             .write_all(&frame)
@@ -618,49 +583,20 @@ fn validate_web_app_url(value: &str, wrapper_url: &str) -> Result<String, String
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
-async fn bounded_line<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    maximum: usize,
-) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    bounded_line_buffered(reader, &mut output, maximum).await
-}
-
 async fn bounded_line_buffered<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     output: &mut Vec<u8>,
     maximum: usize,
 ) -> Result<Vec<u8>, String> {
-    loop {
-        let chunk = reader.fill_buf().await.map_err(|e| e.to_string())?;
-        if chunk.is_empty() {
-            return Err("MODULE_DISCONNECTED".into());
-        }
-        let end = chunk
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|position| position + 1);
-        let count = end.unwrap_or(chunk.len());
-        if output.len() + count > maximum + 2 {
-            return Err("MODULE_RESPONSE_TOO_LARGE".into());
-        }
-        output.extend_from_slice(&chunk[..count]);
-        reader.consume(count);
-        if end.is_some() {
-            output.pop();
-            if output.last() == Some(&b'\r') {
-                output.pop();
-            }
-            if output.len() > maximum {
-                return Err("MODULE_RESPONSE_TOO_LARGE".into());
-            }
-            return Ok(std::mem::take(output));
-        }
-    }
+    managed_io::read_frame(reader, output, maximum).await.map_err(|error| match error {
+        FrameError::Disconnected | FrameError::Truncated => "MODULE_DISCONNECTED".into(),
+        FrameError::TooLarge => "MODULE_RESPONSE_TOO_LARGE".into(),
+        FrameError::Io(message) => message,
+    })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -703,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn module_frame_limits_and_disconnect_keep_their_protocol_errors() {
+        tauri::async_runtime::block_on(async {
+            let mut reader = BufReader::with_capacity(1, &b"abcd\r\nabcde\n"[..]);
+            let mut partial = Vec::new();
+            assert_eq!(bounded_line_buffered(&mut reader, &mut partial, 4).await.unwrap(), b"abcd");
+            assert_eq!(bounded_line_buffered(&mut reader, &mut partial, 4).await.unwrap_err(), "MODULE_RESPONSE_TOO_LARGE");
+            let mut reader = BufReader::new(&b"abc"[..]);
+            assert_eq!(bounded_line_buffered(&mut reader, &mut Vec::new(), 4).await.unwrap_err(), "MODULE_DISCONNECTED");
+        });
+    }
+
+    #[test]
     fn cancelled_response_read_retains_partial_frame_for_retry() {
         tauri::async_runtime::block_on(async {
             let (mut writer, stream) = tokio::io::duplex(256);
@@ -734,7 +682,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    async fn fixture_worker(mode: &str) -> (PathBuf, ModuleWorker) {
+    pub(in crate::module_packages) async fn fixture_worker(mode: &str) -> (PathBuf, ModuleWorker) {
         let root =
             std::env::temp_dir().join(format!("opendesk-web-worker-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -744,6 +692,14 @@ $delayCount = 0
 while ($null -ne ($line = [Console]::ReadLine())) {
     $request = $line | ConvertFrom-Json
     $result = @{value='ok'}
+    if ($request.method -eq 'tools.describe') {
+        $schema = @{type='object';properties=@{};additionalProperties=$false}
+        $result = @{contractVersion=2;tools=@(
+            @{name='read';method='demo.read';title='read';description='read';contractVersion=2;access='read';inputSchema=$schema},
+            @{name='write';method='demo.write';title='write';description='write';contractVersion=2;access='write';inputSchema=$schema}
+        )}
+    }
+    if ($request.method -in 'demo.read','demo.write') { $delayCount++; $result = @{count=$delayCount} }
     if ($request.method -eq 'module.prepareShutdown') {
         $count++
         if ($env:OPENDESK_TEST_MODE -eq 'invalid' -and $count -eq 1) { $result = @{ready=$true;active=1} }
@@ -765,22 +721,17 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         let mut command = Command::new("powershell.exe");
         command
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("OPENDESK_TEST_MODE", mode)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .creation_flags(0x08000000 | 0x00000004);
-        let mut child = command.spawn().unwrap();
-        let job = OwnedJob::attach(child.id().unwrap()).unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
+            .env("OPENDESK_TEST_MODE", mode);
+        let diagnostics = Arc::new(Diagnostics::new(&root));
+        let ManagedIo { child, stdin, stdout, job } = managed_io::spawn(
+            &mut command, WorkerKind::Module("fixture".into()), diagnostics.clone()
+        ).await.unwrap();
         let mut worker = ModuleWorker {
             child,
             stdin,
             stdout,
             _job: job,
-            diagnostics: Arc::new(Diagnostics::new(&root)),
+            diagnostics,
             module_id: "fixture".into(),
             web_app: true,
             pending_response: None,

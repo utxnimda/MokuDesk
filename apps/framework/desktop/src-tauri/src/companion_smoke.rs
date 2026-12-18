@@ -6,15 +6,167 @@ use crate::{
     AppState,
 };
 use serde_json::{json, Value};
-use std::sync::atomic::Ordering;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::OsStr,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 use tauri::{Emitter, Manager};
 
+#[derive(Debug, PartialEq, Eq)]
+struct ProviderFixture {
+    path: PathBuf,
+    sha256: String,
+}
+
+fn is_reparse_or_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn parse_provider_fixture(
+    package: Option<&OsStr>,
+    sha256: Option<&str>,
+) -> Result<Option<ProviderFixture>, String> {
+    let (Some(package), Some(expected)) = (package, sha256) else {
+        if package.is_some() || sha256.is_some() {
+            return Err(
+                "Companion smoke provider requires both OPENDESK_COMPANION_PROVIDER_PACKAGE and OPENDESK_COMPANION_PROVIDER_SHA256."
+                    .into(),
+            );
+        }
+        return Ok(None);
+    };
+    if expected.len() != 64
+        || !expected
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("Companion smoke provider digest must be a 64-character lowercase SHA-256.".into());
+    }
+    let path = PathBuf::from(package);
+    if !path.is_absolute()
+        || !path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.ends_with(".ndpkg"))
+    {
+        return Err("Companion smoke provider must be an absolute .ndpkg file path.".into());
+    }
+    let meta = std::fs::symlink_metadata(&path)
+        .map_err(|error| format!("Companion smoke provider stat failed: {error}"))?;
+    if !meta.is_file() || is_reparse_or_link(&meta) {
+        return Err("Companion smoke provider must be a regular non-link file.".into());
+    }
+    let mut source = std::fs::File::open(&path)
+        .map_err(|error| format!("Companion smoke provider open failed: {error}"))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let count = source
+            .read(&mut buffer)
+            .map_err(|error| format!("Companion smoke provider read failed: {error}"))?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    if format!("{:x}", hash.finalize()) != expected {
+        return Err("Companion smoke provider SHA-256 mismatch.".into());
+    }
+    Ok(Some(ProviderFixture {
+        path,
+        sha256: expected.to_owned(),
+    }))
+}
+
+fn locate_imported_version(catalog: &Value, expected_digest: &str) -> Result<(String, String), String> {
+    if let Some(modules) = catalog["modules"].as_array() {
+        for module in modules {
+            let Some(id) = module["id"].as_str() else {
+                continue;
+            };
+            if let Some(versions) = module["versions"].as_array() {
+                for row in versions {
+                    if row["digest"].as_str() == Some(expected_digest) {
+                        if let Some(version) = row["version"].as_str() {
+                            return Ok((id.to_owned(), version.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(reason) = catalog["imports"].as_array().and_then(|rows| {
+        rows.iter()
+            .rev()
+            .find(|row| row["digest"].as_str() == Some(expected_digest))
+            .and_then(|row| row["error"].as_str())
+    }) {
+        return Err(format!("Companion smoke provider import rejected: {reason}"));
+    }
+    Err("Companion smoke provider was not installed after import.".into())
+}
+
+fn verify_feedback_provider(data_root: &Path, expected_id: &str) -> Result<(), String> {
+    let feedback_path = data_root.join("config/framework/companion-feedback.json");
+    if !feedback_path.exists() {
+        return Ok(());
+    }
+    let raw = std::fs::read_to_string(&feedback_path)
+        .map_err(|error| format!("Companion feedback config read failed: {error}"))?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("Companion feedback config parse failed: {error}"))?;
+    if parsed["provider"].as_str() != Some(expected_id) {
+        return Err("Companion smoke provider ID does not match companion-feedback.json.".into());
+    }
+    Ok(())
+}
+
+async fn install_smoke_provider(app: &tauri::AppHandle) -> Result<(), String> {
+    let package = std::env::var_os("OPENDESK_COMPANION_PROVIDER_PACKAGE");
+    let expected = std::env::var("OPENDESK_COMPANION_PROVIDER_SHA256").ok();
+    let Some(fixture) = parse_provider_fixture(package.as_deref(), expected.as_deref())? else {
+        return Ok(());
+    };
+    let state = app.state::<AppState>();
+    let manager = state.modules.as_ref().map_err(Clone::clone)?;
+    let catalog = manager.import_package(&fixture.path).await?;
+    let (id, version) = locate_imported_version(&catalog, &fixture.sha256)?;
+    verify_feedback_provider(&state.data_root, &id)?;
+    manager.select(&id, &version, &fixture.sha256).await?;
+    manager.set_enabled(&id, true).await?;
+    app.emit("modules-changed", ()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(windows)]
-fn verify_borderless_panel(app: &tauri::AppHandle) -> Result<(), String> {
+fn observe_panel(app: &tauri::AppHandle, view: &str, visible: bool, trace: &mut Vec<Value>) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
     let panel = app.get_webview_window(crate::companion_panel::LABEL)
         .ok_or("Companion panel is missing")?;
     let hwnd = panel.hwnd().map_err(|e| e.to_string())?;
+    let actual = panel.is_visible().map_err(|e| e.to_string())?;
+    if actual != visible {
+        return Err(format!("Unexpected {view} panel visibility: {actual}"));
+    }
+    let id = hwnd.0 as usize;
+    if trace.first().is_some_and(|first| first["hwnd"] != json!(id)) {
+        return Err(format!("Companion panel was replaced during {view}"));
+    }
+    trace.push(json!({"view":view, "visible":actual, "hwnd":id}));
+    if !visible {
+        return Ok(());
+    }
     let mut info = WINDOWINFO {
         cbSize: std::mem::size_of::<WINDOWINFO>() as u32,
         ..Default::default()
@@ -33,11 +185,23 @@ fn verify_borderless_panel(app: &tauri::AppHandle) -> Result<(), String> {
 
 // Only the explicit, isolated smoke process can exercise this path. The regular
 // minimal host has no provider and must continue to pass without opening one.
-async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
+async fn verify_panel(app: &tauri::AppHandle) -> Result<Option<Vec<Value>>, String> {
     let state = app.state::<AppState>();
     if !state.data_root.join("config/framework/companion-feedback.json").exists() {
-        return Ok(false);
+        return Ok(None);
     }
+    // The menu used to give the provider time to subscribe. Wait for the actual
+    // initial snapshot before sending the first action, even on a cold startup.
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        while !state.smart.pet_quick_ready()? {
+            if crate::companion_panel::desktop_context(app)?["locked"] == true {
+                return Err("Smart panel unavailable: desktop reported user not present.".to_owned());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        }
+        Ok::<(), String>(())
+    }).await.map_err(|_| "Companion provider snapshot not ready")??;
+    let mut trace = Vec::new();
     let mut windows = None;
     for view in ["chat", "feed"] {
         app.emit_to("main", "smart-action", json!({"type":view})).map_err(|e| e.to_string())?;
@@ -52,7 +216,7 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
             }
         }).await.map_err(|_| format!("Companion panel {view} not ready"))??;
         #[cfg(windows)]
-        verify_borderless_panel(app)?;
+        observe_panel(app, view, true, &mut trace)?;
         if windows.replace(app.webview_windows().len()).is_some_and(|n| n != app.webview_windows().len()) {
             return Err("Companion panel was duplicated".into());
         }
@@ -60,6 +224,8 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
         if crate::companion_panel::desktop_context(app)?["panelVisible"] != false {
             return Err("Companion panel did not hide".into());
         }
+        #[cfg(windows)]
+        observe_panel(app, view, false, &mut trace)?;
     }
     if let Some(pet_window) = app.get_webview_window(companion::LABEL) {
         let before = state.smart.pet_sync_requests();
@@ -71,7 +237,7 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<bool, String> {
             return Err("Pet bubble lost quick chat state after panel updates.".into());
         }
     }
-    Ok(true)
+    Ok(Some(trace))
 }
 
 async fn open_ready_menu(
@@ -129,6 +295,7 @@ pub async fn run(app: tauri::AppHandle) {
         if state.settings.load()? != settings {
             return Err("Companion settings round trip failed.".into());
         }
+        install_smoke_provider(&app).await?;
         {
             let _guard = state.companion_show_lock.lock().await;
             companion::show(&app, &settings.personalization.pet)?;
@@ -154,6 +321,15 @@ pub async fn run(app: tauri::AppHandle) {
         }
         if !companion::state(&app)?.visible {
             return Err("Companion was not visible after show.".into());
+        }
+        // Only the isolated --companion-smoke mode reaches this function.
+        if std::env::args_os().any(|arg| arg == "--panel-only") {
+            let trace = verify_panel(&app).await?.ok_or("Smart panel test requires a provider")?;
+            return Ok(json!({
+                "status":"passed", "appVersion":env!("CARGO_PKG_VERSION"),
+                "frontendMounted":true, "companionImageReady":true,
+                "smartPanelReadyAndReused":true, "panelTransitions":trace
+            }));
         }
         // The real menu Vue surface must read its generation and report after nextTick.
         // Directly marking Rust ready here would not exercise the new WebView or ACL.
@@ -278,7 +454,7 @@ pub async fn run(app: tauri::AppHandle) {
         }
         let smart_panel = verify_panel(&app).await?;
         Ok::<Value, String>(json!({
-            "smartPanelReadyAndReused":smart_panel,
+            "smartPanelReadyAndReused":smart_panel.is_some(),
             "status":"passed", "appVersion":env!("CARGO_PKG_VERSION"), "frontendMounted":true,
             "settingsRoundTrip":true, "companionImageReady":true, "companionModel":model,
             "companionShowHide":true, "companionReopened":true, "windowOwnership":"same-process",
@@ -329,4 +505,67 @@ pub async fn run(app: tauri::AppHandle) {
     } else {
         1
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_fixture_validation_rejects_partial_relative_and_mismatched_inputs() {
+        assert_eq!(parse_provider_fixture(None, None).unwrap(), None);
+        assert!(parse_provider_fixture(Some(OsStr::new("C:\\a.ndpkg")), None).is_err());
+        assert!(parse_provider_fixture(None, Some(&"a".repeat(64))).is_err());
+
+        let root = std::env::temp_dir().join(format!("moku-companion-smoke-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let pkg = root.join("virtual-partner-1.12.6.ndpkg");
+        std::fs::write(&pkg, b"sample-package-payload").unwrap();
+        let digest = format!("{:x}", Sha256::digest(b"sample-package-payload"));
+
+        assert!(parse_provider_fixture(Some(OsStr::new("relative.ndpkg")), Some(&digest)).is_err());
+        assert!(parse_provider_fixture(Some(root.as_os_str()), Some(&digest)).is_err());
+        let txt = root.join("virtual-partner-1.12.6.txt");
+        std::fs::write(&txt, b"sample-package-payload").unwrap();
+        assert!(parse_provider_fixture(Some(txt.as_os_str()), Some(&digest)).is_err());
+        assert!(parse_provider_fixture(Some(pkg.as_os_str()), Some(&digest.to_uppercase())).is_err());
+        assert!(parse_provider_fixture(Some(pkg.as_os_str()), Some(&"0".repeat(64))).is_err());
+
+        let parsed = parse_provider_fixture(Some(pkg.as_os_str()), Some(&digest))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.path, pkg);
+        assert_eq!(parsed.sha256, digest);
+
+        let catalog = json!({
+            "modules": [{
+                "id": "virtual-partner",
+                "versions": [{"version": "1.12.6", "digest": digest}]
+            }],
+            "imports": []
+        });
+        assert_eq!(
+            locate_imported_version(&catalog, &parsed.sha256).unwrap(),
+            ("virtual-partner".to_owned(), "1.12.6".to_owned())
+        );
+
+        let rejected = json!({
+            "modules": [],
+            "imports": [{"digest": parsed.sha256, "status": "rejected", "error": "PACKAGE_INCOMPATIBLE"}]
+        });
+        assert!(locate_imported_version(&rejected, &parsed.sha256)
+            .unwrap_err()
+            .contains("PACKAGE_INCOMPATIBLE"));
+
+        std::fs::create_dir_all(root.join("config/framework")).unwrap();
+        std::fs::write(
+            root.join("config/framework/companion-feedback.json"),
+            r#"{"schemaVersion":1,"provider":"virtual-partner"}"#,
+        )
+        .unwrap();
+        assert!(verify_feedback_provider(&root, "virtual-partner").is_ok());
+        assert!(verify_feedback_provider(&root, "other-plugin").is_err());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

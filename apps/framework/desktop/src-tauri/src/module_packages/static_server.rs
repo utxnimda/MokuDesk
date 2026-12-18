@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -16,12 +16,20 @@ use std::{
 const MAX_REQUEST: usize = 8 * 1024;
 const MAX_ASSET: u64 = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+// Allow an overlapping load without multiplying the per-request body bound by more than two.
+const MAX_IN_FLIGHT: usize = 2;
+
+#[cfg(test)]
+mod probes;
 
 pub struct StaticServer {
     url: String,
-    address: SocketAddr,
-    stopping: Arc<AtomicBool>,
+    #[cfg(test)]
+    address: std::net::SocketAddr,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    probe: Arc<probes::ListenerProbe>,
 }
 
 impl StaticServer {
@@ -81,37 +89,39 @@ impl StaticServer {
              font-src {source} data:; connect-src 'none'; worker-src 'none'; \
              frame-src {frame_source}; object-src 'none'; base-uri 'none'; form-action 'none'"
         );
-        let stopping = Arc::new(AtomicBool::new(false));
-        let signal = Arc::clone(&stopping);
-        let host = address.to_string();
+        let files = Arc::new(StaticFiles {
+            root,
+            prefix,
+            host: address.to_string(),
+            csp,
+            stopping: AtomicBool::new(false),
+            #[cfg(test)]
+            probe: Arc::default(),
+        });
+        #[cfg(test)]
+        let probe = Arc::clone(&files.probe);
+        let (stop, shutdown) = tokio::sync::oneshot::channel();
+        let (ready, started) = std::sync::mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .name("module-ui-static".into())
             .spawn(move || {
-                while !signal.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            if signal.load(Ordering::Acquire) {
-                                break;
-                            }
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-                            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-                            // A failed/disconnected client never changes module state.
-                            let _ = serve(&mut stream, &root, &prefix, &host, &csp, &signal);
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(15));
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(_) => break,
-                    }
+                if let Err(error) = files.listen(listener, shutdown, ready) {
+                    eprintln!("MODULE_UI_LISTENER_FAILED: {error}");
                 }
             })
             .map_err(|_| "MODULE_UI_THREAD_FAILED")?;
+        if started.recv().is_err() {
+            let _ = handle.join();
+            return Err("MODULE_UI_LISTENER_FAILED".into());
+        }
         Ok(Self {
             url,
+            #[cfg(test)]
             address,
-            stopping,
+            stop: Some(stop),
             thread: Some(handle),
+            #[cfg(test)]
+            probe,
         })
     }
 
@@ -122,11 +132,128 @@ impl StaticServer {
 
 impl Drop for StaticServer {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
-        let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(100));
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        if let Some(stop) = self.stop.take() {
+            // A closed receiver means the listener already exited.
+            let _ = stop.send(());
         }
+        if let Some(handle) = self.thread.take() {
+            if handle.join().is_err() {
+                eprintln!("MODULE_UI_LISTENER_FAILED: listener panicked");
+            }
+        }
+    }
+}
+
+struct StaticFiles {
+    root: PathBuf,
+    prefix: String,
+    host: String,
+    csp: String,
+    stopping: AtomicBool,
+    #[cfg(test)]
+    probe: Arc<probes::ListenerProbe>,
+}
+
+impl StaticFiles {
+    fn listen(
+        self: Arc<Self>,
+        listener: TcpListener,
+        shutdown: tokio::sync::oneshot::Receiver<()>,
+        ready: std::sync::mpsc::SyncSender<()>,
+    ) -> std::io::Result<()> {
+        // Keep shutdown independent of the host's runtime. The listener is parked
+        // on socket readiness or the stop signal, including when all slots are busy.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .max_blocking_threads(MAX_IN_FLIGHT)
+            .thread_name("module-ui-asset")
+            .build()?;
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::from_std(listener)?;
+            if ready.send(()).is_err() {
+                return Ok(());
+            }
+            let mut jobs = tokio::task::JoinSet::new();
+            let result = match futures_util::future::select(
+                shutdown,
+                Box::pin(self.accept(&listener, &mut jobs)),
+            )
+            .await
+            {
+                futures_util::future::Either::Left(_) => Ok(()),
+                futures_util::future::Either::Right((result, _)) => result,
+            };
+            self.stopping.store(true, Ordering::Release);
+            drop(listener);
+            while !jobs.is_empty() {
+                finish_request(&mut jobs).await;
+            }
+            result
+        })
+    }
+
+    async fn accept(
+        self: &Arc<Self>,
+        listener: &tokio::net::TcpListener,
+        jobs: &mut tokio::task::JoinSet<()>,
+    ) -> std::io::Result<()> {
+        loop {
+            // Acquire capacity before accepting. The OS owns the bounded backlog.
+            if jobs.len() >= MAX_IN_FLIGHT {
+                finish_request(jobs).await;
+            }
+            let accepted = listener.accept().await;
+            #[cfg(test)]
+            {
+                self.probe.returns.fetch_add(1, Ordering::Relaxed);
+                if accepted.is_ok() {
+                    self.probe.accepts.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            let socket = match accepted {
+                Ok((socket, _)) => socket,
+                Err(error) if retry_accept(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            let files = Arc::clone(self);
+            jobs.spawn_blocking(move || {
+                // A failed or disconnected client cannot affect another request.
+                let _ = files.respond_to(socket);
+            });
+        }
+    }
+
+    fn respond_to(&self, socket: tokio::net::TcpStream) -> std::io::Result<()> {
+        let mut stream = socket.into_std()?;
+        stream.set_nonblocking(false)?;
+        let timeout = Some(Duration::from_millis(200));
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+        serve(
+            &mut stream,
+            &self.root,
+            &self.prefix,
+            &self.host,
+            &self.csp,
+            &self.stopping,
+        )
+    }
+}
+
+fn retry_accept(error: &std::io::Error) -> bool {
+    // A client can disappear before Windows hands over an accepted socket.
+    // Keep the listener alive for the next request, but surface listener failures.
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+    )
+}
+
+async fn finish_request(jobs: &mut tokio::task::JoinSet<()>) {
+    if let Some(Err(error)) = jobs.join_next().await {
+        eprintln!("MODULE_UI_REQUEST_FAILED: {error}");
     }
 }
 

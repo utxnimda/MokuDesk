@@ -1,15 +1,17 @@
-use crate::{diagnostics::Diagnostics, process_job::OwnedJob};
+use crate::{
+    diagnostics::Diagnostics,
+    managed_io::{self, FrameError, ManagedIo, WorkerKind, RESPONSE_LIMIT as MAX_FRAME},
+    process_job::OwnedJob,
+};
 use serde_json::{json, Value};
-use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::Mutex,
     time::timeout,
 };
 
-const MAX_REQUEST_FRAME: usize = 65_536;
-const MAX_FRAME: usize = 2 * 1024 * 1024;
 const PUBLIC_METHODS: &str = include_str!("../../../../../config/worker-methods.json");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const NETWORK_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -167,7 +169,10 @@ impl WorkerManager {
 }
 
 impl Worker {
-    async fn spawn(diagnostics: Arc<Diagnostics>, ai_config: &std::path::Path) -> Result<Self, String> {
+    async fn spawn(
+        diagnostics: Arc<Diagnostics>,
+        ai_config: &std::path::Path,
+    ) -> Result<Self, String> {
         let mut command;
         if cfg!(debug_assertions) {
             let python = std::env::var_os("OPENDESK_PYTHON")
@@ -194,47 +199,13 @@ impl Worker {
                     .join(name),
             );
         }
-        command
-            .env("OPENDESK_AI_CONFIG_DIR", ai_config)
-            .env_remove("PYTHONPATH")
-            .env_remove("PYTHONHOME")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        // Start suspended: even Python venv redirectors cannot spawn an unowned
-        // descendant before the Job Object is attached. OwnedJob resumes it.
-        command.creation_flags(0x08000000 | 0x00000004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("WORKER_START_FAILED: {e}"))?;
-        let job = match OwnedJob::attach(
-            child
-                .id()
-                .ok_or("Worker exited before ownership established")?,
-        ) {
-            Ok(job) => job,
-            Err(error) => {
-                let _ = child.kill().await;
-                return Err(format!("WORKER_OWNERSHIP_FAILED: {error}"));
-            }
-        };
-        let stdin = child.stdin.take().ok_or("Worker stdin unavailable")?;
-        let stdout = BufReader::new(child.stdout.take().ok_or("Worker stdout unavailable")?);
-        if let Some(stderr) = child.stderr.take() {
-            let diagnostics = diagnostics.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut reader = BufReader::new(stderr);
-                while let Ok(line) = bounded_line(&mut reader).await {
-                    if line.is_empty() {
-                        break;
-                    }
-                    // Only framework worker emits stderr; never log request payloads.
-                    diagnostics.record("info", "worker.stderr", &String::from_utf8_lossy(&line));
-                }
-            });
-        }
+        command.env("OPENDESK_AI_CONFIG_DIR", ai_config);
+        let ManagedIo {
+            child,
+            stdin,
+            stdout,
+            job,
+        } = managed_io::spawn(&mut command, WorkerKind::Framework, diagnostics.clone()).await?;
         Ok(Self {
             child,
             stdin,
@@ -264,14 +235,7 @@ impl Worker {
         method: &str,
         params: Value,
     ) -> Result<Value, RequestError> {
-        let mut frame = serde_json::to_vec(
-            &json!({"protocolVersion":1,"id":id,"method":method,"params":params}),
-        )
-        .map_err(|e| e.to_string())?;
-        if frame.len() > MAX_REQUEST_FRAME {
-            return Err("REQUEST_TOO_LARGE".into());
-        }
-        frame.push(b'\n');
+        let frame = managed_io::request_frame(id, method, params)?.ok_or("REQUEST_TOO_LARGE")?;
         self.stdin
             .write_all(&frame)
             .await
@@ -308,39 +272,89 @@ impl Worker {
 async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
 ) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    loop {
-        let chunk = reader.fill_buf().await.map_err(|e| e.to_string())?;
-        if chunk.is_empty() {
-            return if output.is_empty() {
-                Ok(output)
-            } else {
-                Err("TRUNCATED_WORKER_FRAME".into())
-            };
-        }
-        let end = chunk.iter().position(|&b| b == b'\n').map(|n| n + 1);
-        let count = end.unwrap_or(chunk.len());
-        if output.len() + count > MAX_FRAME + 2 {
-            return Err("WORKER_FRAME_TOO_LARGE".into());
-        }
-        output.extend_from_slice(&chunk[..count]);
-        reader.consume(count);
-        if end.is_some() {
-            output.pop(); // Exactly one LF, then an optional CR.
-            if output.last() == Some(&b'\r') {
-                output.pop();
-            }
-            if output.len() > MAX_FRAME {
-                return Err("WORKER_FRAME_TOO_LARGE".into());
-            }
-            return Ok(output);
-        }
+    match managed_io::read_frame(reader, &mut Vec::new(), MAX_FRAME).await {
+        Ok(line) => Ok(line),
+        Err(FrameError::Disconnected) => Ok(Vec::new()),
+        Err(FrameError::Truncated) => Err("TRUNCATED_WORKER_FRAME".into()),
+        Err(FrameError::TooLarge) => Err("WORKER_FRAME_TOO_LARGE".into()),
+        Err(FrameError::Io(error)) => Err(error),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn framework_frame_limit_handles_split_crlf_and_retains_the_next_line() {
+        tauri::async_runtime::block_on(async {
+            let mut bytes = vec![b'a'; MAX_FRAME];
+            bytes.extend_from_slice(b"\r\nnext\n");
+            let mut input = BufReader::with_capacity(257, &bytes[..]);
+            assert_eq!(bounded_line(&mut input).await.unwrap().len(), MAX_FRAME);
+            assert_eq!(bounded_line(&mut input).await.unwrap(), b"next");
+            assert!(bounded_line(&mut input).await.unwrap().is_empty());
+            let mut over = vec![b'a'; MAX_FRAME + 1];
+            over.push(b'\n');
+            let error = bounded_line(&mut BufReader::new(&over[..]))
+                .await
+                .unwrap_err();
+            assert_eq!(error, "WORKER_FRAME_TOO_LARGE");
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn framework_process_drains_stderr_and_never_replays_a_timed_out_write() {
+        // Isolate the debug worker override from parallel tests and real application data.
+        if let Some(path) = std::env::var_os("OPENDESK_TEST_WORKER_ROOT") {
+            let root = PathBuf::from(path);
+            tauri::async_runtime::block_on(async {
+                let manager = WorkerManager::new(Arc::new(Diagnostics::new(&root)), root.clone());
+                manager.call("runtime.ping", json!({})).await.unwrap();
+                let error = manager
+                    .call("ai.settings.save", json!({}))
+                    .await
+                    .unwrap_err();
+                assert!(error.starts_with("WORKER_TIMEOUT"), "{error}");
+                assert_eq!(manager.state().await, "stopped");
+                assert_eq!(std::fs::read(root.join("calls")).unwrap(), b"x");
+            });
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("worker-noise-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("freeze_entry.py"),
+            r#"
+import json, os, pathlib, sys, time
+for line in sys.stdin:
+    request = json.loads(line)
+    if request['method'] == 'runtime.ping':
+        sys.stderr.buffer.write(b'\n' + b'x' * 2200000 + b'\nend\n')
+        sys.stderr.flush()
+    if request['method'] == 'ai.settings.save':
+        with (pathlib.Path(os.environ['OPENDESK_AI_CONFIG_DIR']) / 'calls').open('ab') as f:
+            f.write(b'x')
+        time.sleep(60)
+    print(json.dumps(dict(protocolVersion=1, id=request['id'],
+                          result=dict(protocolVersion=1, worker='opendesk-python'))), flush=True)
+"#,
+        )
+        .unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "worker::tests::framework_process_drains_stderr_and_never_replays_a_timed_out_write"])
+            .env("OPENDESK_TEST_WORKER_ROOT", &root)
+            .env("OPENDESK_WORKER_SOURCE", &root)
+            .env("OPENDESK_PYTHON", std::env::var_os("OPENDESK_PYTHON").unwrap_or_else(|| "python".into()))
+            .output().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+
     #[test]
     fn frame_reader_rejects_truncation_and_oversize() {
         tauri::async_runtime::block_on(async {

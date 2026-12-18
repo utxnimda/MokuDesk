@@ -69,11 +69,24 @@ pub(super) struct ToolGrant {
     public: Value,
 }
 
+// Keep an empty set after explicit revocation so pending approvals cannot restore it.
+pub(super) struct ToolGrantSet {
+    revision: String,
+    grants: Vec<ToolGrant>,
+}
+
+impl ToolGrantSet {
+    fn new(grants: Vec<ToolGrant>) -> Self {
+        Self { revision: uuid::Uuid::new_v4().to_string(), grants }
+    }
+}
+
 /// Created by the manager before opening the native consent dialog. Its private
 /// snapshot cannot be reconstructed from module-provided arguments.
 pub struct PreparedToolGrant {
     pub message: String,
     caller: Value,
+    expected_revision: Option<String>,
     grants: Vec<ToolGrant>,
 }
 
@@ -83,6 +96,7 @@ pub struct ApprovedToolCall {
     caller_token: String,
     caller_id: String,
     caller_generation: String,
+    grant_revision: String,
     grant: ToolGrant,
     arguments: Value,
 }
@@ -799,6 +813,16 @@ impl ModuleManager {
         }))
     }
 
+    fn tool_grant_revision(&self, token: &str) -> Result<Option<String>, String> {
+        let sets = self.tool_grants.lock().map_err(|_| "MODULE_LOCK_UNAVAILABLE")?;
+        Ok(sets.get(token).map(|set| set.revision.clone()))
+    }
+
+    pub async fn revoke_tools(&self, token: &str) -> Result<String, String> {
+        let caller = self.tool_caller(token).await?;
+        self.replace_tools(token, &caller, None, Vec::new()).await
+    }
+
     pub async fn prepare_tool_grant(
         &self,
         token: &str,
@@ -807,6 +831,7 @@ impl ModuleManager {
         if requested.is_empty() || requested.len() > MAX_TOOL_COUNT {
             return Err("TOOLS_GRANT_INVALID".into());
         }
+        let expected_revision = self.tool_grant_revision(token)?;
         let caller = self.tool_caller(token).await?;
         let available = self.discover_tools(token).await?;
         let mut labels = Vec::new();
@@ -851,6 +876,7 @@ impl ModuleManager {
         Ok(PreparedToolGrant {
             message,
             caller,
+            expected_revision,
             grants,
         })
     }
@@ -860,7 +886,7 @@ impl ModuleManager {
         &self,
         token: &str,
         prepared: PreparedToolGrant,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         if prepared.caller["token"].as_str() != Some(token) {
             return Err("MODULE_SESSION_STALE".into());
         }
@@ -869,24 +895,35 @@ impl ModuleManager {
         if self.tool_caller(token).await? != prepared.caller {
             return Err("MODULE_SESSION_STALE".into());
         }
-        let id = prepared.caller["moduleId"]
-            .as_str()
-            .ok_or("MODULE_SESSION_STALE")?;
-        let generation = prepared.caller["generation"]
-            .as_str()
-            .ok_or("MODULE_SESSION_STALE")?;
+        self.replace_tools(token, &prepared.caller, prepared.expected_revision, prepared.grants).await
+    }
+
+    async fn replace_tools(
+        &self,
+        token: &str,
+        caller: &Value,
+        expected_revision: Option<String>,
+        grants: Vec<ToolGrant>,
+    ) -> Result<String, String> {
+        let id = caller["moduleId"].as_str().ok_or("MODULE_SESSION_STALE")?;
+        let generation = caller["generation"].as_str().ok_or("MODULE_SESSION_STALE")?;
         let cell = self.cell(id)?;
+        let _dispatch = cell.tool_dispatch.write().await;
         let _admission = self.admit_tool_read(&cell, token, id, generation)?;
-        self.tool_grants
-            .lock()
-            .map_err(|_| "MODULE_LOCK_UNAVAILABLE")?
-            .insert(token.into(), prepared.grants);
-        Ok(())
+        let mut sets = self.tool_grants.lock().map_err(|_| "MODULE_LOCK_UNAVAILABLE")?;
+        if !grants.is_empty() && sets.get(token).map(|s| &s.revision) != expected_revision.as_ref() {
+            return Err("TOOLS_SELECTION_STALE: grant changed during consent".into());
+        }
+        let next = ToolGrantSet::new(grants);
+        let revision = next.revision.clone();
+        sets.insert(token.into(), next);
+        Ok(revision)
     }
 
     pub async fn prepare_tool_call(
         &self,
         token: &str,
+        grant_revision: &str,
         identity: ToolIdentity,
         arguments: Value,
     ) -> Result<PreparedToolCall, String> {
@@ -907,7 +944,8 @@ impl ModuleManager {
             .lock()
             .map_err(|_| "MODULE_LOCK_UNAVAILABLE")?
             .get(token)
-            .and_then(|items| items.iter().find(|g| g.identity == identity))
+            .filter(|set| set.revision == grant_revision)
+            .and_then(|set| set.grants.iter().find(|g| g.identity == identity))
             .cloned()
             .ok_or("TOOLS_PERMISSION_REQUIRED")?;
 
@@ -917,6 +955,7 @@ impl ModuleManager {
             caller_token: token.into(),
             caller_id: caller_id.clone(),
             caller_generation,
+            grant_revision: grant_revision.into(),
             grant: grant.clone(),
             arguments: arguments.clone(),
         };
@@ -964,6 +1003,9 @@ impl ModuleManager {
         {
             return Err("TOOLS_SELECTION_STALE".into());
         }
+        // Queued calls hold no read guard. Replacement waits only for calls already
+        // admitted to a target, never for a native approval or a target slot.
+        let _dispatch = caller_cell.tool_dispatch.read().await;
         // Acquire no caller slot mutex while holding the target slot. A separate
         // short admission protects caller lifecycle without an A->B/B->A deadlock.
         let _admission = self.admit_tool_read(
@@ -977,7 +1019,9 @@ impl ModuleManager {
             .lock()
             .map_err(|_| "MODULE_LOCK_UNAVAILABLE")?
             .get(token)
-            .is_some_and(|items| items.contains(&approved.grant))
+            .is_some_and(|set| {
+                set.revision == approved.grant_revision && set.grants.contains(&approved.grant)
+            })
         {
             return Err("TOOLS_PERMISSION_REQUIRED".into());
         }
@@ -1029,7 +1073,8 @@ impl ModuleManager {
         identity: ToolIdentity,
         arguments: Value,
     ) -> Result<Value, String> {
-        match self.prepare_tool_call(token, identity, arguments).await? {
+        let revision = self.tool_grant_revision(token)?.ok_or("TOOLS_PERMISSION_REQUIRED")?;
+        match self.prepare_tool_call(token, &revision, identity, arguments).await? {
             PreparedToolCall::Direct(approved) => {
                 self.execute_prepared_tool_call(token, approved).await
             }
@@ -1312,6 +1357,73 @@ mod tests {
         });
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn replacement_rejects_old_dispatch_and_delayed_consent_even_after_regrant() {
+        tauri::async_runtime::block_on(async {
+            let (root, manager) = test_manager();
+            let mut sessions = Vec::new();
+            for id in ["caller", "target"] {
+                let digest = install(&manager, &root, id, "1.0.0");
+                manager.select(id, "1.0.0", &digest).await.unwrap();
+                manager.set_enabled(id, true).await.unwrap();
+                let session = manager.open(id).await.unwrap();
+                ready(&manager, &session).await;
+                sessions.push(session);
+            }
+            let token = sessions[0]["token"].as_str().unwrap();
+            let target = manager.cell("target").unwrap();
+            let (worker_root, worker) = super::super::runtime::tests::fixture_worker("tools").await;
+            {
+                let mut slot = target.slot.lock().await;
+                let session = slot.session.as_mut().unwrap();
+                session.installed.manifest.methods = ["tools.describe", "demo.read", "demo.write", "demo.count"]
+                    .into_iter().map(String::from).collect();
+                session.worker = Some(worker);
+            }
+            let catalog = manager.discover_tools(token).await.unwrap();
+            let both: Vec<_> = catalog.iter().map(|g| g.identity.clone()).collect();
+            let consent = manager.prepare_tool_grant(token, &both).await.unwrap();
+            let initial = manager.grant_tools(token, consent).await.unwrap();
+            let late_consent = manager.prepare_tool_grant(token, &both).await.unwrap();
+            let read = match manager.prepare_tool_call(token, &initial, both[0].clone(), json!({})).await.unwrap() {
+                PreparedToolCall::Direct(call) => call,
+                _ => panic!("expected a read"),
+            };
+            let write = match manager.prepare_tool_call(token, &initial, both[1].clone(), json!({})).await.unwrap() {
+                PreparedToolCall::NeedsApproval { call, .. } => call,
+                _ => panic!("expected a write"),
+            };
+
+            // Remove the write permission, then re-authorize exactly the original tools.
+            let partial = manager.prepare_tool_grant(token, &both[..1]).await.unwrap();
+            manager.grant_tools(token, partial).await.unwrap();
+            assert!(manager.prepare_tool_call(token, &initial, both[0].clone(), json!({})).await.is_err());
+            let obsolete = manager.prepare_tool_grant(token, &both).await.unwrap();
+            manager.revoke_tools(token).await.unwrap();
+            assert!(manager.grant_tools(token, obsolete).await.is_err());
+            assert!(manager.call_tool(token, both[0].clone(), json!({})).await.is_err());
+            assert!(manager.list_modules_for_tools(token).await.is_ok());
+            let again = manager.prepare_tool_grant(token, &both).await.unwrap();
+            let fresh = manager.grant_tools(token, again).await.unwrap();
+            assert_ne!(initial, fresh);
+            assert!(manager.prepare_tool_call(token, &initial, both[0].clone(), json!({})).await.is_err());
+            let old_read = manager.execute_prepared_tool_call(token, read).await;
+            let old_write = manager.execute_prepared_tool_call(token, write).await;
+            let late = manager.grant_tools(token, late_consent).await;
+            let count = target.slot.lock().await.session.as_mut().unwrap()
+                .call("demo.count", json!({})).await.unwrap();
+            let current = manager.call_tool(token, both[0].clone(), json!({})).await.unwrap();
+            manager.close(sessions[1]["token"].as_str().unwrap()).await.unwrap();
+            manager.close(token).await.unwrap();
+            std::fs::remove_dir_all(worker_root).unwrap();
+            assert_eq!(count["count"], 0, "stale calls reached the target worker");
+            assert_eq!(current["data"]["count"], 1);
+            assert!(manager.revoke_tools(token).await.is_err());
+            assert!(old_read.is_err() && old_write.is_err() && late.is_err());
+        });
+    }
+
     #[test]
     fn write_tool_requires_per_call_approval_and_rejects_direct_call() {
         tauri::async_runtime::block_on(async {
@@ -1342,7 +1454,7 @@ mod tests {
                 .tool_grants
                 .lock()
                 .unwrap()
-                .insert(token.into(), vec![grant]);
+                .insert(token.into(), ToolGrantSet::new(vec![grant]));
 
             // Direct call without approval dialog must fail
             let err = manager
@@ -1359,6 +1471,7 @@ mod tests {
             match manager
                 .prepare_tool_call(
                     token,
+                    &manager.tool_grant_revision(token).unwrap().unwrap(),
                     write_identity,
                     json!({"itemId": "w1", "tag": "fav"}),
                 )

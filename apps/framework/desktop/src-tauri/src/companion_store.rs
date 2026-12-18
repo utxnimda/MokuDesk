@@ -432,6 +432,11 @@ impl CompanionStore {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if let Some(id) = name.strip_prefix(".deleting-").filter(|id| valid_custom_id(id)) {
+                // A new install may already occupy the original path.
+                self.finish_delete(id)?;
+                continue;
+            }
             if !valid_custom_id(name) {
                 continue;
             }
@@ -520,20 +525,64 @@ impl CompanionStore {
         Ok(self.manifest_to_model(&manifest, &origin, &nonce))
     }
 
-    pub fn delete_model(&self, id: &str) -> Result<bool, String> {
+    fn finish_delete(&self, id: &str) -> Result<(), String> {
+        let marker = self.root.join(format!(".deleting-{id}.pending"));
+        match fs::symlink_metadata(&marker) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Ok(m) if m.is_file() && !is_link(&m) && m.len() == id.len() as u64 => (),
+            _ => return Err("COMPANION_DELETE_RECEIPT_INVALID".into()),
+        }
+        if fs::read(&marker).map_err(|e| e.to_string())? != id.as_bytes() {
+            return Err("COMPANION_DELETE_RECEIPT_INVALID".into());
+        }
+        let staged = self.root.join(format!(".deleting-{id}"));
+        match fs::symlink_metadata(&staged) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("COMPANION_DELETE_CHECK: {e}")),
+            Ok(meta) if !meta.is_dir() || is_link(&meta) => return Err("COMPANION_TARGET_INVALID".into()),
+            Ok(_) => fs::remove_dir_all(staged)
+                .map_err(|e| format!("COMPANION_DELETE_PENDING: refresh to retry cleanup: {e}"))?,
+        }
+        fs::remove_file(marker).map_err(|e| format!("COMPANION_DELETE_PENDING: {e}"))
+    }
+
+    #[cfg(test)]
+    fn delete_model(&self, id: &str) -> Result<bool, String> {
+        self.delete_after_selection(id, || Ok(()))
+    }
+
+    pub fn delete_after_selection(
+        &self,
+        id: &str,
+        commit_selection: impl FnOnce() -> Result<(), String>,
+    ) -> Result<bool, String> {
         if !valid_custom_id(id) {
             return Err("COMPANION_ID_INVALID: only custom companions can be removed".into());
         }
         let _guard = self.lock.lock().map_err(|_| "COMPANION_LOCK")?;
         let target = self.root.join(id);
-        let Ok(meta) = fs::symlink_metadata(&target) else {
-            return Ok(false);
+        let exists = match fs::symlink_metadata(&target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(format!("COMPANION_DELETE_CHECK: {e}")),
+            Ok(meta) if !meta.is_dir() || is_link(&meta) => return Err("COMPANION_TARGET_INVALID".into()),
+            Ok(_) => true,
         };
-        if !meta.is_dir() || is_link(&meta) {
-            return Err("COMPANION_TARGET_INVALID".into());
+        self.finish_delete(id)?;
+        let staged = self.root.join(format!(".deleting-{id}"));
+        if exists && staged.try_exists().map_err(|e| e.to_string())? {
+            return Err("COMPANION_DELETE_CONFLICT: unrecognized directory preserved".into());
         }
-        fs::remove_dir_all(&target).map_err(|e| format!("COMPANION_DELETE_FAILED: {e}"))?;
-        Ok(true)
+        commit_selection()?;
+        if exists {
+            let marker = self.root.join(format!(".deleting-{id}.pending"));
+            let mut receipt = File::create_new(&marker).map_err(|e| e.to_string())?;
+            receipt.write_all(id.as_bytes()).and_then(|_| receipt.sync_all()).map_err(|e| e.to_string())?;
+            drop(receipt);
+            fs::rename(&target, staged)
+                .map_err(|e| format!("COMPANION_DELETE_FAILED: original preserved, retry removal: {e}"))?;
+            self.finish_delete(id)?;
+        }
+        Ok(exists)
     }
 
     pub fn shutdown(&self) {
@@ -551,6 +600,45 @@ mod tests {
         let p = std::env::temp_dir().join(format!("opendesk-cstore-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn interrupted_delete_recovers_on_reopen_without_affecting_other_models() {
+        let data = temp_dir();
+        let store = CompanionStore::new(&data);
+        let staged = store.root.join(".deleting-custom-neko-01");
+        let other = store.root.join("custom-neko-02");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(store.root.join(".deleting-custom-neko-01.pending"), b"custom-neko-01").unwrap();
+        let unrelated = store.root.join(".deleting-custom-unknown");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("keep"), b"intact").unwrap();
+        drop(store);
+        let reopened = CompanionStore::new(&data);
+        reopened.list_models().unwrap();
+        assert!(!staged.exists());
+        assert!(unrelated.exists());
+        assert!(!reopened.delete_model("custom-neko-01").unwrap());
+        assert_eq!(fs::read(other.join("keep")).unwrap(), b"intact");
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn failed_selection_change_keeps_model_and_retries_missing_target() {
+        let data = temp_dir();
+        let store = CompanionStore::new(&data);
+        let id = "custom-neko-01";
+        let model = store.root.join(id);
+        fs::create_dir_all(&model).unwrap();
+        fs::write(model.join("asset"), b"original").unwrap();
+        for error in ["load", "save"] {
+            assert_eq!(store.delete_after_selection(id, || Err(error.into())), Err(error.into()));
+            assert_eq!(fs::read(model.join("asset")).unwrap(), b"original");
+        }
+        assert!(store.delete_after_selection(id, || Ok(())).unwrap());
+        assert_eq!(store.delete_after_selection(id, || Err("retry".into())), Err("retry".into()));
+        fs::remove_dir_all(data).unwrap();
     }
 
     fn fake_png() -> Vec<u8> {

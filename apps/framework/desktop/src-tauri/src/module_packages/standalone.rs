@@ -48,16 +48,26 @@ fn prepare_code_at(installed: &Installed, source: &Path, base: &Path) -> Result<
     }
     let staging = base.join(format!("staging-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&staging).map_err(|error| error.to_string())?;
-    for relative in installed.files.keys() {
-        let relative = store::safe_relative(relative)?;
-        let target = staging.join(&relative);
-        fs::create_dir_all(target.parent().ok_or("MODULE_STANDALONE_CACHE_INVALID")?).map_err(|error| error.to_string())?;
-        fs::copy(source.join(&relative), target).map_err(|error| error.to_string())?;
-    }
-    store::verify_root_files(installed, &staging)?;
-    if let Err(error) = fs::rename(&staging, &destination) {
-        // A concurrent host may have published identical code. Never replace its directory.
-        if !destination.exists() { return Err(error.to_string()); }
+    // Cleanup is scoped to the unique directory we just created, never other staging folders.
+    let publish = (|| {
+        for relative in installed.files.keys() {
+            let relative = store::safe_relative(relative)?;
+            let target = staging.join(&relative);
+            fs::create_dir_all(target.parent().ok_or("MODULE_STANDALONE_CACHE_INVALID")?)
+                .map_err(|error| format!("MODULE_STANDALONE_CACHE_CREATE: {error}"))?;
+            fs::copy(source.join(&relative), target)
+                .map_err(|error| format!("MODULE_STANDALONE_CACHE_COPY: {error}"))?;
+        }
+        store::verify_root_files(installed, &staging)?;
+        store::publish_directory(&staging, &destination)
+    })();
+    if !matches!(publish, Ok(store::Publication::Published)) {
+        if let Err(cleanup) = fs::remove_dir_all(&staging) {
+            let reason = publish.err().unwrap_or_else(|| "MODULE_STANDALONE_CACHE_EXISTS".into());
+            return Err(format!("{reason}; cache staging cleanup failed: {cleanup}"));
+        }
+        // A concurrent host may have published the same digest. Check every file before reuse.
+        publish?;
     }
     store::verify_root_files(installed, &destination)?;
     Ok(destination)
@@ -153,6 +163,12 @@ mod tests {
         files.insert("worker/entry.exe".into(), format!("{:x}", Sha256::digest(b"synthetic executable")));
         let manifest = serde_json::from_value(serde_json::json!({"schemaVersion":1,"id":"cache-fixture","label":"Fixture","version":"1.0.0","hostApi":2,"webApp":true,"target":"windows-x64","frontend":"frontend/index.html","worker":"worker/entry.exe","methods":[],"dataSchema":1,"source":{"commit":null,"dirty":true}})).unwrap();
         let installed = Installed { manifest, digest: "a".repeat(64), source:"imported".into(), origin_source_id: None, files };
+        fs::write(source.join("worker/entry.exe"), b"broken").unwrap();
+        fs::create_dir_all(cache.join("staging-unrelated")).unwrap();
+        assert!(prepare_code_at(&installed, &source, &cache).is_err());
+        assert!(cache.join("staging-unrelated").is_dir());
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 1, "orphaned staging directory");
+        fs::write(source.join("worker/entry.exe"), b"synthetic executable").unwrap();
         let path = prepare_code_at(&installed, &source, &cache).unwrap();
         assert_eq!(prepare_code_at(&installed, &source, &cache).unwrap(), path);
         fs::write(path.join("worker/entry.exe"), b"tampered").unwrap();
@@ -162,7 +178,87 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// Explicit opt-in native smoke. The supplied specification contains only synthetic test data.
+    // Both smoke tests use an empty temporary store. Surface a rejected receipt before looking up its version.
+    async fn import_frozen(manager: &super::super::ModuleManager, package: &Path) {
+        manager.import_package(package).await.unwrap();
+        let store = manager.store.lock().unwrap();
+        let receipt = store.state.imports.last().expect("missing package receipt");
+        assert_eq!(receipt.status, "installed", "import failed: {:?}", receipt.error);
+    }
+
+    #[test]
+    #[ignore = "requires two explicitly supplied trusted frozen Web App packages"]
+    fn frozen_web_app_upgrade_preserves_data_and_session_ownership() {
+        use serde_json::Value;
+        let spec_path = PathBuf::from(
+            std::env::var_os("OPENDESK_WEBAPP_UPGRADE_SMOKE").expect("specification required"),
+        );
+        assert!(spec_path.is_absolute());
+        let spec: Value = serde_json::from_slice(&fs::read(spec_path).unwrap()).unwrap();
+        let id = spec["moduleId"].as_str().unwrap();
+        assert!(store::valid_id(id));
+        tauri::async_runtime::block_on(async {
+            let (root, manager) = super::super::tests::test_manager();
+            let data = manager.store.lock().unwrap().module_data(id);
+            fs::create_dir_all(&data).unwrap();
+            for (path, value) in spec["dataFiles"].as_object().unwrap() {
+                let dest = data.join(store::safe_relative(path).unwrap());
+                fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                fs::write(dest, serde_json::to_vec(value).unwrap()).unwrap();
+            }
+            let marker = data.join("upgrade-test.marker");
+            fs::write(&marker, b"before").unwrap();
+            let mut previous: Option<Value> = None;
+            for key in ["previous", "current"] {
+                let path = PathBuf::from(spec[key]["package"].as_str().unwrap());
+                assert!(path.is_absolute());
+                let version = spec[key]["version"].as_str().unwrap();
+                let digest = spec[key]["sha256"].as_str().unwrap();
+                import_frozen(&manager, &path).await;
+                {
+                    let store = manager.store.lock().unwrap();
+                    assert!(store.state.versions.iter().any(|item| {
+                        item.manifest.id == id && item.manifest.version == version
+                            && item.manifest.web_app && item.digest == digest
+                    }));
+                    if let Some(old) = &previous {
+                        assert_eq!(store.state.versions.len(), 2);
+                        assert_eq!(store.state.selections[id].digest, old["digest"]);
+                    } else {
+                        assert!(!store.state.selections.contains_key(id));
+                    }
+                }
+                manager.select(id, version, digest).await.unwrap();
+                if previous.is_none() {
+                    manager.set_enabled(id, true).await.unwrap();
+                }
+                let session = manager.open(id).await.unwrap();
+                assert_eq!(session["version"], version);
+                assert_eq!(session["digest"], digest);
+                assert!(session["workerPid"].is_number());
+                if let Some(old) = &previous {
+                    assert_ne!(old["token"], session["token"]);
+                    assert!(manager.validate_session(
+                        old["token"].as_str().unwrap(), id, old["version"].as_str().unwrap(),
+                        old["digest"].as_str().unwrap(),
+                    ).await.is_err());
+                }
+                super::super::tests::ready(&manager, &session).await;
+                assert_eq!(manager.store.lock().unwrap().state.confirmed[id].digest, digest);
+                assert_eq!(fs::read(&marker).unwrap(), b"before");
+                previous = Some(session);
+            }
+            manager.shutdown().await.unwrap();
+            drop(manager);
+            let reloaded = store::Store::new(root.join("data"), &root.join("no-bundles")).unwrap();
+            assert_eq!(reloaded.state.selections[id].digest, spec["current"]["sha256"]);
+            assert!(reloaded.state.selections[id].enabled);
+            assert_eq!(fs::read(&marker).unwrap(), b"before");
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    /// Explicit opt-in native smoke with synthetic test data.
     #[test]
     #[ignore = "requires an explicitly built package and a manually inspected native window"]
     fn frozen_application_survives_host_shutdown() {
@@ -194,7 +290,7 @@ mod tests {
             let id = spec["moduleId"].as_str().unwrap();
             assert!(super::super::store::valid_id(id));
             let (root, manager) = super::super::tests::test_manager();
-            manager.import_package(&package).await.unwrap();
+            import_frozen(&manager, &package).await;
             let (version, digest, data) = {
                 let store = manager.store.lock().unwrap();
                 let installed = store.state.versions.iter().find(|entry| entry.manifest.id == id).unwrap();

@@ -30,6 +30,7 @@ const SKIPPED_CHILD_DIRS: &[&str] = &[
 ];
 
 pub fn semver_key(version: &str) -> Option<(u64, u64, u64)> {
+    if !super::store::valid_version(version) { return None; }
     let mut parts = version.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next()?.parse::<u64>().ok()?;
