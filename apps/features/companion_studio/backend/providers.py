@@ -18,10 +18,11 @@ from PIL import Image
 from opendesk_worker.ai import ApiConnection, SharedAI
 from opendesk_worker.ai_errors import AiError
 from opendesk_worker.ai_http import _base_url, _check_active, _check_key, _ResponseInput, api_connection, list_models_http
-from opendesk_worker.ai_storage import MISSING, config_lock, read_json, write_json
+from opendesk_worker.ai_storage import config_lock, write_json
 from opendesk_worker.secrets import SecretStoreError, WindowsSecretStore
 
 from .imaging import ACTION_PRESETS
+from .storage import StudioProviderError, read_studio_file
 
 
 MAX_IMAGE_WIRE = 24 * 1024 * 1024
@@ -74,10 +75,29 @@ FREE_PRESETS: dict[str, dict] = {
 }
 
 
-class StudioProviderError(ValueError):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
+def _valid_provider_settings(data: dict) -> bool:
+    active, configs = data.get('activePreset'), data.get('configs')
+    if not isinstance(active, str) or active not in FREE_PRESETS or not isinstance(configs, dict):
+        return False
+    refs = set()
+    for preset, entry in configs.items():
+        if preset not in FREE_PRESETS or not isinstance(entry, dict) or 'credentialRef' not in entry:
+            return False
+        # Clearing a previously unused preset creates a reference-only entry.
+        if 'baseUrl' in entry:
+            try:
+                _base_url(entry['baseUrl'])
+            except AiError:
+                return False
+        model = entry.get('model', '')
+        if not isinstance(model, str) or len(model) > 256 or any(ord(c) < 32 for c in model):
+            return False
+        ref = entry['credentialRef']
+        if ref is not None:
+            if not isinstance(ref, str) or not re.fullmatch('[a-f0-9]{32}', ref) or ref in refs:
+                return False
+            refs.add(ref)
+    return True
 
 
 class FreeProviderStore:
@@ -91,17 +111,17 @@ class FreeProviderStore:
         )
 
     def _read_raw(self) -> dict:
-        data = read_json(self._file, 64 * 1024)
-        if data is MISSING or not isinstance(data, dict) or data.get('schemaVersion') != 1:
-            return {'schemaVersion': 1, 'activePreset': 'zhipu', 'configs': {}}
-        return data
+        return read_studio_file(self._file, 64 * 1024, {'schemaVersion': 1, 'activePreset': 'zhipu', 'configs': {}},
+                                _valid_provider_settings)
 
     def public(self) -> dict:
         with config_lock(self._lock):
-            raw = self._read_raw()
+            return self._public(self._read_raw())
+
+    def _public(self, raw: dict) -> dict:
         out_configs = {}
         for pid, preset in FREE_PRESETS.items():
-            saved = raw.get('configs', {}).get(pid) or {}
+            saved = raw['configs'].get(pid, {})
             ref = saved.get('credentialRef')
             has_key = bool(ref and self._vault.has(ref))
             out_configs[pid] = {
@@ -114,9 +134,32 @@ class FreeProviderStore:
                 'hasKey': has_key,
             }
         return {
-            'activePreset': raw.get('activePreset') if raw.get('activePreset') in FREE_PRESETS else 'zhipu',
+            'activePreset': raw['activePreset'],
             'configs': out_configs,
         }
+
+    def _commit(self, raw: dict, preset_id: str, entry: dict, active: str) -> dict:
+        """Keep the previous key live until the replacement configuration is durable."""
+        old = raw['configs'].get(preset_id, {}).get('credentialRef')
+        new = entry['credentialRef']
+        updated = {**raw, 'activePreset': active, 'configs': {**raw['configs'], preset_id: entry}}
+        try:
+            if self._read_raw() != raw:
+                raise StudioProviderError('CONFIG_CHANGED', '渠道配置已变更，请重新加载后再保存。')
+            write_json(self._file, updated)
+        except Exception:
+            if new and new != old:
+                try:
+                    self._vault.delete(new)
+                except (OSError, SecretStoreError):
+                    raise StudioProviderError('KEY_CLEANUP', '渠道设置未保存，请检查数据目录中新凭据的清理状态。') from None
+            raise
+        if old and old != new:
+            try:
+                self._vault.delete(old)
+            except (OSError, SecretStoreError):
+                raise StudioProviderError('KEY_CLEANUP', '渠道设置已保存，请检查数据目录中旧凭据的清理状态。') from None
+        return self._public(updated)
 
     def save(self, preset_id: str, *, base_url: str | None = None, model: str | None = None, api_key: str | None = None) -> dict:
         if preset_id not in FREE_PRESETS:
@@ -129,58 +172,40 @@ class FreeProviderStore:
             _check_key(api_key)
         with config_lock(self._lock):
             raw = self._read_raw()
-            configs = dict(raw.get('configs') or {})
-            entry = dict(configs.get(preset_id) or {})
-            old_ref = entry.get('credentialRef')
-            new_ref = old_ref
-            if api_key is not None and api_key.strip():
-                new_ref = uuid4().hex
+            entry = dict(raw['configs'].get(preset_id, {}))
+            ref = entry.get('credentialRef')
+            if api_key:
                 try:
-                    self._vault.save(new_ref, api_key.strip())
-                except SecretStoreError as exc:
-                    raise StudioProviderError('SECRET_STORE', str(exc)) from None
-            entry.update({'baseUrl': clean_url, 'model': clean_model, 'credentialRef': new_ref})
-            configs[preset_id] = entry
-            raw['activePreset'] = preset_id
-            raw['configs'] = configs
-            write_json(self._file, raw)
-            if old_ref and new_ref != old_ref:
-                self._vault.delete(old_ref)
-        return self.public()
+                    ref = self._vault.put(api_key)
+                except (SecretStoreError, OSError):
+                    raise StudioProviderError('SECRET_STORE', '无法保护该渠道的 API Key，请检查 Windows 凭据环境。') from None
+            entry.update({'baseUrl': clean_url, 'model': clean_model, 'credentialRef': ref})
+            return self._commit(raw, preset_id, entry, preset_id)
 
     def clear_key(self, preset_id: str) -> dict:
         if preset_id not in FREE_PRESETS:
             raise StudioProviderError('INVALID_PRESET', '不支持的免费模型渠道。')
         with config_lock(self._lock):
             raw = self._read_raw()
-            configs = dict(raw.get('configs') or {})
-            entry = dict(configs.get(preset_id) or {})
-            old_ref = entry.get('credentialRef')
+            entry = dict(raw['configs'].get(preset_id, {}))
             entry['credentialRef'] = None
-            configs[preset_id] = entry
-            raw['configs'] = configs
-            write_json(self._file, raw)
-            if old_ref:
-                self._vault.delete(old_ref)
-        return self.public()
+            return self._commit(raw, preset_id, entry, raw['activePreset'])
 
     def resolve_runtime(self, preset_id: str, model_override: str | None = None) -> tuple[str, str, str]:
         if preset_id not in FREE_PRESETS:
             raise StudioProviderError('INVALID_PRESET', '不支持的免费模型渠道。')
         with config_lock(self._lock):
             raw = self._read_raw()
-            entry = dict((raw.get('configs') or {}).get(preset_id) or {})
-        base_url = _base_url(entry.get('baseUrl') or FREE_PRESETS[preset_id]['baseUrl'])
-        model = (model_override or entry.get('model') or FREE_PRESETS[preset_id]['defaultModel']).strip()
-        if not model:
-            raise StudioProviderError('MODEL_REQUIRED', '请先填写或选择一个模型 ID。')
-        ref = entry.get('credentialRef')
-        key = ''
-        if ref:
+            entry = raw['configs'].get(preset_id, {})
+            base_url = _base_url(entry.get('baseUrl') or FREE_PRESETS[preset_id]['baseUrl'])
+            model = (model_override or entry.get('model') or FREE_PRESETS[preset_id]['defaultModel']).strip()
+            if not model:
+                raise StudioProviderError('MODEL_REQUIRED', '请先填写或选择一个模型 ID。')
+            ref = entry.get('credentialRef')
             try:
-                key = self._vault.load(ref)
-            except SecretStoreError as exc:
-                raise StudioProviderError('SECRET_STORE', f'无法解密该渠道的 API Key：{exc}') from None
+                key = self._vault.get(ref) if ref else ''
+            except (SecretStoreError, OSError):
+                raise StudioProviderError('SECRET_STORE', '无法读取该渠道的 API Key，请重新保存凭据。') from None
         parsed = urlsplit(base_url)
         is_local = parsed.hostname in ('127.0.0.1', 'localhost', '::1')
         if not key and not is_local:

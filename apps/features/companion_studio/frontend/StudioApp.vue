@@ -7,8 +7,6 @@ import {
   KeyRound,
   LoaderCircle,
   PawPrint,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
   Scissors,
@@ -19,9 +17,13 @@ import {
   X,
 } from '@lucide/vue';
 import { errorMessage, type LimitedHost } from '../../../framework/module-sdk/src/index';
-import MasterOutput from './MasterOutput.vue';
+import ActionParameters from './ActionParameters.vue';
+import StudioPreview from './StudioPreview.vue';
+import StudioExport from './StudioExport.vue';
+import { registerProject } from './registration';
+import { withUpload } from './upload';
 import { useActionPreview } from './preview';
-import { masterSize, uploadLimitMiB, useOutputQuality, type UploadKind } from './quality';
+import { masterSize, uploadLimitMiB, useOutputQuality } from './quality';
 import type {
   ActionId,
   EngineKind,
@@ -90,9 +92,6 @@ let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 
 // Preview & zero-cost re-matting state
-const previewBg = ref<'checker' | 'light' | 'dark'>('checker');
-const previewSize = ref<96 | 160 | 256 | 'native'>(160);
-const previewPlaying = ref(true);
 const rematteBusy = computed(() => activeJob.value?.status === 'running' && activeJob.value.engine === 'rematte');
 const rematteMode = ref<MatteMode>('auto');
 const rematteTolerance = ref(46);
@@ -104,7 +103,6 @@ const rematteLoop = ref<'cycle' | 'pingpong'>('pingpong');
 
 // Export & host registration
 const registerBusy = ref(false);
-const lastRegisteredPetId = ref('');
 
 const activeProject = computed<StudioProject | null>(() => {
   const list = boot.value?.projects ?? [];
@@ -114,12 +112,6 @@ const activeProject = computed<StudioProject | null>(() => {
 const activeActionMeta = computed(() => activeProject.value?.actions[activeAction.value] ?? null);
 const { preview, loading: previewLoading, failure: previewFailure, load: loadActionPreview, clear: clearPreview } =
   useActionPreview(props.host, activeProject, activeAction);
-const previewSrc = computed(() => {
-  const current = preview.value;
-  if (!current) return '';
-  return previewPlaying.value ? current.previewUrl || current.stillUrl : current.stillUrl || current.previewUrl;
-});
-
 const activeFreeConfig = computed(() => boot.value?.freeProviders.configs[freePresetId.value] ?? null);
 const activeFreeModelKind = computed<'image' | 'video'>(() => {
   const cfg = activeFreeConfig.value;
@@ -140,7 +132,6 @@ const {
   canvas, rematteCanvas, canvasOptions, video, fps, startSec, durationSec, maxFrames, clipLimit,
   imageSize, canSizeSheet, generationQuality, desktopSize,
 } = useOutputQuality(activeActionMeta, generationEngine, sharedApiMode);
-const previewPixels = computed(() => previewSize.value === 'native' ? desktopSize.value : previewSize.value);
 const masterHint = '4K 透明母版需更多磁盘空间和处理时间。预览和注册使用另存的播放版，自动适配至 768×768 像素、32 MiB 以内。';
 const localLimitMiB = computed(() => uploadLimitMiB(localSubMode.value === 'local_video' ? 'video' : 'sprite', canvas.value));
 const localTooLarge = computed(() => engineTab.value === 'local' && (localFile.value?.size ?? 0) > localLimitMiB.value * 1024 * 1024);
@@ -227,35 +218,6 @@ async function loadBootstrap() {
   }
 }
 
-// Keep reads near 1 MiB and the Base64 payload of each request below the 64 KiB RPC limit.
-async function uploadFileChunked(kind: UploadKind, file: File): Promise<string> {
-  const size = canvas.value;
-  const limit = uploadLimitMiB(kind, size);
-  if (file.size > limit * 1024 * 1024) throw new Error(`文件大小超过 ${limit} MiB 限制，请选择更小的文件。`);
-  const { uploadId } = await props.host.callWorker<{ uploadId: string }>('studio.upload.begin', {
-    kind,
-    fileName: file.name,
-    totalBytes: file.size,
-    ...(kind === 'video' && size === masterSize ? { canvasSize: size } : {}),
-  });
-  const chunkSize = 33 * 1024;
-  const blockSize = 32 * chunkSize;
-  for (let start = 0; start < file.size; start += blockSize) {
-    const bytes = new Uint8Array(await file.slice(start, start + blockSize).arrayBuffer());
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      if (disposed) throw new Error('工坊已关闭，停止传输。');
-      const slice = bytes.subarray(offset, offset + chunkSize);
-      await props.host.callWorker('studio.upload.chunk', {
-        uploadId,
-        dataBase64: btoa(String.fromCharCode(...slice)),
-      });
-    }
-    if (kind !== 'character') mediaUploadProgress.value = Math.floor((start + bytes.length) * 100 / file.size);
-  }
-  await props.host.callWorker('studio.upload.finish', { uploadId });
-  return uploadId;
-}
-
 function onPickNewCharacter(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -274,12 +236,12 @@ async function createProject() {
   error.value = '';
   notice.value = '';
   try {
-    const uploadId = await uploadFileChunked('character', newCharFile.value);
-    const created = await props.host.callWorker<StudioProject>('studio.project.create', {
-      label: newLabel.value.trim(),
-      description: newDesc.value.trim(),
-      uploadId,
-    });
+    const created = await withUpload({
+      host: props.host, kind: 'character', file: newCharFile.value,
+      canvas: canvas.value, disposed: () => disposed,
+    }, uploadId => props.host.callWorker<StudioProject>('studio.project.create', {
+      label: newLabel.value.trim(), description: newDesc.value.trim(), uploadId,
+    }));
     if (boot.value) {
       boot.value.projects = [created, ...boot.value.projects];
     }
@@ -441,18 +403,25 @@ async function startJob(engine: EngineKind) {
       params.presetId = freePresetId.value;
       params.freeModel = freeModel.value.trim();
       params.apiMode = freeApiMode.value;
-    } else if (engine === 'local_video' || engine === 'local_sprite') {
+    }
+    const start = (uploadId?: string) => props.host.callWorker<JobView>(
+      'studio.job.start', uploadId ? { ...params, uploadId } : params,
+    );
+    let job: JobView;
+    if (engine === 'local_video' || engine === 'local_sprite') {
       if (!localFile.value) {
         error.value = engine === 'local_video' ? '请先选择本地参考视频或动图。' : '请先选择一个本地动作精灵表图片。';
         return;
       }
       mediaUploadProgress.value = 0;
-      params.uploadId = await uploadFileChunked(engine === 'local_video' ? 'video' : 'sprite', localFile.value);
-      mediaUploadProgress.value = null;
-      if (disposed) return;
+      job = await withUpload({
+        host: props.host, kind: engine === 'local_video' ? 'video' : 'sprite',
+        file: localFile.value, canvas: canvas.value, disposed: () => disposed,
+        progress: percent => { mediaUploadProgress.value = percent; },
+      }, start);
+    } else {
+      job = await start();
     }
-
-    const job = await props.host.callWorker<JobView>('studio.job.start', params);
     receiveJob(job);
   } catch (cause) {
     notice.value = '';
@@ -541,21 +510,12 @@ async function updatePrimaryAction(val: string) {
 async function registerToMokuDesk(andSelect: boolean) {
   const proj = activeProject.value;
   if (!proj || registerBusy.value) return;
-  if (!props.host.companions) {
-    error.value = '当前 MokuDesk 宿主版本尚不支持动态注册自定义桌宠，请先升级至 MokuDesk 0.30.0。';
-    return;
-  }
   registerBusy.value = true;
   error.value = '';
   notice.value = '';
   try {
-    const exported = await props.host.callWorker<{ exportId: string; petId: string; label: string }>('studio.pet.export', {
-      projectId: proj.id,
-    });
-    const registered = await props.host.companions.install(exported.exportId);
-    lastRegisteredPetId.value = registered.id;
+    const registered = await registerProject(props.host, proj.id, andSelect);
     if (andSelect) {
-      await props.host.companions.select(registered.id);
       notice.value = `已将「${registered.label}」注册并立即设为当前 MokuDesk 桌面宠物！`;
     } else {
       notice.value = `已将「${registered.label}」注册到 MokuDesk 宠物列表，可在「设置 → 宠物陪伴」中随时选用。`;
@@ -843,85 +803,16 @@ onBeforeUnmount(() => {
               <p v-if="localTooLarge" class="alert alert-error" role="alert">文件超过当前的 {{ localLimitMiB }} MiB 上限，请选择较小的文件。</p>
             </template>
 
-            <!-- Action description & output parameters -->
-            <div v-if="video" class="cs-row-3">
-              <label class="cs-field"><span>起始秒数</span><input v-model.number="startSec" type="number" min="0" max="300" step="0.2" /></label>
-              <label class="cs-field"><span>截取时长(秒)</span><input v-model.number="durationSec" type="number" min="0.5" max="12" step="0.5" /></label>
-              <label class="cs-field"><span>最大帧数</span><input v-model.number="maxFrames" type="number" min="4" max="48" /></label>
-            </div>
-            <template v-if="engineTab !== 'local'">
-              <label class="cs-field">
-                <span>动作内容描述</span>
-                <textarea v-model="actionHint" rows="2" maxlength="500" placeholder="描述希望角色做出的具体肢体动作…" />
-              </label>
-
-              <div class="cs-row" style="justify-content:space-between">
-                <button type="button" class="button button-quiet button-small" :disabled="planningPrompt" @click="planPromptNow">
-                  <LoaderCircle v-if="planningPrompt" :size="12" class="spinning" />
-                  <Sparkles v-else :size="12" />
-                  预览 / 编辑发送给模型的完整提示词
-                </button>
-                <button v-if="promptEditorOpen" type="button" class="button button-quiet button-small" @click="promptEditorOpen = false">收起提示词</button>
-              </div>
-              <label v-if="promptEditorOpen" class="cs-field">
-                <span>自定义最终提示词（留空则按上方描述自动构建）</span>
-                <textarea v-model="customPrompt" rows="3" maxlength="3000" />
-              </label>
-            </template>
-
-            <div :class="canSizeSheet ? 'cs-row-3' : 'cs-row-2'">
-              <label v-if="!video" class="cs-field">
-                <span>精灵表网格</span>
-                <select v-model="gridPreset">
-                  <option value="2x2">2×2（4 帧）</option>
-                  <option value="3x2">3×2（6 帧，推荐）</option>
-                  <option value="4x2">4×2（8 帧）</option>
-                </select>
-              </label>
-              <label v-if="canSizeSheet" class="cs-field">
-                <span>AI 精灵表尺寸</span>
-                <select v-model="imageSize">
-                  <option value="1024x1024">1024×1024（默认）</option>
-                  <option value="1536x1024">1536×1024（横版）</option>
-                  <option value="1024x1536">1024×1536（竖版）</option>
-                </select>
-              </label>
-              <label class="cs-field">
-                <span>输出画布</span>
-                <select v-model="canvas" aria-label="生成输出画布">
-                  <option v-for="p in canvasOptions" :key="p.size" :value="p.size">{{ p.size }}×{{ p.size }}（{{ p.label }}）</option>
-                </select>
-              </label>
-              <p v-if="video && clipLimit !== null" class="cs-muted cs-field-hint">
-                按 {{ fps }} FPS 最多截取约 {{ clipLimit }} 秒。
-              </p>
-              <p v-else-if="video" class="cs-muted cs-field-hint" role="alert">起点 0–300 秒，时长 0.5–12 秒，帧数 4–48，帧率 2–24。</p>
-            </div>
-            <p v-if="canSizeSheet" class="cs-muted">
-              每格约 {{ cellSize }} 像素。大尺寸需模型支持，费用可能变化。
-            </p>
-            <p v-if="canvas === masterSize" class="cs-muted cs-master-hint">
-              {{ masterHint }}放大画布无法补回源图细节。
-            </p>
-            <div class="cs-row-3">
-              <label class="cs-field">
-                <span>初始去背景方式</span>
-                <select v-model="genMatteMode">
-                  <option v-for="m in boot.matteModes" :key="m" :value="m">{{ matteLabels[m] }}</option>
-                </select>
-              </label>
-              <label class="cs-field">
-                <span>帧率 (FPS)</span>
-                <input v-model.number="fps" type="number" min="2" max="24" />
-              </label>
-              <label class="cs-field">
-                <span>循环方式</span>
-                <select v-model="genLoopMode">
-                  <option value="pingpong">往返平滑呼吸</option>
-                  <option value="cycle">首尾循环</option>
-                </select>
-              </label>
-            </div>
+            <ActionParameters
+              v-model:start-sec="startSec" v-model:duration-sec="durationSec" v-model:max-frames="maxFrames"
+              v-model:action-hint="actionHint" v-model:custom-prompt="customPrompt" v-model:prompt-editor-open="promptEditorOpen"
+              v-model:grid-preset="gridPreset" v-model:image-size="imageSize" v-model:canvas="canvas"
+              v-model:gen-matte-mode="genMatteMode" v-model:fps="fps" v-model:gen-loop-mode="genLoopMode"
+              :video="video" :local="engineTab === 'local'" :planning-prompt="planningPrompt"
+              :can-size-sheet="canSizeSheet" :canvas-options="canvasOptions" :clip-limit="clipLimit"
+              :cell-size="cellSize" :master-hint="masterHint" :matte-modes="boot.matteModes"
+              :matte-labels="matteLabels" @plan="planPromptNow"
+            />
 
             <!-- Live Progress or Start Button -->
             <div v-if="mediaUploadProgress !== null" class="cs-progress-box" role="status">
@@ -952,59 +843,11 @@ onBeforeUnmount(() => {
 
         <!-- RIGHT COLUMN: Transparent Inspection Stage, Zero-Cost Re-Matte & Registration -->
         <div class="cs-col">
-          <section class="cs-card" aria-label="透明桌宠实景预览">
-            <div class="cs-card-head">
-              <h3><PawPrint :size="15" />透明桌宠实景验收</h3>
-              <div class="cs-row">
-                <button type="button" class="cs-pill" :aria-pressed="previewBg === 'checker'" @click="previewBg = 'checker'">棋盘底</button>
-                <button type="button" class="cs-pill" :aria-pressed="previewBg === 'light'" @click="previewBg = 'light'">浅底</button>
-                <button type="button" class="cs-pill" :aria-pressed="previewBg === 'dark'" @click="previewBg = 'dark'">深底</button>
-              </div>
-            </div>
-
-            <div class="cs-stage-wrap">
-              <div class="cs-stage" :class="['bg-' + previewBg, { 'cs-native': previewSize === 'native' && previewSrc }]">
-                <img
-                  v-if="previewSrc"
-                  :src="previewSrc"
-                  :alt="activeProject.label"
-                  class="cs-stage-pet"
-                  :style="previewPixels ? { width: previewPixels + 'px', height: previewPixels + 'px' } : {}"
-                />
-                <div v-else-if="!activeActionMeta" class="cs-stage-message">
-                  <p class="cs-muted">当前「{{ boot.actionPresets[activeAction]?.short }}」槽位尚未生成动作。</p>
-                  <p class="cs-muted">请在左侧选择生成方式并点击生成，结果将实时展示于此。</p>
-                </div>
-              </div>
-              <span v-if="previewLoading" class="cs-muted" role="status">正在加载动画预览…</span>
-              <div v-if="previewFailure" class="alert alert-error" role="alert">
-                <span>预览加载失败。{{ previewFailure }}</span>
-                <button type="button" class="button button-secondary button-small" @click="loadActionPreview()">重试预览</button>
-              </div>
-
-              <div v-if="preview && activeActionMeta" class="cs-row" style="justify-content:space-between">
-                <div class="cs-row">
-                  <button type="button" class="button button-secondary button-small" :disabled="!preview.previewUrl || !preview.stillUrl" @click="previewPlaying = !previewPlaying">
-                    <Pause v-if="previewPlaying" :size="13" /><Play v-else :size="13" />
-                    {{ previewPlaying ? '静态预览' : '播放动画' }}
-                  </button>
-                  <button v-for="sz in ([96, 160, 256] as const)" :key="sz" type="button" class="cs-pill" :aria-pressed="previewSize === sz" @click="previewSize = sz">{{ sz }}px</button>
-                  <button type="button" class="cs-pill" :aria-pressed="previewSize === 'native'" @click="previewSize = 'native'">播放版原尺寸</button>
-                </div>
-                <span class="cs-muted">{{ activeActionMeta.frameCount }} 帧 · {{ activeActionMeta.fps }} FPS · {{ Math.round(activeActionMeta.fileSize / 1024) }} KB</span>
-              </div>
-              <div v-if="activeActionMeta" class="cs-dimensions">
-                <span v-if="activeActionMeta.sourceWidth && activeActionMeta.sourceHeight">处理帧 <strong>{{ activeActionMeta.sourceWidth }}×{{ activeActionMeta.sourceHeight }}</strong></span>
-                <span v-if="activeActionMeta.subjectWidth && activeActionMeta.subjectHeight">主体范围 <strong>{{ activeActionMeta.subjectWidth }}×{{ activeActionMeta.subjectHeight }}</strong></span>
-                <span v-if="desktopSize">桌面播放版 <strong>{{ desktopSize }}×{{ desktopSize }}</strong></span>
-              </div>
-              <MasterOutput v-if="activeActionMeta" :action="activeActionMeta" />
-
-              <div v-if="preview?.frameThumbs.length" class="cs-strip" aria-label="关键帧缩略检查">
-                <img v-for="(thumb, idx) in preview.frameThumbs" :key="idx" :src="thumb" :alt="`关键帧 ${idx + 1}`" />
-              </div>
-            </div>
-          </section>
+          <StudioPreview
+            :label="activeProject.label" :action-label="boot.actionPresets[activeAction]?.short ?? activeAction"
+            :active-action-meta="activeActionMeta" :desktop-size="desktopSize" :preview="preview"
+            :preview-loading="previewLoading" :preview-failure="previewFailure" @retry="loadActionPreview()"
+          />
 
           <!-- Zero-cost local re-matting -->
           <section v-if="activeActionMeta" class="cs-card" aria-label="零成本重新抠图与调速">
@@ -1065,49 +908,11 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <!-- Register to MokuDesk Companion -->
-          <section class="cs-card" aria-label="注册到 MokuDesk 桌宠">
-            <div class="cs-card-head">
-              <h3><PawPrint :size="15" />安装到 MokuDesk 桌面宠物</h3>
-              <span v-if="!host.companions" class="cs-badge">需升级宿主 0.30.0</span>
-            </div>
-            <p class="cs-muted">
-              已就绪动作：
-              <strong v-if="Object.keys(activeProject.actions).length">
-                {{ Object.keys(activeProject.actions).map(a => boot?.actionPresets[a as ActionId]?.short ?? a).join('、') }}
-              </strong>
-              <span v-else>暂无（请先至少生成「待机」动作）</span>
-            </p>
-            <label v-if="Object.keys(activeProject.actions).some(a => ['walk', 'wave', 'thinking'].includes(a))" class="cs-field">
-              <span>主点击触发的临时互动动作</span>
-              <select :value="activeProject.primaryAction ?? ''" @change="updatePrimaryAction(($event.target as HTMLSelectElement).value)">
-                <option value="">自动选择</option>
-                <option v-for="a in (['wave', 'thinking', 'walk'] as const).filter(k => Boolean(activeProject?.actions[k]))" :key="a" :value="a">
-                  {{ boot?.actionPresets[a]?.label }}
-                </option>
-              </select>
-            </label>
-            <div class="cs-row">
-              <button
-                type="button"
-                class="button button-secondary"
-                :disabled="!activeProject.actions.idle || registerBusy || jobBusy"
-                @click="registerToMokuDesk(false)"
-              >
-                仅注册到宠物列表
-              </button>
-              <button
-                type="button"
-                class="button button-primary"
-                :disabled="!activeProject.actions.idle || registerBusy || jobBusy"
-                @click="registerToMokuDesk(true)"
-              >
-                <LoaderCircle v-if="registerBusy" :size="14" class="spinning" />
-                <Check v-else :size="14" />
-                注册并立即设为桌面宠物
-              </button>
-            </div>
-          </section>
+          <StudioExport
+            :active-project="activeProject" :presets="boot.actionPresets" :available="Boolean(host.companions)"
+            :job-busy="jobBusy" :register-busy="registerBusy"
+            @primary="updatePrimaryAction" @register="registerToMokuDesk"
+          />
         </div>
       </div>
     </main>
