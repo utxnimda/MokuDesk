@@ -20,6 +20,43 @@ from opendesk_worker.ai_errors import AiError
 from opendesk_worker.ai_http import api_connection, list_models_http, normalize_proxy_url, reply_http
 
 
+def make_tls_fixture(directory):
+    """Create a one-day loopback fixture. Neither path writes to a certificate store."""
+    key, cert = directory / 'fixture.key', directory / 'fixture.pem'
+    openssl = shutil.which('openssl')
+    if not openssl and (git := shutil.which('git')):
+        candidate = Path(git).parent.parent / 'usr/bin/openssl.exe'
+        if candidate.is_file():
+            openssl = str(candidate)
+    if openssl:
+        command = [openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                   '-keyout', str(key), '-out', str(cert), '-subj', '/CN=model.invalid',
+                   '-addext', 'subjectAltName=DNS:model.invalid,IP:2001:db8::1,IP:192.0.2.1']
+    elif pwsh := shutil.which('pwsh'):
+        # Some Windows Git distributions omit openssl.exe. Use only the temporary cwd.
+        command = [pwsh, '-NoProfile', '-NonInteractive', '-Command', """
+using namespace System.Security.Cryptography
+using namespace System.Security.Cryptography.X509Certificates
+$ErrorActionPreference = 'Stop'
+$rsa = [RSA]::Create(2048)
+$request = [CertificateRequest]::new('CN=model.invalid', $rsa, [HashAlgorithmName]::SHA256,
+                                    [RSASignaturePadding]::Pkcs1)
+$san = [SubjectAlternativeNameBuilder]::new()
+$san.AddDnsName('model.invalid')
+$san.AddIpAddress([ipaddress]'2001:db8::1')
+$san.AddIpAddress([ipaddress]'192.0.2.1')
+$request.CertificateExtensions.Add($san.Build())
+$now = [DateTimeOffset]::UtcNow
+$cert = $request.CreateSelfSigned($now.AddMinutes(-1), $now.AddDays(1))
+[IO.File]::WriteAllText('fixture.key', $rsa.ExportPkcs8PrivateKeyPem())
+[IO.File]::WriteAllText('fixture.pem', $cert.ExportCertificatePem())
+"""]
+    else:
+        raise unittest.SkipTest('HTTPS fixture requires OpenSSL or PowerShell 7.1+')
+    subprocess.run(command, cwd=directory, stdout=subprocess.DEVNULL, check=True, timeout=20)
+    return cert, key
+
+
 @contextmanager
 def serving(server):
     with server:
@@ -200,20 +237,8 @@ class ProxyTests(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 2)
 
     def test_verified_https_catalog_and_stream_via_both_tunnels(self):
-        # A short-lived private test CA, never installed into the system trust store.
-        openssl = shutil.which('openssl')
-        if not openssl and shutil.which('git'):
-            candidate = Path(shutil.which('git')).parent.parent / 'usr/bin/openssl.exe'
-            if candidate.is_file():
-                openssl = str(candidate)
-        if not openssl:
-            self.skipTest('Requires the OpenSSL CLI (also included with Git for Windows).')
         temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        key, cert = temp / 'fixture.key', temp / 'fixture.pem'
-        subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-                        '-keyout', str(key), '-out', str(cert), '-subj', '/CN=model.invalid',
-                        '-addext', 'subjectAltName=DNS:model.invalid,IP:2001:db8::1,IP:192.0.2.1'],
-                       cwd=temp, capture_output=True, check=True, timeout=20)
+        cert, key = make_tls_fixture(temp)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(cert, key)
         names = []

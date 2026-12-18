@@ -1,6 +1,6 @@
 {
   "name": "opendesk",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "private": true,
   "type": "module",
   "description": "A local desktop workbench framework; business modules are added explicitly.",
@@ -14,6 +14,7 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "test:frontend": "vitest run",
     "test:worker": "node scripts/python.mjs test",
+    "test:registration": "node scripts/python.mjs test-registration",
     "test:partner": "node scripts/python.mjs test-partner",
     "test:companion-studio": "node scripts/python.mjs test-companion-studio",
     "test:versioning": "node --test tests/versioning/*.test.mjs",

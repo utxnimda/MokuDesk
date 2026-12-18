@@ -2,16 +2,22 @@ import { copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, worker, workerComposition, desktop, pythonExecutable, run } from './environment.mjs';
 
-const python = pythonExecutable();
+const tests = new Map([
+  ['test', 'tests/worker'],
+  ['test-registration', 'tests/desktop'],
+  ['test-partner', 'apps/features/virtual_partner/tests'],
+  ['test-companion-studio', 'apps/features/companion_studio/tests'],
+]);
 const mode = process.argv[2];
-if (mode === 'test' || mode === 'test-partner' || mode === 'test-companion-studio') {
-  const tests = mode === 'test' ? 'tests/worker'
-    : mode === 'test-partner' ? 'apps/features/virtual_partner/tests'
-    : 'apps/features/companion_studio/tests';
-  run(python, ['-X', 'utf8', '-m', 'unittest', 'discover', '-s', join(root, tests), '-v'], {
+const usage = 'Usage: node scripts/python.mjs ' + [...tests.keys(), 'bundle'].join('|');
+if (mode === '--help' || mode === '-h') {
+  console.log(usage);
+} else if (tests.has(mode)) {
+  run(pythonExecutable(), ['-X', 'utf8', '-m', 'unittest', 'discover', '-s', join(root, tests.get(mode)), '-v'], {
     env: { ...process.env, PYTHONPATH: worker, PYTHONDONTWRITEBYTECODE: '1' },
   });
 } else if (mode === 'bundle') {
+  const python = pythonExecutable();
   const target = 'x86_64-pc-windows-msvc';
   if (process.platform !== 'win32' || process.arch !== 'x64' ||
       (process.env.OPENDESK_TARGET && process.env.OPENDESK_TARGET !== target)) {
@@ -38,5 +44,6 @@ if (mode === 'test' || mode === 'test-partner' || mode === 'test-companion-studi
   mkdirSync(output, { recursive: true });
   copyFileSync(join(bundle, 'opendesk-worker.exe'), join(output, 'opendesk-worker-' + target + '.exe'));
 } else {
-  throw new Error('Expected test, test-partner or bundle');
+  console.error(usage);
+  process.exitCode = 1;
 }

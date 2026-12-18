@@ -6,18 +6,17 @@
  * internals, generated code, Rust macros and runtime ownership still need review.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, realpathSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import { parse as parseVue } from 'vue/compiler-sfc';
-import { moduleSourceDirectory, readDistribution } from './distribution.mjs';
+import { MODULE_DEFINITIONS, moduleSourceDirectory, readDistribution } from './distribution.mjs';
 import { pythonExecutable } from './environment.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ignored = new Set(['node_modules', '.tools', '.cache', 'dist', 'target', '.git', '.venv', '__pycache__']);
-const composition = 'apps/framework/frontend/src/core/discovery.ts';
 const hostAdapter = 'apps/framework/frontend/src/core/host.ts';
 const required = ['AGENTS.md', 'docs/principles.md', 'docs/architecture.md', 'docs/adding-a-module.md'];
 const errors = [];
@@ -37,6 +36,7 @@ function filesBelow(path) {
 
 function featureOwner(path) {
   const parts = normalize(path).replace(/^\//, '').split('/');
+  if (parts[0] === 'plugins' && parts[1]) return 'plugins/' + parts[1];
   const index = parts.indexOf('features');
   if (index < 0 || !parts[index + 1]) return undefined;
   const next = parts[index + 1];
@@ -46,14 +46,17 @@ function featureOwner(path) {
 function sourceTarget(file, specifier) {
   // Current project intentionally has no TS/Vite path aliases. A new alias must
   // extend this resolver; unresolved aliases pointing at features are rejected.
-  if (specifier.startsWith('.')) return rel(resolve(root, dirname(file), specifier));
-  return normalize(specifier).replace(/^[@/~]+/, '');
+  const imported = normalize(specifier);
+  const path = imported.startsWith('.')
+    ? resolve(root, dirname(file), imported)
+    : resolve(root, imported.replace(/^[@/~]+/, ''));
+  return rel(existsSync(path) ? realpathSync(path) : path);
 }
 
 function dependency(file, line, specifier, frontend = false) {
   const target = sourceTarget(file, specifier);
   const owner = featureOwner(target);
-  if (file.startsWith('apps/framework/') && owner && file !== composition) {
+  if (file.startsWith('apps/framework/') && owner) {
     report(file, line, 'framework-dependency', `Framework cannot import a feature: ${specifier}`);
   }
   const current = featureOwner(file);
@@ -210,11 +213,11 @@ function inspectRust(file, text) {
       const end = tokens.findIndex((entry, position) => position > index && entry.value === ';');
       const imported = tokens.slice(index + 1, end < 0 ? tokens.length : end);
       const path = imported.map((entry) => entry.value).join('').replaceAll('::', '/');
-      if (file.startsWith('apps/framework/') && imported.some((entry) => entry.kind === 'word' && entry.value === 'features')) {
+      if (file.startsWith('apps/framework/') && imported.some((entry) => entry.kind === 'word' && ['features', 'plugins'].includes(entry.value))) {
         report(file, token.line, 'framework-dependency', 'Framework cannot import a Rust features namespace.');
       } else dependency(file, token.line, path);
     }
-    if (token.value === 'mod' && tokens[index + 1]?.value === 'features' && file.startsWith('apps/framework/')) {
+    if (token.value === 'mod' && ['features', 'plugins'].includes(tokens[index + 1]?.value) && file.startsWith('apps/framework/')) {
       report(file, token.line, 'framework-dependency', 'Framework cannot declare a concrete features module.');
     }
     if (token.value === 'path' && tokens[index + 1]?.value === '=' && tokens[index + 2]?.kind === 'string') dependency(file, token.line, tokens[index + 2].value);
@@ -227,14 +230,42 @@ function inspectRust(file, text) {
   }
 }
 
-function inspectPython(paths) {
+// Python integrations expose top-level package names through their build search path.
+const sharedPythonRoot = 'plugins/_shared/python';
+const webAppPackage = sharedPythonRoot + '/mokudesk_webapp';
+const webAppBackends = ['deepseek-harness', 't3-code'].map((id) =>
+  MODULE_DEFINITIONS[id].externalBuilder.projectPath + '/backend',
+);
+const inWebAppPackage = (path) => path === webAppPackage || path.startsWith(webAppPackage + '/');
+const pythonRoots = new Map([['mokudesk_webapp', sharedPythonRoot]]);
+for (const definition of Object.values(MODULE_DEFINITIONS)) {
+  const path = definition.pythonPath;
+  if (path && definition.backend) pythonRoots.set(definition.backend.split('.')[0], path);
+  if (definition.externalBuilder) {
+    const backend = definition.externalBuilder.projectPath + '/backend';
+    if (!existsSync(resolve(root, backend))) continue;
+    for (const entry of readdirSync(resolve(root, backend), { withFileTypes: true })) {
+      if (entry.isDirectory() && !ignored.has(entry.name) && existsSync(resolve(root, backend, entry.name, '__init__.py'))) {
+        pythonRoots.set(entry.name, backend);
+      }
+    }
+  }
+}
+
+function inspectPythonFixture(file, source) {
+  inspectPython([resolve(root, file)], source);
+}
+
+function inspectPython(paths, fixtureSource = null) {
   if (!paths.length) return;
   const script = String.raw`
 import ast, json, pathlib, sys
 records = []
-for filename in json.load(sys.stdin):
+paths, fixture = json.load(sys.stdin)
+for filename in paths:
     try:
-        tree = ast.parse(pathlib.Path(filename).read_text(encoding="utf-8-sig"), filename=filename)
+        text = fixture if fixture is not None else pathlib.Path(filename).read_text(encoding="utf-8-sig")
+        tree = ast.parse(text, filename=filename)
     except (SyntaxError, UnicodeError) as error:
         records.append({"file": filename, "line": getattr(error, "lineno", 1), "kind": "parse", "value": str(error)})
         continue
@@ -255,13 +286,30 @@ for filename in json.load(sys.stdin):
                     records.append({"file": filename, "line": node.lineno, "kind": "method", "value": value})
                 elif name != "register":
                     records.append({"file": filename, "line": node.lineno, "kind": "import" if value is not None else "computed", "value": (value or "").replace(".", "/")})
-json.dump(records, sys.stdout)
+json.dump({"records": records, "stdlib": sorted(sys.stdlib_module_names)}, sys.stdout)
 `;
-  const result = spawnSync(pythonExecutable(), ['-X', 'utf8', '-c', script], { input: JSON.stringify(paths), encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+  const result = spawnSync(pythonExecutable(), ['-X', 'utf8', '-c', script], { input: JSON.stringify([paths, fixtureSource]), encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
   if (result.error || result.status !== 0) throw new Error(`Python AST check failed: ${result.error?.message ?? result.stderr}`);
-  for (const record of JSON.parse(result.stdout)) {
+  const { records, stdlib } = JSON.parse(result.stdout);
+  const standardLibrary = new Set(stdlib);
+  for (const record of records) {
     const file = rel(record.file);
-    if (record.kind === 'import') dependency(file, record.line, record.value);
+    if (record.kind === 'import') {
+      const [name] = record.value.split('/');
+      const prefix = pythonRoots.get(name);
+      const specifier = prefix ? prefix + '/' + record.value : record.value;
+      const target = sourceTarget(file, specifier);
+      if (inWebAppPackage(file)) {
+        if (!standardLibrary.has(name) && !inWebAppPackage(target)) {
+          report(file, record.line, 'shared-dependency', `Shared Web App code can only import itself and the Python standard library: ${record.value}`);
+        }
+        continue;
+      }
+      // Only these plugin backends bundle this package. Keep all other sibling
+      // checks and the framework's prohibition on importing plugin code intact.
+      if (inWebAppPackage(target) && webAppBackends.some((path) => file.startsWith(path + '/'))) continue;
+      dependency(file, record.line, specifier);
+    }
     else if (record.kind === 'computed') report(file, record.line, 'static-import', 'Computed Python imports need an explicit reviewed composition boundary.');
     else if (record.kind === 'method' && genericExecution.test(record.value)) report(file, record.line, 'execution-capability', 'Worker methods cannot expose generic shell/exec.');
     else if (record.kind === 'parse') report(file, record.line, 'python-parse', record.value);
@@ -336,6 +384,33 @@ function selfTest() {
   expect(`/* #[tauri::command] fn exec() {} /* nested */ */\nconst NOTE: &str = r#"#[tauri::command] fn exec() {}"#;`, undefined, inspectRust, 'apps/framework/desktop/src-tauri/src/fixture.rs');
   expect(`#[tauri::command]\nasync fn exec(command: String) {}`, 'execution-capability', inspectRust, 'apps/framework/desktop/src-tauri/src/fixture.rs');
   expect(`use crate::{settings, features::sample};`, 'framework-dependency', inspectRust, 'apps/framework/desktop/src-tauri/src/fixture.rs');
+  expect("import x from '../../../../../plugins/example/frontend/index';", 'framework-dependency');
+  expect('<script setup>import x from "/plugins/example/index"</script>', 'framework-dependency', inspectFrontend, file.replace('.ts', '.vue'));
+  expect("import x from '../../plugins/example/frontend/index';", undefined, inspectScript, 'apps/composition/main.ts');
+  expect("use crate::{plugins::example};", 'framework-dependency', inspectRust, 'apps/framework/desktop/src-tauri/src/lib.rs');
+  expect("use plugins::example;", undefined, inspectRust, 'apps/composition/lib.rs');
+  expect("from plugins.example import module", 'framework-dependency', inspectPythonFixture, 'apps/framework/worker/main.py');
+  expect("from ue_launcher.service import register", 'framework-dependency', inspectPythonFixture, 'apps/framework/worker/main.py');
+  expect("from ue_launcher.service import register", undefined, inspectPythonFixture, 'apps/composition/worker/main.py');
+  const shared = 'plugins/_shared/python/mokudesk_webapp/fixture.py';
+  const worker = 'apps/framework/worker/main.py';
+  expect('import mokudesk_webapp', 'framework-dependency', inspectPythonFixture, worker);
+  expect('from mokudesk_webapp.tasks import BackgroundTask', 'framework-dependency', inspectPythonFixture, worker);
+  expect('importlib.import_module("mokudesk_webapp.handoff")', 'framework-dependency', inspectPythonFixture, worker);
+  expect('from .tasks import BackgroundTask\nimport pathlib\nfrom mokudesk_webapp import handoff', undefined, inspectPythonFixture, shared);
+  expect('from .. import unrelated', 'shared-dependency', inspectPythonFixture, shared);
+  expect('from t3_code import config', 'shared-dependency', inspectPythonFixture, shared);
+  expect('import deepseek_harness.service', 'shared-dependency', inspectPythonFixture, shared);
+  expect('from opendesk_worker import registry', 'shared-dependency', inspectPythonFixture, shared);
+  expect('import requests', 'shared-dependency', inspectPythonFixture, shared);
+  expect('from mokudesk_webapp.handoff import DataLock', undefined, inspectPythonFixture, 'plugins/t3-code/backend/t3_code/service.py');
+  expect('import mokudesk_webapp.tasks', undefined, inspectPythonFixture, 'plugins/deepseek-harness/backend/deepseek_harness/supervisor.py');
+  expect('import mokudesk_webapp.tasks', 'feature-dependency', inspectPythonFixture, 'plugins/another/backend/main.py');
+  expect('import t3_code.service', 'feature-dependency', inspectPythonFixture, 'plugins/deepseek-harness/backend/deepseek_harness/service.py');
+  const formerDiscovery = 'apps/framework/frontend/src/core/discovery.ts';
+  expect("import x from '../../../../../plugins/example/frontend/index';", 'framework-dependency', inspectScript, formerDiscovery);
+  expect("import x from '../../../../features/_examples/dev-example/frontend/module';", 'framework-dependency', inspectScript, formerDiscovery);
+  expect("from plugins.example import module", undefined, inspectPythonFixture, 'apps/composition/worker/main.py');
   errors.length = 0;
   console.log('Boundary scanner self-tests passed: comments/strings ignored; imports, global writes, sibling dependencies and generic commands detected.');
 }
@@ -350,6 +425,7 @@ try {
   const files = [...new Set([
     ...filesBelow(resolve(root, 'apps')),
     ...pluginIntegrations.flatMap(filesBelow),
+    ...[webAppPackage, ...webAppBackends].flatMap((path) => filesBelow(resolve(root, path))),
   ])];
   const python = [];
   let scanned = 0;
@@ -371,7 +447,7 @@ try {
     console.error(errors.join('\n'));
     process.exitCode = 1;
   } else console.log(`Architecture boundaries passed (${scanned} source files; apps plus ${pluginIntegrations.length} public plugin integrations; documents, settings schema and capabilities checked).`);
-  console.log('Coverage: static imports and named execution bridges in apps/public plugin integrations, plus direct browser-global writes in host and module-wrapper frontends. Module ID uniqueness is covered by frontend tests.');
+  console.log('Coverage: static imports and named execution bridges in apps, public plugin integrations, the shared Python Web App package and both consuming backends, plus direct browser-global writes in host and module-wrapper frontends. Module ID uniqueness is covered by frontend tests.');
   console.log('Limits: no alias/data-flow analysis, Rust macro expansion, dependency internals, generated code, sandbox guarantee or runtime lifecycle proof. Review new aliases and capability contracts explicitly.');
 } catch (error) {
   console.error(`Boundary check could not complete: ${error.message}`);
