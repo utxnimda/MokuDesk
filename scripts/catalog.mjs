@@ -13,7 +13,8 @@ export const DEFAULT_OFFICIAL_CATALOG_URL = 'https://utxnimda.github.io/MokuDesk
 
 const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
-const MODULE_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
+const MODULE_ID_RE = /^(?=.{1,64}$)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const PACKAGE_VERSION_RE = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
 const APP_TAG_RE = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?)$/;
 const MODULE_TAG_RE = /^modules\/([a-z][a-z0-9-]*)\/v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?)$/;
 
@@ -178,7 +179,7 @@ export function validateCatalog(doc) {
     const seenVersions = new Set();
     for (const ver of mod.versions) {
       if (!ver || typeof ver !== 'object' || Array.isArray(ver)) throw new Error(`Invalid version entry for ${mod.id}`);
-      if (typeof ver.version !== 'string' || !SEMVER_RE.test(ver.version)) {
+      if (typeof ver.version !== 'string' || !PACKAGE_VERSION_RE.test(ver.version)) {
         throw new Error(`Invalid version ${String(ver.version)} for ${mod.id}`);
       }
       if (seenVersions.has(ver.version)) throw new Error(`Duplicate version ${ver.version} for ${mod.id}`);
@@ -290,6 +291,7 @@ export function buildCatalogFromReleases({
     const modMatch = MODULE_TAG_RE.exec(tag);
     if (modMatch) {
       const [, moduleId, version] = modMatch;
+      if (!MODULE_ID_RE.test(moduleId) || !PACKAGE_VERSION_RE.test(version)) continue;
       if (allowedModules && !allowedModules.has(moduleId)) continue;
       const expectedName = `${moduleId}-${version}.ndpkg`;
       const pkgAsset =
@@ -314,7 +316,7 @@ export function buildCatalogFromReleases({
       const dataSchema = Number.isInteger(manifest?.dataSchema) && manifest.dataSchema >= 1 ? manifest.dataSchema : 1;
       const target =
         (typeof manifest?.target === 'string' && manifest.target.trim()) || 'windows-x64';
-      const channel = rel.prerelease || version.includes('-') ? 'beta' : 'stable';
+      const channel = rel.prerelease ? 'beta' : 'stable';
 
       if (!moduleGroups.has(moduleId)) {
         moduleGroups.set(moduleId, { id: moduleId, label, versions: [] });

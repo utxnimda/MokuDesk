@@ -69,18 +69,18 @@ test('buildCatalogFromReleases filters to publicModules allowlist and extracts a
       },
     },
     {
-      tag_name: 'modules/t3-code/v0.4.0-beta.1',
+      tag_name: 'modules/t3-code/v0.4.0',
       draft: false,
       prerelease: true,
       published_at: '2026-12-16T05:13:04Z',
-      html_url: 'https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.4.0-beta.1',
+      html_url: 'https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.4.0',
       body: '测试版',
       assets: [
-        { name: 't3-code-0.4.0-beta.1.ndpkg', size: 15111800, browser_download_url: 'https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.4.0-beta.1/t3-code-0.4.0-beta.1.ndpkg' },
+        { name: 't3-code-0.4.0.ndpkg', size: 15111800, browser_download_url: 'https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.4.0/t3-code-0.4.0.ndpkg' },
       ],
       sidecars: {
-        manifest: { id: 't3-code', label: 'T3 Code', version: '0.4.0-beta.1', hostApi: 2, webApp: true, dataSchema: 1, target: 'windows-x64' },
-        sha256Sums: `${SHA_D}  t3-code-0.4.0-beta.1.ndpkg\n`,
+        manifest: { id: 't3-code', label: 'T3 Code', version: '0.4.0', hostApi: 2, webApp: true, dataSchema: 1, target: 'windows-x64' },
+        sha256Sums: `${SHA_D}  t3-code-0.4.0.ndpkg\n`,
       },
     },
     {
@@ -110,7 +110,7 @@ test('buildCatalogFromReleases filters to publicModules allowlist and extracts a
   assert.deepEqual(
     catalog.modules[0].versions.map((v) => [v.version, v.channel]),
     [
-      ['0.4.0-beta.1', 'beta'],
+      ['0.4.0', 'beta'],
       ['0.3.0', 'stable'],
     ],
   );

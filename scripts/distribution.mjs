@@ -3,39 +3,33 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-export const MODULE_DEFINITIONS = Object.freeze({
-  'ue-launcher': Object.freeze({ sourcePath: 'plugins/ue-launcher/integrations/opendesk', pythonPath: 'plugins/ue-launcher/backend',
-    backend: 'ue_launcher.service', marker: 'ue-launcher', testFixture: false }),
-  'virtual-partner': Object.freeze({ folder: 'virtual_partner', backend: 'apps.features.virtual_partner.backend.service',
-    workerData: ['backend/dsh_inference.cjs'], marker: 'virtual-partner', testFixture: false }),
-  'companion-studio': Object.freeze({ folder: 'companion_studio', backend: 'apps.features.companion_studio.backend.service',
-    marker: 'companion-studio', testFixture: false }),
-  'deepseek-harness': Object.freeze({ sourcePath: 'plugins/deepseek-harness/integrations/opendesk', testFixture: false,
-    externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/deepseek-harness', workDirectory: '.cache/deepseek-harness-build',
-      pythonEnv: 'OPENDESK_DSH_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_PYTHON']), pythonConfig: 'dshPython', pythonConfigAliases: Object.freeze(['python']) }) }),
-  't3-code': Object.freeze({ sourcePath: 'plugins/t3-code/integrations/opendesk', testFixture: false,
-    externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/t3-code', workDirectory: '.cache/t3-code-build',
-      pythonEnv: 'OPENDESK_T3_CODE_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_PYTHON']), pythonConfig: 't3CodePython', pythonConfigAliases: Object.freeze(['python']) }) }),
-  'nimda-workspace': Object.freeze({ sourcePath: 'plugins/media-manager/integrations/opendesk', testFixture: false,
-    externalBuilder: Object.freeze({ script: 'build.mjs', projectPath: 'plugins/media-manager', workDirectory: '.cache/media-manager-build',
-      pythonEnv: 'OPENDESK_MEDIA_MANAGER_PYTHON', pythonEnvAliases: Object.freeze(['OPENDESK_WORK_MANAGER_PYTHON']),
-      pythonConfig: 'mediaManagerPython', pythonConfigAliases: Object.freeze(['workManagerPython']) }) }),
-});
+// Keep editable metadata separate from executable build logic.
+function freezeSources(value) {
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) freezeSources(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+export const MODULE_DEFINITIONS = freezeSources(JSON.parse(readFileSync(new URL('../config/module-sources.json', import.meta.url), 'utf8')));
 // CLI names may change independently of installed package identities.
 export const MODULE_BUILD_ALIASES = Object.freeze({ 'media-manager': 'nimda-workspace', dsh: 'deepseek-harness', t3: 't3-code', t3code: 't3-code' });
+export function isReservedId(id) {
+  return ['workspace', 'packages', 'settings', 'version', 'diagnostics'].includes(id) || Object.hasOwn(MODULE_BUILD_ALIASES, id);
+}
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const plainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value, keys) => plainObject(value) && Object.keys(value).sort().join('|') === [...keys].sort().join('|');
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-export function validateDistribution(value) {
+export function validateDistribution(value, definitions = MODULE_DEFINITIONS) {
   if (!exactKeys(value, ['schemaVersion', 'bundledModules', 'publicModules']) || value.schemaVersion !== 1) throw new Error('Distribution must use schemaVersion 1 and explicit bundledModules/publicModules lists.');
   for (const field of ['bundledModules', 'publicModules']) {
     if (!Array.isArray(value[field]) || new Set(value[field]).size !== value[field].length) throw new Error(`Distribution ${field} must be an array without duplicates.`);
     for (const id of value[field]) {
-      if (typeof id !== 'string' || !Object.hasOwn(MODULE_DEFINITIONS, id)) throw new Error(`Unknown distribution module in ${field}: ${String(id)}`);
-      if (MODULE_DEFINITIONS[id].testFixture) throw new Error(`Test fixture ${id} cannot be bundled or publicly distributed.`);
+      if (typeof id !== 'string' || !Object.hasOwn(definitions, id)) throw new Error(`Unknown distribution module in ${field}: ${String(id)}`);
+      if (definitions[id].testFixture) throw new Error(`Test fixture ${id} cannot be bundled or publicly distributed.`);
     }
   }
   if (value.bundledModules.some((id) => !value.publicModules.includes(id))) throw new Error('Bundled modules must be a subset of publicModules.');
@@ -60,6 +54,13 @@ export function assertPublicModule(distribution, id) {
 
 export function parseModulePackArgs(args, distribution) {
   const [mode, ...extra] = args;
+  if (mode === 'local' && extra.length === 1) {
+    const moduleId = extra[0];
+    if (!Object.hasOwn(MODULE_DEFINITIONS, moduleId) || MODULE_DEFINITIONS[moduleId].testFixture || distribution.publicModules.includes(moduleId)) {
+      throw new Error('Local builds require a registered private module.');
+    }
+    return { mode, moduleId };
+  }
   if (mode === 'module' && extra.length === 1) {
     const moduleId = Object.hasOwn(MODULE_BUILD_ALIASES, extra[0]) ? MODULE_BUILD_ALIASES[extra[0]] : extra[0];
     assertPublicModule(distribution, moduleId);

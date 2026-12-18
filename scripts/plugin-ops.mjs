@@ -13,12 +13,15 @@
  *   export   --id <id> [--version <x.y.z>] --out <dir>
  *   stage    --target app|module [--id <id>]       Stage clean release artifacts & SHA256SUMS
  */
-import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertPublicModule, MODULE_BUILD_ALIASES, MODULE_DEFINITIONS, moduleSourceDirectory, readDistribution } from './distribution.mjs';
-import { npm, root } from './environment.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { validateProfiles } from './build-edition.mjs';
+import { validateManifest } from './module-pack.mjs';
+import { assertPublicModule, assertUnlinkedPath, isReservedId, MODULE_BUILD_ALIASES, moduleSourceDirectory, readDistribution, validateDistribution } from './distribution.mjs';
+import { npm, root, run } from './environment.mjs';
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const MODULE_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -127,53 +130,108 @@ function cmdBump(flags) {
   console.log(JSON.stringify({ id, previousVersion: prevVersion, version: nextVersion, manifest: path }, null, 2));
 }
 
+// Only replace fully staged files. Preserve the exact original bytes on rollback.
+function commitRegistration(entries) {
+  const changes = entries.filter(e => e.changed);
+  const installed = [];
+  const staged = [];
+  try {
+    for (const entry of changes) {
+      entry.temp = entry.path + '.' + randomUUID() + '.tmp';
+      writeFileSync(entry.temp, JSON.stringify(entry.value, null, 2) + '\n', { flag: 'wx' });
+      staged.push(entry.temp);
+    }
+    for (const { path, original } of entries) {
+      if (readFileSync(path, 'utf8') !== original) throw new Error('登记期间配置已变更，请重新检查后再试。');
+    }
+    for (const entry of changes) {
+      renameSync(entry.temp, entry.path);
+      installed.push(entry);
+    }
+  } catch (cause) {
+    const failed = [];
+    for (const entry of installed.reverse()) {
+      try {
+        writeFileSync(entry.temp, entry.original, { flag: 'wx' });
+        renameSync(entry.temp, entry.path);
+      } catch (error) {
+        failed.push(entry.path + ' 备份 ' + entry.temp + ' ' + error.message);
+        staged.splice(staged.indexOf(entry.temp), 1);
+      }
+    }
+    if (failed.length) throw new Error(cause.message + '。还原失败，请检查 ' + failed.join(', '));
+    throw cause;
+  } finally {
+    for (const path of staged) rmSync(path, { force: true });
+  }
+}
+
 function cmdRegister(flags) {
-  const id = String(flags.id || '').trim();
-  if (!MODULE_ID_RE.test(id) || id.length > 64) {
-    throw new Error('模块 ID 必须是小写字母、数字和连字符（例如 my-tool）。');
-  }
-  const distJsonPath = join(root, 'config', 'distribution.json');
-  const distJson = JSON.parse(readFileSync(distJsonPath, 'utf8'));
-  const distMjsPath = join(root, 'scripts', 'distribution.mjs');
-  let distMjs = readFileSync(distMjsPath, 'utf8');
-
-  if (!Object.hasOwn(MODULE_DEFINITIONS, id)) {
-    const folder = flags.folder ? String(flags.folder).trim() : id.replaceAll('-', '_');
-    const sourcePath = flags['source-path'] ? String(flags['source-path']).trim().replaceAll('\\', '/') : '';
-    const backend = flags.backend ? String(flags.backend).trim() : `apps.features.${folder}.backend.service`;
-    const entryLine = sourcePath
-      ? `  '${id}': Object.freeze({ sourcePath: '${sourcePath}', pythonPath: '${flags['python-path'] || ''}', backend: '${backend}', marker: '${id}', testFixture: false }),\n`
-      : `  '${id}': Object.freeze({ folder: '${folder}', backend: '${backend}', marker: '${id}', testFixture: false }),\n`;
-    const anchor = 'export const MODULE_DEFINITIONS = Object.freeze({\n';
-    const pos = distMjs.indexOf(anchor);
-    if (pos < 0) throw new Error('无法定位 scripts/distribution.mjs 中的 MODULE_DEFINITIONS。');
-    distMjs = distMjs.slice(0, pos + anchor.length) + entryLine + distMjs.slice(pos + anchor.length);
-    writeFileSync(distMjsPath, distMjs, 'utf8');
-  }
-
-  if (!distJson.publicModules.includes(id)) {
-    distJson.publicModules.push(id);
-    writeFileSync(distJsonPath, JSON.stringify(distJson, null, 2) + '\n', 'utf8');
-  }
-
-  if (flags.profile && typeof flags.profile === 'string') {
-    const profilesPath = join(root, 'config', 'profiles.json');
-    const profiles = JSON.parse(readFileSync(profilesPath, 'utf8'));
-    const target = profiles.profiles?.[flags.profile];
-    if (!target) throw new Error(`未知发行档位：${flags.profile}`);
-    if (!target.modules.includes(id)) {
-      target.modules.push(id);
-      writeFileSync(profilesPath, JSON.stringify(profiles, null, 2) + '\n', 'utf8');
+  const id = flags.id;
+  const options = ['id', 'folder', 'source-path', 'python-path', 'backend', 'profile', 'public'];
+  for (const [key, value] of Object.entries(flags)) {
+    if (!options.includes(key) || (key === 'public' ? value !== true : typeof value !== 'string' || !value.trim())) {
+      throw new Error('无效的登记参数 --' + key);
     }
   }
-  console.log(JSON.stringify({ registered: id, publicModules: distJson.publicModules }, null, 2));
+  if (!id || !MODULE_ID_RE.test(id) || id.length > 64 || isReservedId(id)) throw new Error('无效、保留或与构建别名冲突的模块 ID。');
+  const files = ['module-sources', 'distribution', 'profiles'].map(name => {
+    const path = assertUnlinkedPath(join(root, 'config', name + '.json'));
+    const original = readFileSync(path, 'utf8');
+    return { path, original, value: JSON.parse(original), changed: false };
+  });
+  const [sources, dist, profiles] = files;
+  const distribution = validateDistribution(dist.value);
+  validateProfiles(profiles.value, distribution);
+  if (flags.profile && !Object.hasOwn(profiles.value.profiles, flags.profile)) throw new Error('未知发行档位：' + flags.profile);
+  if (flags.profile && !flags.public && !distribution.publicModules.includes(id)) throw new Error('加入发行档位需明确指定 --public。');
+  const folder = flags.folder ?? id.replaceAll('-', '_');
+  const sourcePath = flags['source-path']?.replaceAll('\\', '/');
+  const pythonPath = flags['python-path']?.replaceAll('\\', '/');
+  const backend = flags.backend ?? 'apps.features.' + folder + '.backend.service';
+  const validPath = path => /^plugins\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(path);
+  if (!/^[a-z][a-z0-9_]*$/.test(folder) || !/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+$/.test(backend)
+      || (sourcePath ? flags.folder || !validPath(sourcePath) || !pythonPath || !validPath(pythonPath) ||
+          sourcePath.split('/')[1] !== pythonPath.split('/')[1] : pythonPath || !backend.startsWith('apps.features.' + folder + '.'))) {
+    throw new Error('请检查模块源码路径、Python 搜索目录和后端导入路径。');
+  }
+  const definition = { ...(sourcePath ? { sourcePath, pythonPath } : { folder }), backend, marker: id, testFixture: false };
+  const prior = Object.hasOwn(sources.value, id) ? sources.value[id] : null;
+  if (prior?.testFixture) throw new Error('测试夹具不能登记。');
+  if (prior && ['folder','source-path','python-path','backend'].some(key => Object.hasOwn(flags, key))
+      && !isDeepStrictEqual(prior, definition)) throw new Error('与已有模块定义冲突。');
+  const module = prior ?? definition;
+  const dir = join(root, module.sourcePath ?? join('apps/features', module.folder));
+  const readFile = file => readFileSync(assertUnlinkedPath(file), 'utf8');
+  const manifest = validateManifest(JSON.parse(readFile(join(dir, 'manifest.json'))));
+  if (manifest.id !== id) throw new Error('源码 manifest.id 与登记 ID 不匹配。');
+  readFile(join(dir, manifest.frontend));
+  if (module.externalBuilder) readFile(join(dir, module.externalBuilder.script));
+  else if (manifest.worker) readFile(join(root, module.pythonPath ?? '', ...module.backend.split('.')) + '.py');
+  if (!prior) {
+    sources.value[id] = definition;
+    sources.changed = true;
+  }
+  if (flags.public && !distribution.publicModules.includes(id)) {
+    dist.value.publicModules.push(id);
+    dist.changed = true;
+  }
+  if (flags.profile) {
+    const target = profiles.value.profiles[flags.profile];
+    if (!target.modules.includes(id)) {
+      target.modules.push(id);
+      profiles.changed = true;
+    }
+  }
+  validateDistribution(dist.value, sources.value);
+  commitRegistration(files);
+  console.log(JSON.stringify({ registered: id, publicModules: dist.value.publicModules }, null, 2));
 }
 
 function cmdDoctor(flags) {
-  const distribution = readDistribution(root);
   const id = resolveModuleId(flags.id);
-  assertPublicModule(distribution, id);
   const { dir, manifest } = readModuleManifest(root, id);
+  validateManifest(manifest);
   const issues = [];
   const mainTs = join(dir, 'frontend', 'main.ts');
   const styleCss = join(dir, 'frontend', 'style.css');
@@ -203,10 +261,9 @@ function cmdDoctor(flags) {
 }
 
 function cmdBuild(flags) {
-  const distribution = readDistribution(root);
   const id = resolveModuleId(flags.id);
-  assertPublicModule(distribution, id);
-  npm(['run', 'build:module', '--', id], { env: isolatedEnv() });
+  const mode = readDistribution(root).publicModules.includes(id) ? 'module' : 'local';
+  run(process.execPath, [join(root, 'scripts/module-pack.mjs'), mode, id], { env: isolatedEnv() });
 }
 
 function resolvePackageFile(flags) {
@@ -305,7 +362,7 @@ function printHelp() {
 
 用法：
   npm run plugin:ops -- list
-  npm run plugin:ops -- register --id <id> [--folder <snake>] [--source-path <path>] [--profile minimal|minimal-dsh|full]
+  npm run plugin:ops -- register --id <id> [--folder <snake>] [--source-path <path>] [--public] [--profile minimal|minimal-dsh|full]
   npm run plugin:ops -- bump     --id <id> (--type patch|minor|major | --version <x.y.z>)
   npm run plugin:ops -- doctor   --id <id>
   npm run plugin:ops -- build    --id <id>

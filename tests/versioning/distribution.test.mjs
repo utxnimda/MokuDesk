@@ -194,7 +194,8 @@ test('package manifest accepts HTTP apps only with their worker and host API 2 c
   const { webApp, ...staticManifest } = manifest;
   assert.throws(() => validateManifest(staticManifest), /Web applications/);
   assert.doesNotThrow(() => validateManifest({ ...staticManifest, hostApi: 1 }));
-  assert.doesNotThrow(() => validateManifest({ ...staticManifest, hostApi: 99 }), 'incompatible fixture manifests remain buildable');
+  assert.throws(() => validateManifest({ ...staticManifest, hostApi: 99 }), /Unsupported package entry/);
+  assert.doesNotThrow(() => validateManifest({ ...staticManifest, hostApi: 99 }, { allowIncompatibleFixture: true }));
 });
 
 test('independent desktop entries must be bounded literal commands inside a web-app package', () => {
