@@ -42,6 +42,12 @@
   - 调用系统 `ffmpeg` 解帧，通过纯 Pillow 边缘连通抠图、去溢色、基线对齐直接封装透明 APNG。
   - 通过本地后台任务重调色差容差、羽化、帧率及画布，无需调用模型。确认预览后可注册到 MokuDesk 桌宠列表。
 
+### 工坊上传与任务接管
+
+[上传会话](../apps/features/companion_studio/backend/uploads.py)在 `studio.upload.begin` 时记录声明字节数。每个分片回传上传 ID 和累计长度。只有实际长度、写入计数和声明长度一致时才能完成。少传可继续补齐，多传会被拒绝。完成后不能再次结束或追加，只允许一个匹配类型的消费者接管。
+
+接管前可用 `studio.upload.abort` 放弃上传。[前端](../apps/features/companion_studio/frontend/upload.ts)会校验分片与完成回执，失败时请求中止。空闲达到 30 分钟的未接管文件在后续操作中回收。已接管文件由任务结束时释放。重启清理只处理能取得独占锁的旧工作目录及可识别的临时文件，无所有权标记的历史文件保留。生成与发布分别由 [generation.py](../apps/features/companion_studio/backend/generation.py) 和 [publication.py](../apps/features/companion_studio/backend/publication.py) 负责，保持现有项目索引与导出格式。
+
 ### 工坊 0.5.1 画质与验收
 
 **4K 透明母版** 在「生成方式」或「抠图边缘微调与调速」的「输出画布」中选择。工坊采用方形画布，4K 对应 4096×4096。优先使用高分辨率源视频或精灵表。选项只控制本地合成尺寸，图像模型单独设置请求规格。

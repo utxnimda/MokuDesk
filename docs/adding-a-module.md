@@ -11,6 +11,7 @@
   npm run plugin:new -- my-tool "我的工具" --style host --type internal
   ```
   - `--type`：`internal`（`hostApi: 1` 原生 Vue + Python）或 `external`（`hostApi: 2` 外部 Web App 嵌入）。
+  - 新建和登记时保留 `workspace`、`settings`、`version`、`diagnostics`、`packages` 与 CLI 别名。历史同名包仍可导入，宿主分开处理内置页和插件导航。外部模板的只读预览与停机握手见[Web App 接入](module-web-apps.md)。
   - `--style`：`host`（融入主框架光场，推荐）、`standalone`（独立实底外壳）或 `hybrid`（运行时双模式切换）。
 - **直接交给 AI 执行**
   - 新建插件调用 [`create-opendesk-plugin`](../.cursor/skills/create-opendesk-plugin/SKILL.md) Skill。
@@ -38,7 +39,7 @@
 - **三种外观契约（按插件特性自选）**
   - **主框架融合模式（`transparent` + `lumen-kit.css`，推荐）**
     - 在 `createModuleBridge({ backdrop: 'transparent' })` 中声明透出宿主实时 WebGL2 光场。
-    - 引入 `@opendesk/module-sdk/src/surface.css` 与 `lumen-kit.css`，零依赖复用 `.md-card`、`.md-btn-primary`（含 UE5 扫光）与全部 4 套配色。
+    - 引入 `@opendesk/module-sdk/src/surface.css` 与 `lumen-kit.css`，零依赖复用 `.md-card`、`.md-btn-primary`（含 UE5 扫光）与包含 `dusk` 的五套配色。
   - **完全独立外壳模式（`opaque`）**
     - 宿主提供不透明容器，插件完全自主控制布局与主题，适合独立 Web 应用。
   - **混合可切换模式（`hybrid`，如 `deepseek-harness`）**
@@ -66,16 +67,26 @@
 
 ## 5. 注册、验证与打包发布
 
-- **公开白名单注册**
-  - 在 `scripts/distribution.mjs` 登记构建入口，并将模块 ID 加入 `config/distribution.json` 的 `publicModules`。
-- **常用体检与打包命令**
+- **本地登记与构建**
+  - 先执行生成器输出的登记命令。`config/module-sources.json` 记录构建入口。命令会检查源码、manifest、后端入口、别名、发行档位和公开范围。写入失败时自动还原已经替换的配置，回滚失败时按提示检查备份。
+  - 已有同一份定义可重复登记。若定义冲突，先审阅原记录。新增登记默认不修改 `config/distribution.json` 或 `config/profiles.json`。
+
   ```powershell
-  npm run plugin:ops -- doctor --id <id>     # 校验 manifest、SDK 与架构边界
-  npm run plugin:ops -- bump --id <id> --type patch
-  npm run plugin:ops -- build --id <id>      # 输出 dist/modules/<id>/<版本>/
-  npm run plugin:ops -- import --id <id>     # 投递到本机收件箱测试安装
-  npm run plugin:ops -- stage --target module --id <id>
+  # 内部模板
+  npm run plugin:ops -- register --id my-tool
+  # 外部模板示例，按实际生成的路径替换
+  npm run plugin:ops -- register --id my-web --source-path plugins/my-web/integrations/opendesk --python-path plugins/my-web/backend --backend my_web.service
+  npm run plugin:ops -- doctor --id my-tool
+  npm run plugin:ops -- build --id my-tool
+  npm run plugin:ops -- import --file .cache/local-modules/my-tool/0.1.0/my-tool-0.1.0.ndpkg
   ```
+
+- **公开范围**
+  - 首次加入公开清单需要显式使用 `register --id <id> --public`。可同时指定 `--profile <档位>`。这只改本地配置，不会发布。测试模块和私人模块不要使用此选项。
+  - 公开模块继续使用 `dist/modules/<id>/<版本>/`、`import --id <id>`、`bump --id <id> --type patch` 和 `stage --target module --id <id>`。独立发布与随附清单仍分别管理。
+  - 运行 `node scripts/check-boundaries.mjs --self-test` 验证反向依赖检查。Windows x64 安装冻结构建依赖后，可在 PowerShell 中设置 `$env:OPENDESK_TEST_FREEZE='1'` 再运行 `node --test tests/versioning/plugin-registration.test.mjs`。测试在临时项目中创建、登记、打包两种模板，并校验冻结 Worker 的身份和停机响应。
+- **本地测试入口**
+  - `node scripts/python.mjs --help` 列出受支持的模式。`test` 运行框架 Worker 测试，`test-partner` 运行虚拟伙伴测试，`test-companion-studio` 运行桌宠工坊测试，`bundle` 在 Windows x64 上构建 Worker。
 - **发布提醒**
   - 构建和暂存仅产生本地产物，不自动执行 Git 提交、打标签或远端发布。
   - 正式模块按 `modules/<id>/v<版本>` 独立发布并同步更新 [下载索引](downloads.md)。

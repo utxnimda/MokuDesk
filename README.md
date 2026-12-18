@@ -8,7 +8,7 @@
 - 宿主负责桌面视口、光场风格、通用 AI 密钥与代理托管、透明桌面宠物及 `.ndpkg` 生命周期。
 - 所有业务能力均作为独立版本化插件按需插拔，不绑死主程序。
 
-> 当前版本：**`v1.8.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
+> 当前版本：**`v1.8.1`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
 
 ---
 
@@ -55,6 +55,8 @@
 # 一键克隆、初始化、构建并安装「独立最小版」
 irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-install.ps1 | iex
 ```
+
+宿主已安装但插件投递中断时，保留原工程和构建产物，解决冲突后在原仓库执行 `.\scripts\quick-install.ps1 -Profile minimal -Resume`（档位须与上次相同）。脚本离线核验安装位置和整批包，只补缺项。导入和启用仍需在应用内确认。详见[快速安装与重试](docs/releasing.md#quick-resume)。
 
 | 发行档位 | 包含范围 | 构建命令 |
 |---|---|---|

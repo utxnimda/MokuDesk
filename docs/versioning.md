@@ -11,6 +11,7 @@
 | `config/version.json` | 宿主/core 版本与功能迭代历史 |
 | 包内 `manifest.json` | 模块 ID、版本、API、数据 schema 和源码来源 |
 | `app-manifest.json` | 该次 App 默认随附包及摘要 |
+| `config/module-sources.json` | 本地构建入口及外部构建器，不授予公开分发资格 |
 | `config/distribution.json` | 本次 App 随附及允许独立公开的正式模块 ID |
 | 本机选择与激活状态 | 用户选择和实际运行的精确版本 |
 
@@ -28,7 +29,7 @@ npm run version:check
 
 ## 独立模块包
 
-各模块在自身 `manifest.json` 维护版本。单模块更新不强制修改中央历史或宿主版本。
+各模块在自身 `manifest.json` 维护版本。单模块更新不强制修改中央历史或宿主版本。 包版本使用三段非负十进制整数，每段最多 9 位，除单个 `0` 外不带前导零。预发布由索引渠道区分，模块版本不带 `-beta.N` 后缀。
 
 同 ID / 版本 / 目标的正式产物不可换为不同摘要；改内容需先升版本。Git 标签使用 `modules/<id>/v<version>`；标签追溯源码，SHA-256 追溯实际产物。包 `source` 须为本仓库已提交且干净的完整 SHA；复用未改模块的原包时保留其原源码身份。测试 fixture 禁止进入公开分发清单。
 

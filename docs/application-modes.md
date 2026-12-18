@@ -12,7 +12,9 @@
 
 “框架原生模块”指按宿主公开契约开发的页面或工具，不等于 Windows 原生控件，也不等于把业务代码编译进宿主。框架仍有 Vue 组件注册类型，但正式业务包由 Rust 包目录发现；桌宠工坊使用独立包，而不是宿主直接导入的业务组件。
 
-源码依据：[模块注册类型](../apps/framework/frontend/src/core/modules.ts)、[正式包发现边界](../apps/framework/frontend/src/core/discovery.ts)、[桌宠工坊 manifest](../apps/features/companion_studio/manifest.json)、[作品管理器 manifest](../plugins/media-manager/integrations/opendesk/manifest.json)。
+源码依据：[模块注册类型](../apps/framework/frontend/src/core/modules.ts)、[开发预览入口](../apps/composition/frontend/dev-example.ts)、[正式包管理](../apps/framework/desktop/src-tauri/src/module_packages/mod.rs)、[桌宠工坊 manifest](../apps/features/companion_studio/manifest.json)、[作品管理器 manifest](../plugins/media-manager/integrations/opendesk/manifest.json)。
+
+`npm run dev:example` 在组合根加载 `ModuleFrame` 和开发示例，只在 Vite 开发模式且 `VITE_ENABLE_EXAMPLE_MODULE=1` 时启用。普通浏览器可预览界面，桌面调用按钮保持禁用。生产构建不引入示例。正式页签仍通过 `.ndpkg` 安装和发现。
 
 宿主通过 [PackageFrame](../apps/framework/frontend/src/components/PackageFrame.vue) 加载 iframe 并确认包身份。[作品管理器包装页](../plugins/media-manager/integrations/opendesk/frontend/main.ts)切换时保留嵌入文档；[原生窗口适配](../plugins/media-manager/integrations/opendesk/nimda_opendesk/native.py)切换窗口显示和隐藏；[worker 入口](../plugins/media-manager/integrations/opendesk/nimda_opendesk/worker.py)让两个视图共用一套应用后台。弹出窗口仍属于当前模块会话，不是可以脱离宿主生命周期的独立 EXE。
 

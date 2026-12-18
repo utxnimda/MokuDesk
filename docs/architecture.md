@@ -31,6 +31,12 @@ flowchart TB
   - **Tauri / Rust**：窗口生命周期、设置权威、包体校验/激活、DPAPI 凭据边界与子进程回收；保持轻薄，不复制 Python 业务逻辑。
   - **Python Worker**：业务处理、AI/HTTP 适配与本地数据读写；不操纵桌面窗口或前端 DOM。
 
+### 宿主内部职责
+
+- 前端由 `App.vue` 装配[导航](../apps/framework/frontend/src/core/use-navigation.ts)、[设置与预览](../apps/framework/frontend/src/core/use-shell-settings.ts)、[包更新](../apps/framework/frontend/src/core/use-package-updates.ts)。[HostAdapter](../apps/framework/frontend/src/core/host.ts) 组合桌面、设置、更新、桌宠、插件、辅助窗口和工具接口，调用名称保持兼容。原生订阅失败可单独重试。
+- Rust 在 [lib.rs](../apps/framework/desktop/src-tauri/src/lib.rs) 装配状态并注册命令。[命令适配](../apps/framework/desktop/src-tauri/src/commands/mod.rs)处理窗口及参数校验，[窗口事件](../apps/framework/desktop/src-tauri/src/window_events.rs)处理窗口、托盘和退出。包会话的锁和选择仍由同一个 `ModuleManager` 管理。
+- [managed_io.rs](../apps/framework/desktop/src-tauri/src/managed_io.rs)负责受管进程启动、有界 JSONL 帧和 stderr 排空。框架 Worker 传输超时后停止，Web App 按会话保留在途响应，两者均不自动重放请求。[atomic_file.rs](../apps/framework/desktop/src-tauri/src/atomic_file.rs)提供同目录单文件替换。安装目录、回执和注册表之间的恢复仍由包仓库负责。
+
 ---
 
 ## 2. 宿主核心标识与数据隔离
@@ -66,7 +72,9 @@ flowchart TB
   - Rust 是宿主设置与包选择的唯一写入权威，前端草稿不充当第二写入者。
   - `selectCompanion`、`saveAppearance`、`updateCompanion` 均做有界局部合并与校验，失败显式报错不伪造成功。
 - **UE5 光场与跨页签外观同步**
-  - 宿主渲染单实例 WebGL2 `LumenBackdrop`，通过 SDK 向插件同步 `uiStyle`（`lumen`）、配色（`ocean` / `sakura` / `light` / `dark`）与深度磨砂开关。
+  - 宿主渲染单实例 WebGL2 `LumenBackdrop`，通过 SDK 向插件同步 `uiStyle`（`lumen`）、配色（`ocean` / `sakura` / `light` / `dusk` / `dark`）与深度磨砂开关。
+  - 主文档隐藏时暂停光场，恢复后按最新配色重绘。减少动态效果时保留静态画面。插件使用实底时导航仍可见，因此不按插件背景关闭整个光场。工作台的指针光效每帧只使用最后一次位置。
+  - 宿主保留已打开的 iframe。支持[可见性协商](module-packages.md#module-visibility)的页面可按选中状态与文档可见性暂停展示轮询，后台任务和智能陪伴独立调度。
   - 融合模式插件声明 `backdrop: 'transparent'` 即可直接透出底层动态光场，无需重复创建 WebGL 上下文。
 
 ---
