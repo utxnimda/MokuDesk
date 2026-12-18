@@ -3,28 +3,28 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1797587782,
+  "generatedAt": 1797588671,
   "app": {
-    "latest": "1.9.0",
-    "publishedAt": 1797587760,
-    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.9.0",
-    "changelog": "## MokuDesk 1.9.0 (Windows x64)\n- **跨平台手机远程访问（iOS / Android PWA）**：默认关闭零端口监听；在「设置 → 手机远程」支持三种通道一键切换：\n- **一键云端隧道（Cloudflare，同 T3 原理）**：按需下载并 SHA-256 验签官方 `cloudflared`，纯出站 HTTPS 443，免 VPN、免账号、免命令，受 Windows Job Object 统一回收。\n- **局域网直连**：自动识别本机局域网 IPv4，同 Wi-Fi / 热点扫码即连。\n- **Tailscale HTTPS**：兼容原有私有组网与 `tailscale serve`。\n- **内置轻量 Mobile Shell PWA**：4-Tab 单手布局、同步 5 套配色主题（无 WebGL2 省电设计），支持 120 秒一次性扫码配对、跨子域 30 秒一次性跳转票据、已配对设…",
+    "latest": "1.9.1",
+    "publishedAt": 1797588650,
+    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.9.1",
+    "changelog": "## MokuDesk 1.9.1\n在 **1.9.0 跨平台手机远程访问（iOS / Android PWA）** 基础上修复手机端模块 iframe 握手片段键名对齐问题，确保「虚拟伙伴」等 `hostApi 1` 手机专用页签正常握手与对话，并附带 `README` 演示图与快速说明。\n### 本次改动\n- **手机端握手修复**：将 `RemotePackageFrame.vue` 的 iframe fragment 键名对齐至 `module-sdk` 规范的 `nd-host-origin` / `nd-generation` 并改为响应式代次，补充前端回归测试。\n- **跨平台手机远程访问（继承自 v1.9.0）**：支持 **一键 Cloudflare 出站隧道**（免账号/VPN/命令）、**局域网直连** 与 **Tailscale HTTPS** 三模式；默认关闭零监听，120 秒一次性扫码配对、可随时撤…",
     "assets": [
       {
         "kind": "portable",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.9.0_windows-x64_portable.zip",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.9.0/MokuDesk_1.9.0_windows-x64_portable.zip",
-        "bytes": 39505501,
-        "sha256": "ee3360253ea2e8d5665e57728a4f39a96ef6cf3c4fbac1918a55d4555384a2de"
+        "fileName": "MokuDesk_1.9.1_windows-x64_portable.zip",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.9.1/MokuDesk_1.9.1_windows-x64_portable.zip",
+        "bytes": 39506144,
+        "sha256": "d5e0c8f557ad98fd1acf81dd6413d2845e3e8a3c7cf8c9c44027ebeb33154287"
       },
       {
         "kind": "setup",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.9.0_x64-setup.exe",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.9.0/MokuDesk_1.9.0_x64-setup.exe",
-        "bytes": 35477414,
-        "sha256": "856f2c86bdf44537750f7b8ffc44981e62772f2fafb9c1f27e85526bc23c71ad"
+        "fileName": "MokuDesk_1.9.1_x64-setup.exe",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.9.1/MokuDesk_1.9.1_x64-setup.exe",
+        "bytes": 35461420,
+        "sha256": "e831a7e2bc35bf7cf79e13c4fb0f80c598faeb2546f0569e6bc8ae69aa1708e3"
       }
     ]
   },
