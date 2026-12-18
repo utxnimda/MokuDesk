@@ -3,28 +3,28 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1797335244,
+  "generatedAt": 1797569171,
   "app": {
-    "latest": "1.8.0",
-    "publishedAt": 1797333100,
-    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.8.0",
-    "changelog": "## MokuDesk 1.8.0\n发布日期：2026-12-15 · 提交：`fe23a159f62fda5a14f13045b8a2860c71a3cca8`\n### 主要更新\n- **全宿主统一自定义磨砂下拉框**（`core.personalization` `0.5.0`）\n- 新增共享 `LumenSelect` 组件并替换插件库、设置、版本与更新、包体切换弹窗、通用 AI 与智能陪伴小窗中的全部原生下拉框，原生适配全部 5 套主题配色（海盐极光 / 樱月星光 / 晴空晶白 / 暮霭柔暗 / 曜石暗夜），支持视口智能翻转与 `Esc`/失焦自动收起。\n- **桌面聊天栏透明 + 原生磨砂玻璃 & 自由缩放**（`core.companion` `0.7.0`）\n- 冒泡聊天栏与独立桌面聊天小窗支持**不互斥**的「不透明度（`35%–100%`）」与「磨砂玻璃」独立设置，小窗在 Windows 下启用原生 DWM…",
+    "latest": "1.8.1",
+    "publishedAt": 1797569150,
+    "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/v1.8.1",
+    "changelog": "## MokuDesk 1.8.1 (Windows x64)\n- 加固三层宿主通信、跨窗口 IPC 角色校验、受管 Worker 有界传输与原子落盘。\n- 补齐页签包导入中断恢复、重启后已确认版本回退、三段数字版本与渠道契约、下载取消及仅手动检测、跨页签工具撤权清队、静态服务事件唤醒与可选可见性协商。\n- 新增 Windows NSIS 安装/升级/卸载文件归属守卫（`MokuGuard.dll`）、事务回滚、跨进程中断恢复（`/RECOVER`）与临时映像回收。\n- 优化 WebGL2 光场隐藏暂停与指针光效逐帧合并，修复删除当前桌宠模型顺序及原生菜单光标降级定位。\n> 本安装包默认不随附业务页签，可通过客户端「功能管理 → 插件库」或下方对应插件 Release 按需导入启用。",
     "assets": [
       {
         "kind": "portable",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.8.0_windows-x64_portable.zip",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.0/MokuDesk_1.8.0_windows-x64_portable.zip",
-        "bytes": 38943402,
-        "sha256": "b0312e18d9fc462abf37cf0eeba1dde28fa809fcfab60285abc6c3de7d7dc827"
+        "fileName": "MokuDesk_1.8.1_windows-x64_portable.zip",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.1/MokuDesk_1.8.1_windows-x64_portable.zip",
+        "bytes": 39140139,
+        "sha256": "a28983149a3c66b62309a758a27a97d272a4c9acfb1f4c25aa8b0ee960381ceb"
       },
       {
         "kind": "setup",
         "target": "windows-x64",
-        "fileName": "MokuDesk_1.8.0_x64-setup.exe",
-        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.0/MokuDesk_1.8.0_x64-setup.exe",
-        "bytes": 34830938,
-        "sha256": "fce2efb116abec051856ad14800e2e917b4a2cd7aeca9d6b83f8165aee63f43e"
+        "fileName": "MokuDesk_1.8.1_x64-setup.exe",
+        "url": "https://github.com/utxnimda/MokuDesk/releases/download/v1.8.1/MokuDesk_1.8.1_x64-setup.exe",
+        "bytes": 35211991,
+        "sha256": "5c8ab2455b114597e24113dfcba41e145de622827c663903b90f3ef66e663d13"
       }
     ]
   },
@@ -65,6 +65,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/virtual-partner.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "1.12.8",
+          "channel": "stable",
+          "publishedAt": 1797569114,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.12.8.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.12.8/virtual-partner-1.12.8.ndpkg",
+          "bytes": 11143830,
+          "sha256": "fd8a55e5d58af3a0caf3348f2050b855f528678effb72a9d77996ca8c8d367d8",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.12.8",
+          "changelog": "## 虚拟伙伴 1.12.8 (\u000birtual-partner)\n- 自动记忆整理统一遵循启用状态、仅手动模式、安静时间与原子预算预留。\n- B 站收件箱自动回复发送前复核账号、授权与任务状态，按账号与事件持久化发送意图回执，结果未知时不自动重发。\n- 重启时将遗留运行态标记为中断并保护历史回执；落库确认后再清空草稿。\n- 拆分聊天、调度、行为与有界网络传输层，强化响应截断与目标校验。",
+          "yanked": false
+        },
         {
           "version": "1.12.6",
           "channel": "stable",
@@ -173,6 +189,22 @@
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
         {
+          "version": "0.6.5",
+          "channel": "stable",
+          "publishedAt": 1797569126,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.6.5.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.6.5/deepseek-harness-0.6.5.ndpkg",
+          "bytes": 15104233,
+          "sha256": "a2fc53cca6358a92e678db612c4d03e1a47713ebbd02803b2740b753771cd543",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.6.5",
+          "changelog": "## DeepSeek Harness 0.6.5 (deepseek-harness)\n- 与 `mokudesk_webapp` 共享 MCP 授权版本与撤权清队逻辑，撤权确认后旧授权业务请求零派发。\n- 共享任务生命周期、取消终态等待与独立窗口移交所有权复核，避免旧任务越权重启服务。\n- 接入宿主可选可见性协商，后台页签暂停前端展示轮询，保留独立 MCP 轮询与在途任务。",
+          "yanked": false
+        },
+        {
           "version": "0.6.3",
           "channel": "stable",
           "publishedAt": 1797335209,
@@ -248,6 +280,22 @@
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
         {
+          "version": "0.3.3",
+          "channel": "stable",
+          "publishedAt": 1797569131,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "t3-code-0.3.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.3.3/t3-code-0.3.3.ndpkg",
+          "bytes": 15121960,
+          "sha256": "87d75044d75944bb0e0b4c7ca558630b86fdaa05b09704004c269c93adda80f1",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.3.3",
+          "changelog": "## T3 Code 0.3.3 (\t3-code)\n- 与 `mokudesk_webapp` 共享 MCP 授权版本与撤权清队逻辑，撤权确认后旧授权业务请求零派发。\n- 统一安装任务异常收尾、清理失败不误激活与重试恢复，共享独立窗口移交所有权保护。\n- 接入宿主可选可见性协商，后台页签暂停前端展示轮询，保留独立 MCP 轮询与在途任务。",
+          "yanked": false
+        },
+        {
           "version": "0.3.1",
           "channel": "stable",
           "publishedAt": 1797335214,
@@ -291,6 +339,22 @@
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
         {
+          "version": "0.2.2",
+          "channel": "stable",
+          "publishedAt": 1797569137,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "ue-launcher-0.2.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/ue-launcher/v0.2.2/ue-launcher-0.2.2.ndpkg",
+          "bytes": 9488619,
+          "sha256": "02b2df2e96a661f7e960f2061a84257086ff9d349076ac33dfbb6a7a328b0282",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/ue-launcher/v0.2.2",
+          "changelog": "## UE 启动器 0.2.2 (ue-launcher)\n- 按当前有效构建配置独立查询编辑器构建回执，避免 Development 回执串用到 DebugGame 等其他配置。\n- 补充面板配置切换与重扫描回归测试。",
+          "yanked": false
+        },
+        {
           "version": "0.2.0",
           "channel": "stable",
           "publishedAt": 1796978168,
@@ -317,6 +381,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/companion-assets.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.5.3",
+          "channel": "stable",
+          "publishedAt": 1797569120,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "companion-studio-0.5.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/companion-studio/v0.5.3/companion-studio-0.5.3.ndpkg",
+          "bytes": 16165952,
+          "sha256": "091f341d905090201000ef056208473b48cf0fe4bac6cf1639ea6c7422c10ccf",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.5.3",
+          "changelog": "## 桌宠工坊 0.5.3 (companion-studio)\n- 遇到未知版本或损坏的项目/渠道文件时拒绝覆盖并逐字节保留原件。\n- 修复 Windows DPAPI 凭据读写与更换失败回滚及错误脱敏。\n- 拆分上传、生成与原子发布模块，强约束分片长度与一次性任务接管，停机等待写线程并回收带归属标记的暂存目录。",
+          "yanked": false
+        },
         {
           "version": "0.5.1",
           "channel": "stable",
