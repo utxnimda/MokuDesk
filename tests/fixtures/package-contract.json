@@ -1,0 +1,36 @@
+{
+  "manifest": {"schemaVersion":1,"id":"demo-2","label":"示例","version":"1.0.0","hostApi":1,"target":"windows-x64","frontend":"frontend/index.html","worker":"worker/module-worker.exe","methods":["demo.run"],"dataSchema":1,"source":{"commit":null,"dirty":true}},
+  "cases": [
+    {"patch":{"id":"demo-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"},"pack":true,"importable":true},
+    {"patch":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"pack":false,"importable":true},
+    {"patch":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"pack":false,"importable":false},
+    {"patch":{"id":"old.id"},"pack":false,"importable":true},
+    {"patch":{"id":"aux"},"pack":false,"importable":false},
+    {"patch":{"label":"索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索"},"pack":true,"importable":true},
+    {"patch":{"label":"索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索索"},"pack":false,"importable":false},
+    {"patch":{"hostApi":2,"webApp":true},"pack":true,"importable":true},
+    {"patch":{"hostApi":2},"pack":false,"importable":false},
+    {"patch":{"hostApi":1,"webApp":true},"pack":false,"importable":false},
+    {"patch":{"hostApi":2,"webApp":true,"worker":null,"methods":[]},"pack":false,"importable":false},
+    {"patch":{"dataSchema":4294967296},"pack":false,"importable":false},
+    {"patch":{"methods":["demo.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]},"pack":true,"importable":true},
+    {"patch":{"methods":["demo.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]},"pack":false,"importable":false},
+    {"patch":{"methods":["legacy.do_foo-bar"]},"pack":false,"importable":true},
+    {"patch":{"methods":["Demo.Case"]},"pack":false,"importable":true},
+    {"patch":{"methods":["module.private"]},"pack":false,"importable":false},
+    {"patch":{"methods":["runtime.private"]},"pack":false,"importable":false},
+    {"patch":{"methods":["demo.run","demo.run"]},"pack":false,"importable":false}
+  ],
+  "versions": [
+    {"version":"1.0.0","channel":"stable","accepted":true},
+    {"version":"2.1.0","channel":"beta","accepted":true},
+    {"version":"2.1.0-beta.2","channel":"beta","accepted":false},
+    {"version":"2.1.0-beta.10","channel":"stable","accepted":false},
+    {"version":"1.00.0","channel":"stable","accepted":false},
+    {"version":"1000000000.0.0","channel":"stable","accepted":false},
+    {"version":"999999999.0.1","channel":"beta","accepted":true}
+  ],
+  "themes": ["light","dark","dusk","sakura","ocean"],
+  "styles": ["lumen"],
+  "visuals": ["orbit","mobius","aurora-wave","nebula-vortex","cyber-cube"]
+}

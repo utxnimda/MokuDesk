@@ -9,6 +9,8 @@ import { parseCompanionOperation, type CompanionStudioClient, type RegisteredCom
 export type { CompanionStudioClient, RegisteredCompanion } from './companions';
 import { isHostBackdropMode, parseAppearanceOperation, type AppearanceOperation, type HostAppearanceClient, type HostAppearanceSnapshot, type HostBackdropMode } from './appearance';
 export { isHostBackdropMode, parseAppearanceOperation, type AppearanceOperation, type HostAppearanceClient, type HostAppearanceSnapshot, type HostBackdropMode } from './appearance';
+import type { ModuleVisibilityClient } from './visibility';
+export { startDisplayPolling, type ModuleVisibilityClient } from './visibility';
 export const BRIDGE_PROTOCOL = 1;
 // Protocol 1 keeps its legacy nimdadesk:* messages and nd-* fragment keys so
 // already installed module packages can still connect after the MokuDesk rename.
@@ -48,6 +50,8 @@ export interface LimitedHost {
   readonly appearance?: HostAppearanceClient;
   /** Undefined on older hosts; context is null in the owning main view. */
   readonly surface?: ModuleSurfaceClient;
+  /** Optional display state only. It never grants or revokes worker capabilities. */
+  readonly visibility?: ModuleVisibilityClient;
   readonly tools?: ModuleToolsClient;
   readonly petPortraits?: PetPortraitsClient;
   readonly companions?: CompanionStudioClient;
@@ -68,6 +72,9 @@ export interface ConnectMessage {
   moduleSurface?: unknown;
   moduleTools?: unknown;
   moduleToolsV2?: unknown;
+  moduleToolGrants?: unknown;
+  moduleVisibility?: unknown;
+  visible?: unknown;
   petPortraits?: unknown;
   companions?: unknown;
 }
@@ -135,7 +142,7 @@ function applySurfaceEffects(value?: unknown, extra?: { frosted?: unknown; stage
   return { effects, frosted, stageVisual, backdrop };
 }
 
-export function createModuleBridge(options: { petPortraits?: boolean; companions?: boolean; backdrop?: HostBackdropMode } = {}): ModuleBridge {
+export function createModuleBridge(options: { visibility?: boolean; petPortraits?: boolean; companions?: boolean; backdrop?: HostBackdropMode } = {}): ModuleBridge {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   const parentOrigin = fragment.get('nd-host-origin') ?? '';
   const generation = fragment.get('nd-generation') ?? '';
@@ -145,6 +152,10 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   let tools: ModuleToolsClient | undefined;
   let petPortraits: PetPortraitsClient | undefined;
   let companions: CompanionStudioClient | undefined;
+  const visibilityRequested = options.visibility === true;
+  const visibilityListeners = new Set<(visible: boolean) => void>();
+  let visibility: ModuleVisibilityClient | undefined;
+  let visible = true;
   const portraitListeners = new Set<() => void>();
   const appearanceListeners = new Set<(snapshot: HostAppearanceSnapshot) => void>();
   let appearanceSnapshot: HostAppearanceSnapshot = Object.freeze({
@@ -214,10 +225,26 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
     port = event.ports[0];
     if (event.data.moduleTools === 1) {
       const v2 = event.data.moduleToolsV2 === 1;
+      const revisioned = event.data.moduleToolGrants === 1;
+      let currentRevision: string | undefined;
       tools = {
         list: () => toolRequest('list', {}) as Promise<HostTool[]>,
-        grant: async items => { await toolRequest('grant', { tools: items.map(toolIdentity) }); },
-        call: (tool, args) => toolRequest('call', { tool: toolIdentity(tool), arguments: args }),
+        grant: async items => {
+          const result = await toolRequest('grant', { tools: items.map(toolIdentity) });
+          if (!revisioned) return;
+          if (typeof result !== 'string' || !result) throw new Error('宿主未返回工具授权版本，请重新授权。');
+          currentRevision = result;
+          return result;
+        },
+        ...(revisioned ? {
+          revoke: async () => {
+            currentRevision = undefined;
+            await toolRequest('revoke', {});
+          },
+        } : {}),
+        call: (tool, args, grantRevision = currentRevision) => toolRequest('call', {
+          tool: toolIdentity(tool), arguments: args, ...(grantRevision !== undefined ? { grantRevision } : {}),
+        }),
         ...(v2 ? {
           listModules: () => toolRequest('list-modules', {}) as Promise<HostModuleSummary[]>,
           openModule: (moduleId: string, opts?: { focus?: boolean }) =>
@@ -235,6 +262,13 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
       install: (exportId) => companionRequest('install', { exportId }) as Promise<RegisteredCompanion>,
       select: async (modelId) => { await companionRequest('select', { modelId }); },
     };
+    if (visibilityRequested && event.data.moduleVisibility === 1 && typeof event.data.visible === 'boolean') {
+      visible = event.data.visible;
+      visibility = {
+        get visible() { return visible; },
+        onChange(listener) { visibilityListeners.add(listener); return () => { visibilityListeners.delete(listener); }; },
+      };
+    }
     const identity = event.data.identity;
     applyHostAppearance(event.data);
     if (isRecord(event.data.moduleSurface) && (event.data.moduleSurface.context === null || isSurfaceContext(event.data.moduleSurface.context))) {
@@ -256,6 +290,14 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
         for (const listener of portraitListeners) listener();
         return;
       }
+      if (data.type === 'visibility') {
+        // A tab switch may race the ready/accepted exchange. Keep the latest state for bootstrap.
+        if (visibility && typeof data.visible === 'boolean' && data.visible !== visible) {
+          visible = data.visible;
+          for (const listener of visibilityListeners) listener(visible);
+        }
+        return;
+      }
       if (data.type === 'theme') {
         applyHostAppearance(data);
         return;
@@ -274,6 +316,8 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
   window.addEventListener('message', receive);
   if (window.parent !== window && parentOrigin && parentOrigin !== 'null' && generation) {
     window.parent.postMessage({ type: 'nimdadesk:hello', protocol: BRIDGE_PROTOCOL, generation,
+      moduleToolGrants: 1,
+      ...(visibilityRequested ? { moduleVisibility: 1 } : {}),
       ...(initialBackdrop === 'transparent' ? { hostBackdrop: 'transparent' } : {}),
       ...(options.petPortraits === true ? { petPortraits: 1 } : {}),
       ...(options.companions === true ? { companions: 1 } : {}) }, parentOrigin);
@@ -324,6 +368,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
     get available() { return active && accepted && port !== null; },
     get appearance() { return appearanceClient; },
     get surface() { return surface; },
+    get visibility() { return visibility; },
     get tools() { return tools; },
     get petPortraits() { return petPortraits; },
     get companions() { return companions; },
@@ -346,7 +391,7 @@ export function createModuleBridge(options: { petPortraits?: boolean; companions
     active = false; clearTimeout(handshakeTimer); window.removeEventListener('message', receive);
     rejectReady(new Error('模块实例已关闭。'));
     for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('模块实例已关闭。')); }
-    pending.clear(); portraitListeners.clear(); appearanceListeners.clear(); port?.close(); port = null;
+    pending.clear(); visibilityListeners.clear(); portraitListeners.clear(); appearanceListeners.clear(); port?.close(); port = null;
   }
   window.addEventListener('pagehide', dispose, { once: true });
   return { host, ready, dispose };

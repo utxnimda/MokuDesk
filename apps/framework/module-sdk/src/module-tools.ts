@@ -31,12 +31,16 @@ export type ToolOperation =
   | { action: 'list-modules'; params: Record<string, never> }
   | { action: 'open-module'; params: { moduleId: string; focus: boolean } }
   | { action: 'grant'; params: { tools: HostToolIdentity[] } }
-  | { action: 'call'; params: { tool: HostToolIdentity; arguments: Record<string, unknown> } };
+  | { action: 'revoke'; params: Record<string, never> }
+  | { action: 'call'; params: { tool: HostToolIdentity; arguments: Record<string, unknown>; grantRevision?: string } };
 
 export interface ModuleToolsClient {
   list(): Promise<HostTool[]>;
-  grant(tools: HostToolIdentity[]): Promise<void>;
-  call(tool: HostToolIdentity, args: Record<string, unknown>): Promise<unknown>;
+  /** Hosts with moduleToolGrants return an opaque per-grant revision. */
+  grant(tools: HostToolIdentity[]): Promise<string | void>;
+  revoke?(): Promise<void>;
+  /** Queue consumers must pass the revision captured when the request was accepted. */
+  call(tool: HostToolIdentity, args: Record<string, unknown>, grantRevision?: string): Promise<unknown>;
   /** Present when host advertises moduleToolsV2: 1. */
   listModules?(): Promise<HostModuleSummary[]>;
   /** Present when host advertises moduleToolsV2: 1. */
@@ -124,8 +128,15 @@ export function parseToolOperation(action: unknown, params: unknown): ToolOperat
   if (action === 'grant' && Object.keys(p).join() === 'tools' && Array.isArray(p.tools) && p.tools.length > 0 && p.tools.length <= 16) {
     return { action, params: { tools: p.tools.map(toolIdentity) } };
   }
-  if (action === 'call' && Object.keys(p).sort().join() === 'arguments,tool') {
-    return { action, params: { tool: toolIdentity(p.tool), arguments: validateBoundedArguments(p.arguments) } };
+  if (action === 'revoke' && Object.keys(p).length === 0) return { action, params: {} };
+  if (action === 'call') {
+    const keys = Object.keys(p).sort().join();
+    if (keys === 'arguments,tool') {
+      return { action, params: { tool: toolIdentity(p.tool), arguments: validateBoundedArguments(p.arguments) } };
+    }
+    if (keys === 'arguments,grantRevision,tool' && typeof p.grantRevision === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(p.grantRevision)) {
+      return { action, params: { tool: toolIdentity(p.tool), arguments: validateBoundedArguments(p.arguments), grantRevision: p.grantRevision } };
+    }
   }
   throw new Error('不支持的工具请求或参数格式无效。');
 }
