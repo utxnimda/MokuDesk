@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Callable
 
+from mokudesk_webapp.tasks import BackgroundTask
+
 from .config import DshConfig, validate_external_url
 from .probe import (
     DshEntry,
@@ -226,22 +228,11 @@ class DshSupervisor:
         self._run_generation = 0
         self._shutting_down = False
         self._stop_thread: threading.Thread | None = None
+        self._launch_kind = ""
 
-        # Explicit, user-initiated CLI installation state
-        self._install_state = "idle"  # idle | running | succeeded | failed | cancelled
-        self._install_error: str | None = None
-        self._install_proc: subprocess.Popen | None = None
-        self._install_job: _WindowsJob | None = None
-        self._install_cancelled = False
-
-        # Explicit, user-initiated source-repo workspace task state (pnpm install / build:artifacts)
-        self._source_task_kind = ""  # "" | "install" | "build"
-        self._source_task_state = "idle"  # idle | running | succeeded | failed | cancelled
-        self._source_task_error: str | None = None
-        self._source_task_proc: subprocess.Popen | None = None
-        self._source_task_job: _WindowsJob | None = None
-        self._source_task_cancelled = False
-        self._launch_kind = ""  # "" | "node-script" | "source-dev" | "executable" | "external"
+        self._install = BackgroundTask(self._lock, self.append_log, "安装")
+        self._source_task = BackgroundTask(self._lock, self.append_log, "源码任务")
+        self._source_task_kind = ""
 
     def append_log(self, stream: str, line: str) -> None:
         safe = redact_log_line(line)
@@ -275,13 +266,13 @@ class DshSupervisor:
                 "startedAt": int(self._started_at * 1000) if self._started_at else None,
                 "launchKind": self._launch_kind,
                 "install": {
-                    "state": self._install_state,
-                    "error": self._install_error,
+                    "state": self._install.state,
+                    "error": self._install.error,
                 },
                 "sourceTask": {
                     "kind": self._source_task_kind,
-                    "state": self._source_task_state,
-                    "error": self._source_task_error,
+                    "state": self._source_task.state,
+                    "error": self._source_task.error,
                 },
             }
 
@@ -316,11 +307,7 @@ class DshSupervisor:
                 self.proxy.clear_upstream(self._error)
                 raise RuntimeError(f"DSH_UNAVAILABLE: {self._error}")
 
-            if (
-                checked.dsh.kind == "source-dev"
-                and self._source_task_proc is not None
-                and self._source_task_proc.poll() is None
-            ):
+            if checked.dsh.kind == "source-dev" and self._source_task.blocks_launch:
                 raise RuntimeError("SOURCE_TASK_BUSY: 源码仓正在安装依赖或构建产物，请等待完成后再启动热开发模式。")
 
             return self._spawn_managed_locked(config, checked, generation)
@@ -784,7 +771,7 @@ class DshSupervisor:
         with self._lock:
             if self._shutting_down:
                 raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            if self._install_state == "running":
+            if self._install.active:
                 return self.snapshot()
             probe = probe_environment(self.data_dir, node_path=config.nodePath)
             if not probe.node.available or not probe.node.meetsMinimum:
@@ -798,92 +785,18 @@ class DshSupervisor:
             if not pkg_json.exists():
                 pkg_json.write_text('{"name":"opendesk-dsh-runtime","private":true}\n', encoding="utf-8")
 
-            self._install_state = "running"
-            self._install_error = None
-            self._install_cancelled = False
             self.append_log("system", f"开始在模块隔离目录安装 @deepseek-ai/dsh：{cli_dir}")
-
-            threading.Thread(
-                target=self._run_install,
-                args=(probe.npmPath, cli_dir, probe.node.path),
-                name="dsh-npm-install",
-                daemon=True,
-            ).start()
+            node_path = probe.node.path
+            npm_cli = Path(node_path).parent / "node_modules/npm/bin/npm-cli.js" if node_path else None
+            cmd = [node_path, str(npm_cli)] if npm_cli and npm_cli.is_file() else [probe.npmPath]
+            cmd.extend(["install", "--no-audit", "--no-fund", "@deepseek-ai/dsh@latest"])
+            self._install.start_command(
+                "dsh-npm-install", cmd, cli_dir, _WindowsJob, stream="install", operation="@deepseek-ai/dsh 安装",
+            )
             return self.snapshot()
 
-    def _run_install(self, npm_path: str, cli_dir: Path, node_path: str = "") -> None:
-        job = _WindowsJob()
-        npm_cli_js = (
-            Path(node_path).parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
-            if node_path
-            else None
-        )
-        if npm_cli_js is not None and npm_cli_js.is_file():
-            cmd = [node_path, str(npm_cli_js), "install", "--no-audit", "--no-fund", "@deepseek-ai/dsh@latest"]
-        else:
-            cmd = [npm_path, "install", "--no-audit", "--no-fund", "@deepseek-ai/dsh@latest"]
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(cli_dir),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-            )
-            job.assign(proc.pid)
-            with self._lock:
-                self._install_proc = proc
-                self._install_job = job
-
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    self.append_log("install", line)
-                proc.stdout.close()
-            rc = proc.wait()
-            with self._lock:
-                cancelled = self._install_cancelled
-                self._install_proc = None
-                self._install_job = None
-                if cancelled:
-                    self._install_state = "cancelled"
-                    self._install_error = "安装已取消。"
-                    self.append_log("system", "用户已取消 @deepseek-ai/dsh 安装。")
-                elif rc == 0:
-                    self._install_state = "succeeded"
-                    self._install_error = None
-                    self.append_log("system", "@deepseek-ai/dsh 安装完成。")
-                else:
-                    self._install_state = "failed"
-                    self._install_error = f"npm 安装失败（退出码 {rc}），请查看日志。"
-                    self.append_log("system", self._install_error)
-        except Exception as error:
-            with self._lock:
-                self._install_proc = None
-                self._install_job = None
-                self._install_state = "failed"
-                self._install_error = f"安装过程发生错误：{error}"
-                self.append_log("system", self._install_error)
-        finally:
-            job.close()
-
     def cancel_install(self) -> dict:
-        with self._lock:
-            proc = self._install_proc
-            job = self._install_job
-            if proc is None or proc.poll() is not None:
-                return self.snapshot()
-            self._install_cancelled = True
-        if job is not None:
-            job.terminate_and_close()
-        try:
-            proc.terminate()
-        except OSError:
-            pass
+        self._install.cancel()
         return self.snapshot()
 
     def start_source_task(
@@ -899,7 +812,7 @@ class DshSupervisor:
         with self._lock:
             if self._shutting_down:
                 raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            if self._source_task_state == "running":
+            if self._source_task.active:
                 return self.snapshot()
             if config.dshSource != "custom" or not config.customDshPath:
                 raise RuntimeError("SOURCE_REPO_UNSET: 请先在配置中选择「本地源码仓」并填写 DeepSeek Harness 仓库根目录。")
@@ -931,129 +844,38 @@ class DshSupervisor:
             env = self._build_child_env(node_path=probe.node.path, pnpm_shim_dir=pnpm_shim_dir)
 
             self._source_task_kind = kind
-            self._source_task_state = "running"
-            self._source_task_error = None
-            self._source_task_cancelled = False
             label = "安装源码仓依赖（pnpm install）" if kind == "install" else "构建源码仓产物（pnpm run build:artifacts）"
             self.append_log("system", f"开始{label}：{repo_dir}")
 
-            threading.Thread(
-                target=self._run_source_task,
-                args=(kind, cmd, repo_dir, env, on_succeeded),
-                name=f"dsh-source-{kind}",
-                daemon=True,
-            ).start()
+            self._source_task.start_command(
+                f"dsh-source-{kind}", cmd, repo_dir, _WindowsJob, stream="source",
+                operation=f"源码仓 {kind} 任务", env=env, on_succeeded=on_succeeded,
+            )
             return self.snapshot()
 
-    def _run_source_task(
-        self,
-        kind: str,
-        cmd: list[str],
-        repo_dir: Path,
-        env: dict[str, str],
-        on_succeeded: Callable[[], None] | None,
-    ) -> None:
-        job = _WindowsJob()
-        stream_name = "source"
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(repo_dir),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-            )
-            job.assign(proc.pid)
-            with self._lock:
-                self._source_task_proc = proc
-                self._source_task_job = job
-
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    self.append_log(stream_name, line)
-                proc.stdout.close()
-            rc = proc.wait()
-            should_callback = False
-            with self._lock:
-                cancelled = self._source_task_cancelled
-                self._source_task_proc = None
-                self._source_task_job = None
-                if cancelled:
-                    self._source_task_state = "cancelled"
-                    self._source_task_error = "源码任务已取消。"
-                    self.append_log("system", f"用户已取消源码仓 {kind} 任务。")
-                elif rc == 0:
-                    self._source_task_state = "succeeded"
-                    self._source_task_error = None
-                    self.append_log("system", f"源码仓 {kind} 任务已完成。")
-                    should_callback = True
-                else:
-                    self._source_task_state = "failed"
-                    self._source_task_error = f"源码仓 {kind} 失败（退出码 {rc}），请查看日志。"
-                    self.append_log("system", self._source_task_error)
-            if should_callback and on_succeeded is not None:
-                try:
-                    on_succeeded()
-                except Exception as cb_err:
-                    self.append_log("system", f"构建完成后自动重启失败：{cb_err}")
-        except Exception as error:
-            with self._lock:
-                self._source_task_proc = None
-                self._source_task_job = None
-                self._source_task_state = "failed"
-                self._source_task_error = f"源码仓任务发生错误：{error}"
-                self.append_log("system", self._source_task_error)
-        finally:
-            job.close()
-
     def cancel_source_task(self) -> dict:
-        with self._lock:
-            proc = self._source_task_proc
-            job = self._source_task_job
-            if proc is None or proc.poll() is not None:
-                return self.snapshot()
-            self._source_task_cancelled = True
-        if job is not None:
-            job.terminate_and_close()
-        try:
-            proc.terminate()
-        except OSError:
-            pass
+        self._source_task.cancel()
         return self.snapshot()
 
     def prepare_shutdown(self) -> dict:
         """hostApi 2 safe drain contract: reject new starts, stop owned children, report exact active count."""
         with self._lock:
             self._shutting_down = True
-            has_install = self._install_proc is not None and self._install_proc.poll() is None
-            has_source_task = self._source_task_proc is not None and self._source_task_proc.poll() is None
+            self._install.cancel()
+            self._source_task.cancel()
             has_managed = (
                 self._mode == "managed"
                 and self._process is not None
                 and self._process.poll() is None
             )
 
-        if has_install:
-            self.cancel_install()
-        if has_source_task:
-            self.cancel_source_task()
         if has_managed:
             self.stop(wait=False)
         elif self._mode == "external":
             self.proxy.clear_upstream("MokuDesk 正在关闭。")
 
         with self._lock:
-            active = 0
-            if self._install_proc is not None and self._install_proc.poll() is None:
-                active += 1
-            if self._source_task_proc is not None and self._source_task_proc.poll() is None:
-                active += 1
+            active = int(self._install.active) + int(self._source_task.active)
             if (
                 self._mode == "managed"
                 and self._process is not None
@@ -1069,4 +891,6 @@ class DshSupervisor:
             if self.prepare_shutdown()["ready"]:
                 break
             time.sleep(0.1)
+        else:
+            raise RuntimeError("SHUTDOWN_PENDING: 后台任务尚未结束，保留数据目录锁，请稍后重试。")
         self.proxy.stop()

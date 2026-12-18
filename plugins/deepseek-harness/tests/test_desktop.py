@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 from deepseek_harness.config import ConfigStore, DshConfig
@@ -153,12 +154,13 @@ class DesktopHandoffTests(unittest.TestCase):
         self.assertFalse(self.embedded.status()["standalone"]["delegated"])
 
     def test_busy_task_rejects_handoff_without_releasing_data(self):
-        self.embedded.supervisor._source_task_state = "running"
-        with self.assertRaisesRegex(RuntimeError, "DSH_BUSY"):
-            self.embedded.prepare_standalone()
+        snapshot = self.embedded.supervisor.snapshot()
+        snapshot["sourceTask"]["state"] = "running"
+        with patch.object(self.embedded.supervisor, "snapshot", return_value=snapshot):
+            with self.assertRaisesRegex(RuntimeError, "DSH_BUSY"):
+                self.embedded.prepare_standalone()
         with self.assertRaisesRegex(RuntimeError, "DATA_BUSY"):
             DataLock(self.data)
-        self.embedded.supervisor._source_task_state = "idle"
 
 
 if __name__ == "__main__":

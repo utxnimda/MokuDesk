@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { HostModuleSummary, HostTool, HostToolIdentity, ModuleBridge } from '@opendesk/module-sdk';
-import { errorMessage } from '@opendesk/module-sdk';
+import { errorMessage, startDisplayPolling } from '@opendesk/module-sdk';
 import {
   accessLabel,
   buildMcpSnippet,
@@ -192,9 +192,10 @@ function onGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let stopDisplayPolling: (() => void) | undefined;
 let mcpTimer: ReturnType<typeof setInterval> | null = null;
 let mcpPolling = false;
+let updatingTools = false;
 let disposed = false;
 
 function hostToolKey(tool: Pick<HostToolIdentity, 'moduleId' | 'name' | 'generation'>): string {
@@ -271,7 +272,7 @@ function ensureMcpPoller() {
 type PolledMcpCall =
   | { callId: string; kind: 'list-modules' }
   | { callId: string; kind: 'open-module'; moduleId: string; focus?: boolean }
-  | { callId: string; kind?: 'tool-call'; tool: HostToolIdentity; arguments?: Record<string, unknown> };
+  | { callId: string; kind?: 'tool-call'; grantRevision: string; tool: HostToolIdentity; arguments?: Record<string, unknown> };
 
 async function drainMcpCalls() {
   if (disposed || mcpPolling || !mcpState.value?.active) return;
@@ -292,7 +293,8 @@ async function drainMcpCalls() {
           result = await client.openModule(item.moduleId, { focus: Boolean(item.focus) });
           void refreshHostTools();
         } else {
-          result = await client.call(item.tool, item.arguments ?? {});
+          if (!item.grantRevision) throw new Error('缺少工具授权版本，请重新授权。');
+          result = await client.call(item.tool, item.arguments ?? {}, item.grantRevision);
         }
         await props.bridge.host.callWorker('dsh.mcp.respond', {
           callId: item.callId,
@@ -316,17 +318,23 @@ async function drainMcpCalls() {
 
 async function handleGrantMcpTools() {
   const client = props.bridge.host.tools;
-  if (!client) return;
+  if (!client || updatingTools) return;
+  if (!client.revoke) {
+    mcpError.value = '当前宿主不支持撤销业务工具授权，请升级 MokuDesk 后重试。';
+    return;
+  }
   const picked = availableHostTools.value.filter((tool) => selectedToolKeys.value.includes(hostToolKey(tool)));
   if (!picked.length) {
     mcpError.value = '请至少勾选一个插件工具。';
     return;
   }
+  updatingTools = true;
+  let granted = false;
   mcpBusy.value = true;
   mcpError.value = '';
   mcpNotice.value = '';
   try {
-    await client.grant(
+    const grantRevision = await client.grant(
       picked.map((t) => ({
         name: t.name,
         moduleId: t.moduleId,
@@ -335,7 +343,10 @@ async function handleGrantMcpTools() {
         generation: t.generation,
       })),
     );
+    granted = true;
+    if (!grantRevision) throw new Error('宿主未返回工具授权版本。');
     const synced = await props.bridge.host.callWorker<McpBridgeDto>('dsh.mcp.sync', {
+      grantRevision,
       tools: picked.map((t) => ({
         name: t.name,
         moduleId: t.moduleId,
@@ -356,17 +367,34 @@ async function handleGrantMcpTools() {
     ensureMcpPoller();
     mcpNotice.value = `已授权 ${synced.toolCount} 个插件工具并推送通知到本机 MCP 端点（隔离托管模式下 DSH 自动生效）。`;
   } catch (error) {
-    if (!disposed) mcpError.value = errorMessage(error);
+    let detail = errorMessage(error);
+    if (granted) {
+      try {
+        await client.revoke();
+        detail += ' 同步未完成，宿主已撤销业务工具授权，请重新同步。';
+      } catch (rollbackError) {
+        detail += ' 撤销失败，请关闭页签并检查授权。' + errorMessage(rollbackError);
+      }
+    }
+    if (!disposed) mcpError.value = detail;
   } finally {
+    updatingTools = false;
     if (!disposed) mcpBusy.value = false;
   }
 }
 
 async function handleClearMcpTools() {
+  if (updatingTools) return;
+  updatingTools = true;
   mcpBusy.value = true;
   mcpError.value = '';
   mcpNotice.value = '';
+  let revoked = false;
   try {
+    const client = props.bridge.host.tools;
+    if (!client?.revoke) throw new Error('当前宿主不支持撤权，请关闭页签并升级 MokuDesk。');
+    await client.revoke();
+    revoked = true;
     const synced = await props.bridge.host.callWorker<McpBridgeDto>('dsh.mcp.sync', {
       tools: [],
       hostMetaEnabled: hostToolsV2Supported.value,
@@ -379,8 +407,9 @@ async function handleClearMcpTools() {
       ? '已撤销所有业务页签工具授权（保留宿主页签发现/唤醒元工具）。'
       : '已撤销 MCP 工具桥接。';
   } catch (error) {
-    if (!disposed) mcpError.value = errorMessage(error);
+    if (!disposed) mcpError.value = (revoked ? '宿主已撤权，MCP 工具列表同步失败，请重试。' : '') + errorMessage(error);
   } finally {
+    updatingTools = false;
     if (!disposed) mcpBusy.value = false;
   }
 }
@@ -429,11 +458,11 @@ function syncDraftFromStatus(data: DshStatusDto) {
   }
 }
 
-async function refreshStatus(includeLogs = false) {
+async function refreshStatus(includeLogs = false, isCurrent = () => !disposed) {
   try {
     const previousState = status.value?.runtime.state;
     const next = await props.bridge.host.callWorker<DshStatusDto>('dsh.status', {});
-    if (disposed) return;
+    if (!isCurrent()) return;
     status.value = next;
     syncDraftFromStatus(next);
     if (previousState !== 'running' && next.runtime.state === 'running') {
@@ -447,10 +476,10 @@ async function refreshStatus(includeLogs = false) {
       next.runtime.sourceTask?.state === 'running'
     ) {
       const logReply = await props.bridge.host.callWorker<{ entries: LogEntryDto[] }>('dsh.logs', { limit: 200 });
-      if (!disposed) logs.value = logReply.entries;
+      if (isCurrent()) logs.value = logReply.entries;
     }
   } catch (error) {
-    if (!disposed) bannerError.value = errorMessage(error);
+    if (isCurrent()) bannerError.value = errorMessage(error);
   }
 }
 
@@ -626,17 +655,31 @@ onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown);
 
   await props.bridge.ready;
+  if (disposed) return;
   bridgeReady = true;
   readHostAppearance();
   hostToolsSupported.value = Boolean(props.bridge.host.tools);
   hostToolsV2Supported.value = Boolean(props.bridge.host.tools?.listModules && props.bridge.host.tools?.openModule);
   await syncHostThemeToWorker();
+  if (disposed) return;
+  // Bootstrap even in the background to discover delegation and start the independent MCP loop.
   await refreshStatus(true);
+  if (disposed) return;
   syncHostBackdrop();
   pushThemeToIframe();
+  stopDisplayPolling = startDisplayPolling(props.bridge.host.visibility, 1500, async isCurrent => {
+    if (busy.value) return;
+    const runtime = status.value?.runtime;
+    const includeLogs = runtime?.state === 'starting' || runtime?.state === 'stopping' ||
+      runtime?.install.state === 'running' || runtime?.sourceTask?.state === 'running' || showConsole.value;
+    await refreshStatus(includeLogs, isCurrent);
+  });
   if (hostToolsSupported.value && !standalone.value?.delegated) {
     if (hostToolsV2Supported.value) {
+      updatingTools = true;
       try {
+        await props.bridge.host.tools?.revoke?.();
+        if (disposed) return;
         const synced = await props.bridge.host.callWorker<McpBridgeDto>('dsh.mcp.sync', {
           tools: [],
           hostMetaEnabled: true,
@@ -647,26 +690,17 @@ onMounted(async () => {
         }
       } catch (error) {
         if (!disposed) mcpError.value = errorMessage(error);
+      } finally {
+        updatingTools = false;
       }
     }
-    void refreshHostTools();
+    if (!disposed) void refreshHostTools();
   }
-  pollTimer = setInterval(() => {
-    if (busy.value) return;
-    const st = status.value?.runtime.state;
-    const inst = status.value?.runtime.install.state;
-    const srcTask = status.value?.runtime.sourceTask?.state;
-    if (st === 'starting' || st === 'stopping' || inst === 'running' || srcTask === 'running' || showConsole.value) {
-      void refreshStatus(true);
-    } else {
-      void refreshStatus(false);
-    }
-  }, 1500);
 });
 
 onUnmounted(() => {
   disposed = true;
-  if (pollTimer) clearInterval(pollTimer);
+  stopDisplayPolling?.();
   stopMcpPoller();
   stopAppearanceSub?.();
   stopAppearanceSub = null;

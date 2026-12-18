@@ -22,6 +22,8 @@ run(
       PYTHONDONTWRITEBYTECODE: '1',
       PYTHONPATH: [
         join(root, 'plugins/t3-code/backend'),
+        join(root, 'plugins/_shared/python'),
+        join(root, 'plugins/_shared/tests'),
         join(root, 'apps/framework/worker'),
       ].join(delimiter),
     },

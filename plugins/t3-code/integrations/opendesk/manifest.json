@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "t3-code",
   "label": "T3 Code",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",

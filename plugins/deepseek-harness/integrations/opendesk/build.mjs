@@ -97,6 +97,7 @@ run(
     '--workpath', join(work, 'pyinstaller'),
     '--specpath', work,
     '--paths', join(project, 'backend'),
+    '--paths', join(host, 'plugins/_shared/python'),
     '--paths', join(host, 'apps/framework/worker'),
     '--collect-all', 'webview', '--collect-all', 'pythonnet', '--collect-all', 'clr_loader',
     '--exclude-module', 'cefpython3', '--exclude-module', 'PyQt5', '--exclude-module', 'PyQt6',

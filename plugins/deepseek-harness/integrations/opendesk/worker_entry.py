@@ -81,13 +81,18 @@ def main() -> int:
         def handle_mcp_sync(params):
             if not isinstance(params, dict):
                 raise ProtocolError("INVALID_PARAMS", "MCP 同步参数必须是对象。")
-            unknown = set(params.keys()) - {"tools", "hostMetaEnabled"}
+            unknown = set(params.keys()) - {"tools", "hostMetaEnabled", "grantRevision"}
             if unknown or not isinstance(params.get("tools"), list):
-                raise ProtocolError("INVALID_PARAMS", "MCP 同步仅接受 tools 数组和可选 hostMetaEnabled 布尔值。")
+                raise ProtocolError("INVALID_PARAMS", "MCP 同步需要 tools 数组，仅允许附加 hostMetaEnabled 和 grantRevision。")
+            revision = params.get("grantRevision")
+            if params["tools"] or "grantRevision" in params:
+                if (not isinstance(revision, str) or not 1 <= len(revision) <= 128
+                        or any(not 33 <= ord(c) <= 126 for c in revision)):
+                    raise ProtocolError("INVALID_PARAMS", "同步业务工具时需要有效的 grantRevision。")
             host_meta = params.get("hostMetaEnabled")
             if host_meta is not None and not isinstance(host_meta, bool):
                 raise ProtocolError("INVALID_PARAMS", "hostMetaEnabled 必须是布尔值。")
-            return service.mcp_sync(params["tools"], host_meta_enabled=host_meta)
+            return service.mcp_sync(params["tools"], host_meta_enabled=host_meta, grant_revision=revision)
 
         def handle_mcp_respond(params):
             if not isinstance(params, dict):

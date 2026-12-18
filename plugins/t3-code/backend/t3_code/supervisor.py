@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 from typing import Callable
+
+from mokudesk_webapp.tasks import BackgroundTask
 import urllib.error
 import urllib.request
 import zipfile
@@ -355,20 +357,10 @@ class T3Supervisor:
         self._stop_thread: threading.Thread | None = None
         self._launch_kind = ""  # "" | "executable" | "node-script" | "source-dev" | "external"
 
-        # Explicit, user-initiated official CLI download/install state
-        self._install_state = "idle"  # idle | running | succeeded | failed | cancelled
-        self._install_error: str | None = None
-        self._install_progress: str = ""
-        self._install_cancel_event = threading.Event()
-        self._install_thread: threading.Thread | None = None
-
-        # Explicit, user-initiated local source-repo workspace task (`vp install` / `vp run --filter t3 build`)
-        self._source_task_kind = ""  # "" | "install" | "build"
-        self._source_task_state = "idle"  # idle | running | succeeded | failed | cancelled
-        self._source_task_error: str | None = None
-        self._source_task_proc: subprocess.Popen | None = None
-        self._source_task_job: _WindowsJob | None = None
-        self._source_task_cancelled = False
+        self._install = BackgroundTask(self._lock, self.append_log, "安装")
+        self._install_progress = ""
+        self._source_task = BackgroundTask(self._lock, self.append_log, "源码任务")
+        self._source_task_kind = ""
 
     def append_log(self, stream: str, line: str) -> None:
         safe = redact_log_line(line)
@@ -402,14 +394,14 @@ class T3Supervisor:
                 "startedAt": int(self._started_at * 1000) if self._started_at else None,
                 "launchKind": self._launch_kind,
                 "install": {
-                    "state": self._install_state,
-                    "error": self._install_error,
+                    "state": self._install.state,
+                    "error": self._install.error,
                     "progress": self._install_progress,
                 },
                 "sourceTask": {
                     "kind": self._source_task_kind,
-                    "state": self._source_task_state,
-                    "error": self._source_task_error,
+                    "state": self._source_task.state,
+                    "error": self._source_task.error,
                 },
             }
 
@@ -444,11 +436,7 @@ class T3Supervisor:
                 self.proxy.clear_upstream(self._error)
                 raise RuntimeError(f"T3_UNAVAILABLE: {self._error}")
 
-            if (
-                checked.t3.kind == "source-dev"
-                and self._source_task_proc is not None
-                and self._source_task_proc.poll() is None
-            ):
+            if checked.t3.kind == "source-dev" and self._source_task.blocks_launch:
                 raise RuntimeError("SOURCE_TASK_BUSY: 源码仓正在安装依赖或构建产物，请等待完成后再启动热开发模式。")
 
             return self._spawn_managed_locked(config, checked, generation)
@@ -917,7 +905,7 @@ class T3Supervisor:
         with self._lock:
             if self._shutting_down:
                 raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            if self._source_task_state == "running":
+            if self._source_task.active:
                 return self.snapshot()
             if config.t3Source != "custom" or not config.customT3Path:
                 raise RuntimeError("SOURCE_REPO_UNSET: 请先在配置中选择「本地源码仓 / 自定义入口」并填写 T3 Code 仓库根目录。")
@@ -950,99 +938,17 @@ class T3Supervisor:
             )
 
             self._source_task_kind = kind
-            self._source_task_state = "running"
-            self._source_task_error = None
-            self._source_task_cancelled = False
             label = "安装源码仓依赖（vp install）" if kind == "install" else "构建前端与服务端产物（vp run --filter t3 build）"
             self.append_log("system", f"开始{label}：{repo_dir}")
 
-            threading.Thread(
-                target=self._run_source_task,
-                args=(kind, cmd, repo_dir, env, on_succeeded),
-                name=f"t3-source-{kind}",
-                daemon=True,
-            ).start()
+            self._source_task.start_command(
+                f"t3-source-{kind}", cmd, repo_dir, _WindowsJob, stream="source",
+                operation=f"源码仓 {kind} 任务", env=env, on_succeeded=on_succeeded,
+            )
             return self.snapshot()
 
-    def _run_source_task(
-        self,
-        kind: str,
-        cmd: list[str],
-        repo_dir: Path,
-        env: dict[str, str],
-        on_succeeded: Callable[[], None] | None,
-    ) -> None:
-        job = _WindowsJob()
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(repo_dir),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-            )
-            job.assign(proc.pid)
-            with self._lock:
-                self._source_task_proc = proc
-                self._source_task_job = job
-
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    self.append_log("source", line)
-                proc.stdout.close()
-            rc = proc.wait()
-            should_callback = False
-            with self._lock:
-                cancelled = self._source_task_cancelled
-                self._source_task_proc = None
-                self._source_task_job = None
-                if cancelled:
-                    self._source_task_state = "cancelled"
-                    self._source_task_error = "源码任务已取消。"
-                    self.append_log("system", f"用户已取消源码仓 {kind} 任务。")
-                elif rc == 0:
-                    self._source_task_state = "succeeded"
-                    self._source_task_error = None
-                    self.append_log("system", f"源码仓 {kind} 任务已完成。")
-                    should_callback = True
-                else:
-                    self._source_task_state = "failed"
-                    self._source_task_error = f"源码仓 {kind} 失败（退出码 {rc}），请查看日志。"
-                    self.append_log("system", self._source_task_error)
-            if should_callback and on_succeeded is not None:
-                try:
-                    on_succeeded()
-                except Exception as cb_err:
-                    self.append_log("system", f"构建完成后自动重启失败：{cb_err}")
-        except Exception as error:
-            with self._lock:
-                self._source_task_proc = None
-                self._source_task_job = None
-                self._source_task_state = "failed"
-                self._source_task_error = f"源码仓任务发生错误：{error}"
-                self.append_log("system", self._source_task_error)
-        finally:
-            job.close()
-
     def cancel_source_task(self) -> dict:
-        with self._lock:
-            proc = self._source_task_proc
-            job = self._source_task_job
-            if proc is None or proc.poll() is not None:
-                return self.snapshot()
-            self._source_task_cancelled = True
-        if job is not None:
-            job.terminate_and_close()
-        try:
-            proc.terminate()
-        except OSError:
-            pass
+        self._source_task.cancel()
         return self.snapshot()
 
     def start_install(self, config: T3Config, *, on_succeeded: Callable[[], None] | None = None) -> dict:
@@ -1050,22 +956,16 @@ class T3Supervisor:
         with self._lock:
             if self._shutting_down:
                 raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            if self._install_state == "running":
+            if self._install.active:
                 return self.snapshot()
             channel = config.installChannel
-            self._install_state = "running"
-            self._install_error = None
             self._install_progress = "正在查询 GitHub Release 版本…"
-            self._install_cancel_event = threading.Event()
             self.append_log("system", f"开始从官方 GitHub Releases ({GITHUB_REPO}) 下载自包含 T3 Code CLI（通道：{channel}）…")
-            thread = threading.Thread(
-                target=self._run_install,
-                args=(channel, self._install_cancel_event, on_succeeded),
-                name="t3-cli-install",
-                daemon=True,
-            )
-            self._install_thread = thread
-            thread.start()
+            try:
+                self._install.start("t3-cli-install", lambda cancel: self._run_install(channel, cancel, on_succeeded))
+            except Exception:
+                self._install_progress = ""
+                raise
             return self.snapshot()
 
     def _set_install_progress(self, text: str) -> None:
@@ -1149,12 +1049,13 @@ class T3Supervisor:
         cancel_event: threading.Event,
         on_succeeded: Callable[[], None] | None,
     ) -> None:
-        cli_root = (self.data_dir / "runtime-cli").resolve()
-        versions_dir = cli_root / "versions"
-        versions_dir.mkdir(parents=True, exist_ok=True)
         staging: Path | None = None
-        should_callback = False
         try:
+            cli_root = (self.data_dir / "runtime-cli").resolve()
+            versions_dir = cli_root / "versions"
+            versions_dir.mkdir(parents=True, exist_ok=True)
+            if cancel_event.is_set():
+                raise InterruptedError("用户取消了安装。")
             arch = _detect_windows_arch()
             opener = _build_https_opener()
             version = self._resolve_release_version(opener, channel)
@@ -1223,12 +1124,14 @@ class T3Supervisor:
                 if ver_proc.returncode != 0:
                     raise RuntimeError("BINARY_INVALID: 下载的 t3.exe 无法正常执行 --version。")
 
+                if cancel_event.is_set():
+                    raise InterruptedError("用户取消了安装。")
                 (payload_dir / ".install-complete").write_text(version, encoding="utf-8")
                 if target_dir.exists():
-                    shutil.rmtree(target_dir, ignore_errors=True)
-                shutil.move(str(payload_dir), str(target_dir))
-                shutil.rmtree(staging, ignore_errors=True)
-                staging = None
+                    shutil.rmtree(target_dir)
+                # Both directories are on the same volume. Never nest a payload
+                # inside an incomplete version directory and mark it active.
+                payload_dir.rename(target_dir)
 
             meta = json.dumps({"schemaVersion": 1, "version": version, "channel": channel}, indent=2) + "\n"
             fd, tmp_meta = tempfile.mkstemp(prefix=".current-", suffix=".tmp", dir=str(cli_root))
@@ -1237,77 +1140,63 @@ class T3Supervisor:
                     handle.write(meta)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(tmp_meta, cli_root / "current.json")
+                # Cancellation and activation are ordered by the same lock.
+                with self._lock:
+                    if cancel_event.is_set():
+                        raise InterruptedError("用户取消了安装。")
+                    os.replace(tmp_meta, cli_root / "current.json")
+                    self._install.finish("succeeded")
+                    self._install_progress = f"已完成（v{version}）"
+                    self.append_log("system", f"官方自包含 T3 Code CLI v{version} 已校验并安装到插件隔离目录。")
             except Exception:
                 try:
                     os.unlink(tmp_meta)
-                except OSError:
-                    pass
+                except OSError as cleanup_error:
+                    self.append_log("system", f"清理安装临时文件失败：{cleanup_error}")
                 raise
-
-            with self._lock:
-                self._install_state = "succeeded"
-                self._install_error = None
-                self._install_progress = f"已完成（v{version}）"
-                self.append_log("system", f"官方自包含 T3 Code CLI v{version} 已校验并安装到插件隔离目录。")
-            should_callback = True
+            if on_succeeded is not None:
+                try:
+                    on_succeeded()
+                except Exception as callback_error:
+                    self._install.finish("succeeded", f"安装已完成，刷新环境失败：{callback_error}")
         except InterruptedError:
             with self._lock:
-                self._install_state = "cancelled"
-                self._install_error = "安装已取消。"
+                self._install.finish("cancelled", "安装已取消。")
                 self._install_progress = ""
-                self.append_log("system", "用户已取消 T3 Code CLI 安装。")
         except Exception as error:
             with self._lock:
-                self._install_state = "failed"
-                self._install_error = f"安装失败：{error}"
+                self._install.finish("failed", f"安装失败：{error}")
                 self._install_progress = ""
-                self.append_log("system", self._install_error)
         finally:
-            if staging is not None and staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
-            with self._lock:
-                self._install_thread = None
-
-        if should_callback and on_succeeded is not None:
-            try:
-                on_succeeded()
-            except Exception:
-                pass
+            if staging is not None:
+                try:
+                    shutil.rmtree(staging)
+                except OSError as cleanup_error:
+                    self.append_log("system", f"清理安装暂存目录失败：{cleanup_error}")
 
     def cancel_install(self) -> dict:
-        with self._lock:
-            if self._install_state == "running":
-                self._install_cancel_event.set()
+        self._install.cancel()
         return self.snapshot()
 
     def prepare_shutdown(self) -> dict:
         """hostApi 2 safe drain contract: reject new starts, stop owned children, report active count."""
         with self._lock:
             self._shutting_down = True
-            has_install = self._install_thread is not None and self._install_thread.is_alive()
-            has_source_task = self._source_task_proc is not None and self._source_task_proc.poll() is None
+            self._install.cancel()
+            self._source_task.cancel()
             has_managed = (
                 self._mode == "managed"
                 and self._process is not None
                 and self._process.poll() is None
             )
 
-        if has_install:
-            self.cancel_install()
-        if has_source_task:
-            self.cancel_source_task()
         if has_managed:
             self.stop(wait=False)
         elif self._mode == "external":
             self.proxy.clear_upstream("MokuDesk 正在关闭。")
 
         with self._lock:
-            active = 0
-            if self._install_thread is not None and self._install_thread.is_alive():
-                active += 1
-            if self._source_task_proc is not None and self._source_task_proc.poll() is None:
-                active += 1
+            active = int(self._install.active) + int(self._source_task.active)
             if (
                 self._mode == "managed"
                 and self._process is not None
@@ -1323,4 +1212,6 @@ class T3Supervisor:
             if self.prepare_shutdown()["ready"]:
                 break
             time.sleep(0.1)
+        else:
+            raise RuntimeError("SHUTDOWN_PENDING: 后台任务尚未结束，保留数据目录锁，请稍后重试。")
         self.proxy.stop()

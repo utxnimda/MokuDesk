@@ -16,48 +16,11 @@ from .config import (
     redact_external_url,
     validate_config_data,
 )
-from .desktop_control import read_desktop_state
+from mokudesk_webapp.handoff import DataLock, DesktopHandoff
 from .mcp_bridge import McpToolBridge
 from .probe import probe_environment
 from .proxy import ReverseProxyServer
 from .supervisor import T3Supervisor
-
-
-class DataLock:
-    """Single-instance file lock scoped to OPENDESK_MODULE_DATA_DIR."""
-
-    def __init__(self, directory: Path):
-        directory.mkdir(parents=True, exist_ok=True)
-        self.file = (directory / ".instance.lock").open("a+b")
-        try:
-            self.file.seek(0, 2)
-            if not self.file.tell():
-                self.file.write(b"0")
-                self.file.flush()
-            self.file.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            self.file.close()
-            raise RuntimeError("DATA_BUSY: T3 Code 数据目录正被另一个实例使用。") from error
-
-    def close(self) -> None:
-        if self.file.closed:
-            return
-        self.file.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
-        finally:
-            self.file.close()
 
 
 class T3Service:
@@ -70,17 +33,9 @@ class T3Service:
         self.version = version
         self._lock = threading.RLock()
         self._desktop = desktop
-        self._delegated = False
-        self._handoff_pending = False
-        self._handoff_was_running = False
-        self._closed = False
-        try:
-            self._data_lock: DataLock | None = DataLock(self.data_dir)
-        except RuntimeError:
-            if desktop or read_desktop_state(self.data_dir) is None:
-                raise
-            self._data_lock = None
-            self._delegated = True
+        self._handoff = DesktopHandoff(
+            self.data_dir, self._lock, desktop=desktop, label="T3 Code", error_prefix="T3",
+        )
         self.config_store = ConfigStore(self.data_dir)
         self.proxy = ReverseProxyServer(
             log_callback=self._on_proxy_log,
@@ -211,22 +166,27 @@ class T3Service:
 
     def _maybe_auto_start(self) -> None:
         with self._lock:
-            if self._delegated or self._auto_start_attempted or self._config_error or not self._config.autoStart:
+            if self._handoff.delegated or self._auto_start_attempted or self._config_error or not self._config.autoStart:
                 return
             self._auto_start_attempted = True
             config = self._config
             probe = self._last_probe
+            owner = self._handoff.owner
         if config.launchMode == "managed":
             if probe and probe.t3.available:
                 try:
-                    self.supervisor.start(config, probe=probe)
+                    with self._lock:
+                        self._handoff.require_owner(owner)
+                        self.supervisor.start(config, probe=probe)
                 except Exception as error:
                     self.supervisor.append_log("system", f"自动启动失败：{error}")
             else:
                 self.proxy.set_status_message("未配置 T3 Code 源码仓或 CLI，请在控制面板填入本地 Fork 源码仓路径或下载官方 CLI。")
         elif config.launchMode == "external" and config.externalUrl:
             try:
-                self.supervisor.start(config, probe=probe)
+                with self._lock:
+                    self._handoff.require_owner(owner)
+                    self.supervisor.start(config, probe=probe)
             except Exception as error:
                 self.supervisor.append_log("system", f"自动连接外部实例失败：{error}")
 
@@ -258,7 +218,7 @@ class T3Service:
         public_config["externalUrlRedacted"] = redacted
         public_config["hasExternalToken"] = has_external_token(config.externalUrl)
         public_config["externalUrl"] = redacted
-        standalone = self.standalone_status() if self._delegated else {"running": False, "ready": False}
+        standalone = self.standalone_status() if self._handoff.delegated else {"running": False, "ready": False}
         return {
             "version": self.version,
             "dataDir": str(self.data_dir),
@@ -267,74 +227,26 @@ class T3Service:
             "probe": probe_dict,
             "runtime": self.supervisor.snapshot(),
             "mcp": self.mcp.snapshot(include_token=False),
-            "standalone": {**standalone, "delegated": self._delegated, "pending": self._handoff_pending},
+            "standalone": {**standalone, "delegated": self._handoff.delegated, "pending": self._handoff.pending},
         }
 
-    def _require_owner(self) -> None:
-        if self._closed:
-            raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-        if self._data_lock is None:
-            raise RuntimeError("STANDALONE_RUNNING: 请先关闭 T3 Code 独立窗口，再点击「返回 MokuDesk」。")
-
-    def _claim_owner(self) -> None:
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            if self._handoff_pending:
-                raise RuntimeError("STANDALONE_STARTING: 独立窗口正在接管，请等待启动完成。")
-            if self._data_lock is None:
-                self._data_lock = DataLock(self.data_dir)
-                self._delegated = False
-                self._load_initial_config()
+    def _validate_for_start(self) -> None:
+        if self._config_error:
+            raise ConfigError("CONFIG_CORRUPTED", self._config_error)
 
     def prepare_standalone(self) -> dict:
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("SHUTTING_DOWN: 模块正在关闭。")
-            existing = read_desktop_state(self.data_dir, activate=True) if self._delegated else None
-            if existing is not None:
-                return {"ready": True, "existing": True}
-            if self._handoff_pending:
-                raise RuntimeError("STANDALONE_STARTING: 上一次独立启动尚未确认，请稍后重试。")
-            self._claim_owner()
-            self._require_owner()
-            if self._config_error:
-                raise ConfigError("CONFIG_CORRUPTED", self._config_error)
-            snapshot = self.supervisor.snapshot()
-            if snapshot["install"]["state"] == "running" or snapshot["sourceTask"]["state"] == "running":
-                raise RuntimeError("T3_BUSY: 请等待安装或源码构建任务结束后，再独立运行。")
-            self._handoff_was_running = snapshot["state"] in ("running", "starting")
-            stopped = self.supervisor.stop(wait=True)
-            if stopped["state"] == "stopping":
-                raise RuntimeError("T3_STOPPING: 托管实例尚未退出，未交出数据目录。")
-            self.mcp.sync_tools([], host_meta_enabled=False)
-            self._handoff_pending = True
-            self._delegated = True
-            self._data_lock.close()
-            self._data_lock = None
-            self.supervisor.append_log("system", "已停止托管实例并交出数据目录，等待 T3 Code 独立窗口接管。")
-            return {"ready": True, "existing": False}
+        return self._handoff.prepare(self.supervisor, self.mcp, self._load_initial_config, self._validate_for_start)
 
     def standalone_status(self) -> dict:
-        state = read_desktop_state(self.data_dir)
-        if state is not None:
-            self._handoff_pending = False
-            return state
-        return {"running": False, "ready": False}
+        return self._handoff.status()
 
     def cancel_standalone(self) -> dict:
-        with self._lock:
-            if read_desktop_state(self.data_dir) is not None:
-                raise RuntimeError("STANDALONE_RUNNING: 独立实例已经接管，保留其运行状态。")
-            self._handoff_pending = False
-            self._claim_owner()
-            restart = self._handoff_was_running
-            self._handoff_was_running = False
+        restart = self._handoff.cancel(self._load_initial_config)
         return self.start_t3() if restart else self.status()
 
     def configure(self, params: dict) -> dict:
         with self._lock:
-            self._require_owner()
+            self._handoff.require_owner()
             if self._config_error:
                 raise ConfigError(
                     "CONFIG_LOCKED",
@@ -359,10 +271,9 @@ class T3Service:
         return self.status()
 
     def start_t3(self) -> dict:
-        self._claim_owner()
         with self._lock:
-            if self._config_error:
-                raise ConfigError("CONFIG_CORRUPTED", self._config_error)
+            owner = self._handoff.claim(self._load_initial_config)
+            self._validate_for_start()
             config = self._config
         probe = probe_environment(
             self.data_dir,
@@ -372,55 +283,59 @@ class T3Service:
             source_launch_mode=config.sourceLaunchMode,
         )
         with self._lock:
+            # A slow probe can return after ownership left and came back.
+            self._handoff.require_owner(owner)
             self._last_probe = probe
-        self.supervisor.start(config, probe=probe)
+            self.supervisor.start(config, probe=probe)
         return self.status()
 
     def stop_t3(self) -> dict:
-        self._require_owner()
-        self.supervisor.stop(wait=True)
+        with self._lock:
+            self._handoff.require_owner()
+            self.supervisor.stop(wait=True)
         return self.status()
 
     def restart_t3(self) -> dict:
-        self._require_owner()
-        self.supervisor.stop(wait=True)
+        with self._lock:
+            self._handoff.require_owner()
+            self.supervisor.stop(wait=True)
         return self.start_t3()
 
     def install_cli(self) -> dict:
-        self._require_owner()
         with self._lock:
+            self._handoff.require_owner()
             config = self._config
-        self.supervisor.start_install(config, on_succeeded=self.refresh_probe)
+            self.supervisor.start_install(config, on_succeeded=self.refresh_probe)
         return self.status()
 
     def cancel_install(self) -> dict:
-        self._require_owner()
-        self.supervisor.cancel_install()
+        with self._lock:
+            self._handoff.require_owner()
+            self.supervisor.cancel_install()
         return self.status()
 
     def source_install(self) -> dict:
-        self._require_owner()
         with self._lock:
+            self._handoff.require_owner()
             config = self._config
-        self.supervisor.start_source_task(config, "install", on_succeeded=self.refresh_probe)
+            self.supervisor.start_source_task(config, "install", on_succeeded=self.refresh_probe)
         return self.status()
 
     def source_build(self, *, restart_after: bool = False) -> dict:
-        self._require_owner()
-        with self._lock:
-            config = self._config
-
         def after_build() -> None:
             self.refresh_probe()
             if restart_after:
                 self.restart_t3()
 
-        self.supervisor.start_source_task(config, "build", on_succeeded=after_build)
+        with self._lock:
+            self._handoff.require_owner()
+            self.supervisor.start_source_task(self._config, "build", on_succeeded=after_build)
         return self.status()
 
     def cancel_source_task(self) -> dict:
-        self._require_owner()
-        self.supervisor.cancel_source_task()
+        with self._lock:
+            self._handoff.require_owner()
+            self.supervisor.cancel_source_task()
         return self.status()
 
     def logs(self, limit: int = 200) -> dict:
@@ -436,9 +351,12 @@ class T3Service:
         webbrowser.open(f"{origin}/")
         return {"opened": True, "url": f"{origin}/"}
 
-    def mcp_sync(self, tools: list, *, host_meta_enabled: bool | None = None) -> dict:
-        self._require_owner()
-        return self.mcp.sync_tools(tools, host_meta_enabled=host_meta_enabled)
+    def mcp_sync(
+        self, tools: list, *, host_meta_enabled: bool | None = None, grant_revision: str | None = None,
+    ) -> dict:
+        with self._lock:
+            self._handoff.require_owner()
+            return self.mcp.sync_tools(tools, host_meta_enabled=host_meta_enabled, grant_revision=grant_revision)
 
     def mcp_poll(self) -> dict:
         return {"calls": self.mcp.poll_calls()}
@@ -451,13 +369,4 @@ class T3Service:
         return self.supervisor.prepare_shutdown()
 
     def close(self) -> None:
-        self._closed = True
-        try:
-            self.mcp.close()
-        finally:
-            try:
-                self.supervisor.close()
-            finally:
-                if self._data_lock is not None:
-                    self._data_lock.close()
-                    self._data_lock = None
+        self._handoff.close(self.supervisor, self.mcp)
