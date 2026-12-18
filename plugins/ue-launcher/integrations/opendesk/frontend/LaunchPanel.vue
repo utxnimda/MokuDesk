@@ -15,7 +15,8 @@ const targetLabels = computed(() => {
     const components = (item.root ?? '').split(/[\\/]+/).filter(Boolean);
     const staged = components.findIndex(part => part.toLowerCase() === 'stagedbuilds');
     const source = item.kind === 'editor' ? '' : components.slice(staged >= 0 ? staged : -3).join('/');
-    const config = item.configuration === 'Unknown' ? '配置未知' : item.configuration;
+    const effective = item.kind === 'editor' && item.id === targetId.value ? buildConfig.value : item.configuration;
+    const config = effective === 'Unknown' ? '配置未知' : effective;
     return [item.label, config, source].filter(Boolean).join(' · ');
   });
   const counts = new Map<string, number>();
@@ -28,6 +29,13 @@ const freshness = { current: '与本机工程一致', stale: '需要重新构建
 const options = ref<RunOptions>({});
 const buildConfigurations = computed(() => target.value?.buildConfigurations ?? []);
 const buildConfig = computed(() => options.value.configuration || target.value?.configuration || '');
+const selectedFreshness = computed(() => {
+  const item = target.value;
+  if (!item) return 'unknown';
+  if (item.kind !== 'editor') return item.freshness;
+  return item.freshnessByConfiguration?.[buildConfig.value]
+    ?? (buildConfig.value === item.configuration ? item.freshness : 'unknown');
+});
 const supportsConfig = computed(() => buildConfigurations.value.includes(buildConfig.value));
 const canBuild = computed(() => Boolean(target.value?.buildable && supportsConfig.value));
 const extra = ref('');
@@ -110,7 +118,7 @@ function start(action: 'launch' | 'build' | 'buildLaunch') {
       </label>
       <template v-if="target">
         <div class="target-info">
-          <span class="status" :data-state="target.freshness">{{ freshness[target.freshness] || '构建版本待确认' }}</span>
+          <span class="status" :data-state="selectedFreshness">{{ freshness[selectedFreshness] || '构建版本待确认' }}</span>
           <span v-if="!target.runnable" class="muted">{{ target.executable && target.platform !== 'Win64' ? '当前平台无法运行' : '尚无可运行入口' }}</span>
         </div>
         <code v-if="target.executable" class="path target-path">{{ target.executable }}</code>

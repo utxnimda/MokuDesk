@@ -82,6 +82,36 @@ class LauncherTests(unittest.TestCase):
         app.dispatch("ue.add", candidate)
         self.assertEqual(app.dispatch("ue.state", {})["projects"][0]["stream"], "//demo/dev")
 
+    def test_editor_freshness_is_queried_per_configuration_after_rescan(self):
+        from ue_launcher.receipts import input_stamp
+
+        app = self.launcher()
+        engine = self.root / "Engine"
+        editor = engine / "Binaries/Win64/UnrealEditor.exe"
+        editor.parent.mkdir(parents=True)
+        editor.touch()
+        project_id = app.dispatch("ue.add", {"path": str(self.path), "engineRoot": str(engine)})["projectId"]
+
+        def editor_target():
+            row = app.dispatch("ue.state", {})["projects"][0]
+            return next((t for t in row["targets"] if t["kind"] == "editor"), None)
+
+        for selected, absent in (("DebugGame", "Development"), ("Development", "DebugGame")):
+            self.until(lambda: editor_target() is not None)
+            scan = app.scans[project_id]
+            target = next(t for t in scan["targets"] if t["kind"] == "editor")
+            target["runnable"] = True  # Windows fixture, no real Editor process
+            project = scan["project"]
+            app.jobs.receipts.save(project, dict(target, configuration=selected), input_stamp(project), editor)
+            self.assertIn("freshnessByConfiguration", editor_target())
+            self.until(lambda: editor_target()["freshnessByConfiguration"][selected] == "current")
+            status = editor_target()
+            self.assertEqual(status["freshnessByConfiguration"][absent], "unknown" if selected == "DebugGame" else "stale")
+            self.assertEqual(status["freshness"], status["freshnessByConfiguration"]["Development"])
+            if selected == "DebugGame":
+                editor.write_bytes(b"new editor")
+                app.dispatch("ue.refresh", {"projectId": project_id})
+
     def test_corrupt_settings_are_never_replaced(self):
         self.data.mkdir()
         path = self.data / "projects.json"

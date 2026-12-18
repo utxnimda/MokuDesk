@@ -192,6 +192,29 @@ class Launcher:
                 self.discovery = {"status": status, **result}
         self._submit(discover)
 
+    def _target_states(self, project, targets):
+        # One executable can have separate UBT receipts. Query all configurations
+        # together so the input fingerprint is still computed once per project.
+        queries = []
+        for target in targets:
+            if target["kind"] == "editor":
+                queries.extend(dict(target, id=f"{target['id']}:{config}", configuration=config)
+                               for config in target["buildConfigurations"])
+            else:
+                queries.append(target)
+        statuses = self.jobs.freshness_batch(project, queries) if queries and not self.stopping else {}
+        result = []
+        for target in targets:
+            key = target["id"]
+            if target["kind"] == "editor":
+                by_config = {config: statuses.get(f"{key}:{config}", "unknown")
+                             for config in target["buildConfigurations"]}
+                result.append(dict(target, freshnessByConfiguration=by_config,
+                                   freshness=by_config.get(target["configuration"], "unknown")))
+            else:
+                result.append(dict(target, freshness=statuses.get(key, "unknown")))
+        return result
+
     def state(self):
         tasks = self.jobs.list()
         self.seen_builds.intersection_update(t["id"] for t in tasks)
@@ -207,10 +230,9 @@ class Launcher:
             scan = self.scans.get(record["id"], empty_scan())
             project = scan.get("project", {})
             targets = scan["targets"]
-            statuses = self.jobs.freshness_batch(project, targets) if targets and not self.stopping else {}
             projects.append({**record, "engineRoot": project.get("engineRoot", record["engineOverride"]),
                              "client": project.get("client", record["client"]), "stream": project.get("stream", record["stream"]),
-                             "targets": [{**t, "freshness": statuses.get(t["id"], "unknown")} for t in targets],
+                             "targets": self._target_states(project, targets),
                              **{key: scan[key] for key in ("scanStatus", "scanError", "p4Status")}})
         # Detailed output is served by the authenticated read-only log view.
         return {"projects": projects, "selectedProject": self.settings["selectedProject"],

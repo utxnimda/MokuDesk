@@ -20,6 +20,7 @@ export interface Target {
   runnable: boolean;
   configuration: string;
   freshness: 'current' | 'stale' | 'unknown';
+  freshnessByConfiguration?: Record<string, Target['freshness']>;
   buildable: boolean;
   buildConfigurations: string[];
 }
