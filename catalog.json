@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1797569171,
+  "generatedAt": 1797587751,
   "app": {
     "latest": "1.8.1",
     "publishedAt": 1797569150,
@@ -65,6 +65,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/virtual-partner.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "1.13.1",
+          "channel": "stable",
+          "publishedAt": 1797587717,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 2,
+          "target": "windows-x64",
+          "fileName": "virtual-partner-1.13.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/virtual-partner/v1.13.1/virtual-partner-1.13.1.ndpkg",
+          "bytes": 11152108,
+          "sha256": "2fc6d0d541ffe0937b94c2bd092c7fb5ca459fd8ad59cf2222fc37f6eea9dd50",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/virtual-partner/v1.13.1",
+          "changelog": "## 虚拟伙伴 1.13.1 (\u000birtual-partner)\n- 显式声明 `manifest.mobile`（`mode: \"dedicated\"`），内置轻量手机专用页面 `frontend/mobile.html`。\n- 手机端支持流式对话、话题切换/新建与外出见闻流追问，严格限定只读/对话方法白名单，排除凭据与 Cookie 写入操作；100% 复用桌面端三层记忆与 `SharedAI`。",
+          "yanked": false
+        },
         {
           "version": "1.12.8",
           "channel": "stable",
@@ -189,6 +205,22 @@
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
         {
+          "version": "0.7.1",
+          "channel": "stable",
+          "publishedAt": 1797587730,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "deepseek-harness-0.7.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/deepseek-harness/v0.7.1/deepseek-harness-0.7.1.ndpkg",
+          "bytes": 15104345,
+          "sha256": "8dc2ea75254993a26f82483ea13265b0b2e9b1ca98e13f48fcc1c91d0e93c355",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/deepseek-harness/v0.7.1",
+          "changelog": "## DeepSeek Harness 0.7.1 (deepseek-harness)\n- 显式声明 `manifest.mobile`（`mode: \"webapp-proxy\"`）及受限控制白名单（`dsh.status/start/stop/restart`）。\n- 配合 MokuDesk 1.9.0 手机远程访问，一键启动后经独立加密隧道与一次性票据在手机端远程操控本地 DSH 任务流。",
+          "yanked": false
+        },
+        {
           "version": "0.6.5",
           "channel": "stable",
           "publishedAt": 1797569126,
@@ -279,6 +311,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/t3-code.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.4.1",
+          "channel": "stable",
+          "publishedAt": 1797587723,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "t3-code-0.4.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/t3-code/v0.4.1/t3-code-0.4.1.ndpkg",
+          "bytes": 15122078,
+          "sha256": "54865895c060f438a187ab6016554bfbd41da2ff2ca8d3027d9e91cae52fceb2",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/t3-code/v0.4.1",
+          "changelog": "## T3 Code 0.4.1 (\t3-code)\n- 显式声明 `manifest.mobile`（`mode: \"webapp-proxy\"`）及受限控制白名单（`t3.status/start/stop/restart`）。\n- 配合 MokuDesk 1.9.0 手机远程访问，一键启动后经独立加密隧道与一次性票据在手机端直接编排本地 Coding Agents。",
+          "yanked": false
+        },
         {
           "version": "0.3.3",
           "channel": "stable",
