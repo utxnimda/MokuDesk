@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deepseek-harness",
   "label": "DeepSeek Harness",
-  "version": "0.6.5",
+  "version": "0.7.1",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",
@@ -12,6 +12,16 @@
     "entry": "worker/module-worker.exe",
     "args": [
       "--standalone"
+    ]
+  },
+  "mobile": {
+    "supported": true,
+    "mode": "webapp-proxy",
+    "methods": [
+      "dsh.status",
+      "dsh.start",
+      "dsh.stop",
+      "dsh.restart"
     ]
   },
   "methods": [

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "t3-code",
   "label": "T3 Code",
-  "version": "0.3.3",
+  "version": "0.4.1",
   "hostApi": 2,
   "webApp": true,
   "target": "windows-x64",
@@ -12,6 +12,16 @@
     "entry": "worker/module-worker.exe",
     "args": [
       "--standalone"
+    ]
+  },
+  "mobile": {
+    "supported": true,
+    "mode": "webapp-proxy",
+    "methods": [
+      "t3.status",
+      "t3.start",
+      "t3.stop",
+      "t3.restart"
     ]
   },
   "methods": [
