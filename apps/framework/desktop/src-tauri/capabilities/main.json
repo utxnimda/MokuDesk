@@ -14,6 +14,7 @@
     "allow-modules-ui-ready", "allow-modules-load-failed", "core:event:allow-listen", "core:event:allow-unlisten",
     "allow-companion-menu-show", "allow-companion-menu-close", "allow-module-surface-open",
     "allow-modules-tools-list", "allow-modules-tools-list-modules", "allow-modules-tools-open-module", "allow-modules-tools-grant", "allow-modules-tools-call",
+    "allow-remote-get-status", "allow-remote-save-config", "allow-remote-install-cloudflared", "allow-remote-pair-create", "allow-remote-device-revoke",
     "allow-window-start-drag", "allow-window-minimize", "allow-window-toggle-maximize", "allow-window-is-maximized", "allow-window-close"
   ]
 }

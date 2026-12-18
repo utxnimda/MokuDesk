@@ -24,7 +24,8 @@ fn registered_ipc_names_match_the_host_contract() {
         modules_list modules_load_failed modules_open modules_remove_scan_dir
         modules_scan_updates modules_select modules_switch_versions modules_tools_call
         modules_tools_grant modules_tools_list modules_tools_list_modules
-        modules_tools_open_module modules_ui_ready settings_get settings_save
+        modules_tools_open_module modules_ui_ready remote_device_revoke remote_get_status
+        remote_install_cloudflared remote_pair_create remote_save_config settings_get settings_save
         settings_save_appearance settings_save_package_updates settings_save_remote_updates
         smart_request smart_surface window_close window_is_maximized window_minimize
         window_start_drag window_toggle_maximize worker_call worker_stop

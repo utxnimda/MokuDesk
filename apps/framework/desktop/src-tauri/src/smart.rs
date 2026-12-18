@@ -164,6 +164,13 @@ impl Runtime {
     pub fn wake(&self) {
         self.wake.notify_one();
     }
+    pub(crate) fn remote_pet_summary(&self) -> Value {
+        self.presentation
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get("pet").cloned())
+            .unwrap_or(Value::Null)
+    }
     pub(crate) fn pet_sync_requests(&self) -> usize {
         self.pet_sync_requests.load(Ordering::SeqCst)
     }

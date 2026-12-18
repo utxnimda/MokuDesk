@@ -78,6 +78,7 @@ fn request_exit(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
+        state.remote_gateway.stop().await;
         if let Ok(manager) = &state.modules {
             if let Err(error) = manager.shutdown().await {
                 report_exit_failure(&app, &error);

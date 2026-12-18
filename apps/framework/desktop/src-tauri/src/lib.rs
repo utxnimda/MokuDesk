@@ -15,6 +15,9 @@ mod personalization;
 mod process_job;
 mod managed_io;
 mod atomic_file;
+mod remote_access;
+mod remote_gateway;
+mod remote_tunnel;
 mod settings;
 mod worker;
 
@@ -32,13 +35,15 @@ use window_events::{recall_saved_companion, report_exit_failure, show_main_resul
 use worker::WorkerManager;
 
 struct AppState {
-    smart: smart::Runtime,
+    smart: Arc<smart::Runtime>,
     data_root: PathBuf,
     settings: SettingsStore,
     companion_store: companion_store::CompanionStore,
     diagnostics: Arc<Diagnostics>,
     worker: WorkerManager,
-    modules: Result<ModuleManager, String>,
+    modules: Result<Arc<ModuleManager>, String>,
+    remote_access: Arc<remote_access::RemoteAccessStore>,
+    remote_gateway: Arc<remote_gateway::RemoteGateway>,
     // Pending cleanup does not grant permission to leave the event loop.
     exit_requested: AtomicBool,
     exiting: AtomicBool,
@@ -55,6 +60,63 @@ struct AppState {
     module_ui_ready: tokio::sync::Mutex<std::collections::BTreeMap<String, Value>>,
     module_ui_calls: tokio::sync::Mutex<std::collections::BTreeMap<String, Value>>,
     module_ui_closed: tokio::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+pub(crate) fn build_gateway_context(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Arc<remote_gateway::GatewayContext> {
+    let resolver_app = app.clone();
+    let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../dist/frontend");
+    let assets: remote_gateway::AssetResolver = Arc::new(move |rel: &str| {
+        let clean = rel.trim_start_matches('/');
+        if clean.is_empty() || clean.contains("..") || clean.contains('\\') {
+            return None;
+        }
+        if let Some(asset) = resolver_app.asset_resolver().get(clean.to_owned()) {
+            return Some((asset.bytes, asset.mime_type));
+        }
+        #[cfg(debug_assertions)]
+        {
+            if let Ok(base) = dev_root.canonicalize() {
+                if let Ok(full) = dev_root.join(clean).canonicalize() {
+                    if full.starts_with(&base) && full.is_file() {
+                        if let Ok(bytes) = std::fs::read(&full) {
+                            let mime = if clean.ends_with(".html") {
+                                "text/html; charset=utf-8"
+                            } else if clean.ends_with(".js") || clean.ends_with(".mjs") {
+                                "application/javascript; charset=utf-8"
+                            } else if clean.ends_with(".css") {
+                                "text/css; charset=utf-8"
+                            } else if clean.ends_with(".webmanifest") || clean.ends_with(".json") {
+                                "application/manifest+json; charset=utf-8"
+                            } else if clean.ends_with(".png") {
+                                "image/png"
+                            } else if clean.ends_with(".svg") {
+                                "image/svg+xml"
+                            } else {
+                                "application/octet-stream"
+                            };
+                            return Some((bytes, mime.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+        let _ = &dev_root;
+        None
+    });
+    Arc::new(remote_gateway::GatewayContext {
+        data_root: state.data_root.clone(),
+        store: state.remote_access.clone(),
+        settings: SettingsStore::new(&state.data_root),
+        modules: state.modules.as_ref().ok().cloned(),
+        smart: state.smart.clone(),
+        diagnostics: state.diagnostics.clone(),
+        assets,
+        events: state.remote_gateway.event_sender(),
+        status_cache: state.remote_gateway.status_handle(),
+    })
 }
 
 fn apply_startup_preferences(data_root: &std::path::Path, args: &[String]) -> Result<(), String> {
@@ -337,6 +399,11 @@ pub fn run() {
             commands::modules::modules_close,
             commands::modules::modules_ui_ready,
             commands::modules::modules_load_failed,
+            commands::remote::remote_get_status,
+            commands::remote::remote_save_config,
+            commands::remote::remote_install_cloudflared,
+            commands::remote::remote_pair_create,
+            commands::remote::remote_device_revoke,
             module_surface::module_surface_open,
             module_surface::module_surface_context,
             module_surface::module_surface_call,
@@ -370,16 +437,21 @@ pub fn run() {
             } else {
                 app.path().resource_dir()?.join("bundled-modules")
             };
-            let modules = ModuleManager::new(data_root.clone(), bundled_root, diagnostics.clone());
+            let modules = ModuleManager::new(data_root.clone(), bundled_root, diagnostics.clone())
+                .map(Arc::new);
             if let Err(error) = &modules {
                 diagnostics.record("error", "modules.initialize", error);
             }
+            let remote_access = Arc::new(remote_access::RemoteAccessStore::new(&data_root));
+            let remote_gateway = Arc::new(remote_gateway::RemoteGateway::new());
             app.manage(AppState {
-                smart: smart::Runtime::default(),
+                smart: Arc::new(smart::Runtime::default()),
                 settings: SettingsStore::new(&data_root),
                 companion_store: companion_store::CompanionStore::new(&data_root),
                 worker: WorkerManager::new(diagnostics.clone(), worker::ai_config_dir(&data_root)),
                 modules,
+                remote_access,
+                remote_gateway,
                 data_root,
                 diagnostics,
                 exit_requested: AtomicBool::new(false),
@@ -399,6 +471,18 @@ pub fn run() {
                 module_ui_closed: tokio::sync::Mutex::new(std::collections::HashSet::new()),
             });
             smart::start(app.handle().clone());
+            if mode == StartupMode::Normal {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = handle.state::<AppState>();
+                    if let Ok(cfg) = state.remote_access.load() {
+                        if cfg.enabled {
+                            let ctx = build_gateway_context(&handle, &state);
+                            state.remote_gateway.reconcile(&cfg, ctx).await;
+                        }
+                    }
+                });
+            }
             window_events::install_tray_and_shortcut(app)?;
             if smoke_test || module_smoke || companion_smoke {
                 window_events::start_smoke_timeout(app, module_smoke, companion_smoke);

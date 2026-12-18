@@ -5,6 +5,7 @@ pub(super) mod companions;
 pub(super) mod host;
 pub(super) mod modules;
 pub(super) mod preferences;
+pub(super) mod remote;
 
 #[cfg(test)]
 mod command_boundary_tests;
@@ -139,6 +140,7 @@ pub(super) fn complete_settings_change(
     applied: Result<(), String>,
 ) -> Result<Settings, String> {
     let menu_effect = companion_menu::reconcile(app, &saved.personalization.pet);
+    state.remote_gateway.notify_settings_changed();
     // Notify after every committed change, even when a native window effect fails.
     let notification = app.emit("settings-changed", ()).map_err(|error| {
         state
@@ -154,6 +156,7 @@ pub(super) fn complete_settings_change(
             "Settings were saved, but the companion window could not be updated: {error}"
         ));
     }
+    state.remote_gateway.notify_settings_changed();
     notification?;
     Ok(saved)
 }

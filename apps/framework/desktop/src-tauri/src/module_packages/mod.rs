@@ -2,6 +2,7 @@
 mod activation;
 pub mod catalog;
 mod companion;
+mod remote;
 mod rollback;
 mod runtime;
 mod scanner;
@@ -12,6 +13,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+pub use store::{valid_id, MobileMode};
 pub use tools::{PreparedModuleOpen, PreparedToolCall, ToolIdentity};
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -48,10 +50,19 @@ struct Slot {
     awaiting_ui: bool,
     // A background provider borrows the same worker, but is not a ready UI.
     companion_lease: bool,
+    remote_leases: BTreeMap<String, std::time::Instant>,
     background_only: bool,
-
 }
 impl Slot {
+    fn prune_remote_leases(&mut self) {
+        let now = std::time::Instant::now();
+        self.remote_leases
+            .retain(|_, seen| now.saturating_duration_since(*seen) < remote::REMOTE_LEASE_TTL);
+    }
+    fn has_live_remote_lease(&mut self) -> bool {
+        self.prune_remote_leases();
+        !self.remote_leases.is_empty()
+    }
     async fn finish_retained(&mut self) -> Result<(), String> {
         while let Some(session) = self.retained.last_mut() {
             if let Err(error) = session.stop_worker().await {
@@ -321,7 +332,7 @@ impl ModuleManager {
                 let schema_error = state.data_schemas.get(&id)
                     .filter(|schema| **schema != item.manifest.data_schema)
                     .map(|schema| format!("MODULE_DATA_SCHEMA_INCOMPATIBLE: package requires dataSchema={}; existing module data uses dataSchema={schema}. This host requires identical schemas and does not migrate data.", item.manifest.data_schema));
-                json!({"version":item.manifest.version,"digest":item.digest,"webApp":item.manifest.web_app,"source":item.source,"originSourceId":item.origin_source_id,"sourceCommit":item.manifest.source.commit,"sourceDirty":item.manifest.source.dirty,"sourceRepository":item.manifest.source.repository,"compatible":schema_error.is_none(),"error":schema_error})
+                json!({"version":item.manifest.version,"digest":item.digest,"webApp":item.manifest.web_app,"mobile":item.manifest.mobile,"source":item.source,"originSourceId":item.origin_source_id,"sourceCommit":item.manifest.source.commit,"sourceDirty":item.manifest.source.dirty,"sourceRepository":item.manifest.source.repository,"compatible":schema_error.is_none(),"error":schema_error})
             }).collect::<Vec<_>>();
             modules.push(json!({"id":id,"label":label,"enabled":enabled,"selectedVersion":selection.map(|s| &s.version),"selectedDigest":selection.map(|s| &s.digest),"uiRevision":ui_revision,"state":runtime_state,"error":error,"lastError":last_error,"versions":version_entries}));
         }
@@ -750,6 +761,7 @@ impl ModuleManager {
                     self.revoke(&session);
                     cell.ui_revision.fetch_add(1, Ordering::SeqCst);
                 }
+                slot.remote_leases.clear();
             }
             Ok(())
         }

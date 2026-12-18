@@ -99,6 +99,9 @@ impl Session {
     pub fn describe(&self) -> Value {
         json!({"moduleId":self.installed.manifest.id,"version":self.installed.manifest.version,"digest":self.installed.digest,"generation":self.generation,"url":self.server.url(),"webApp":self.installed.manifest.web_app,"token":self.token,"workerPid":self.worker.as_ref().and_then(|worker| worker.child.id())})
     }
+    pub fn web_app_origin(&self) -> Option<&str> {
+        self.web_app_origin.as_deref()
+    }
     pub async fn initialize_web_app(&mut self) -> Result<(), String> {
         if !self.installed.manifest.web_app || self.web_app_origin.is_some() {
             return Ok(());

@@ -160,6 +160,7 @@ impl ModuleManager {
         slot.error = None;
         slot.awaiting_ui = true;
         slot.companion_lease = false;
+        slot.remote_leases.clear();
         slot.background_only = false;
 
         self.diagnostics.record(
@@ -217,6 +218,7 @@ impl ModuleManager {
                 }
                 slot.awaiting_ui = false;
                 slot.companion_lease = false;
+                slot.remote_leases.clear();
                 slot.background_only = false;
             }
             slot.error = None;
@@ -297,8 +299,8 @@ impl ModuleManager {
             .as_ref()
             .is_some_and(|session| session.token == token && session.generation == generation)
         {
-            if slot.companion_lease {
-                // Detach the frame and revoke its permissions without interrupting a reply.
+            if slot.companion_lease || slot.has_live_remote_lease() {
+                // Detach the desktop frame and revoke its permissions without interrupting companion or remote sessions.
                 if let Some(session) = slot.session.as_mut() {
                     self.revoke(session);
                     session.token = uuid::Uuid::new_v4().to_string();
