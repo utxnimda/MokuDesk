@@ -17,7 +17,7 @@ const frame = ref<HTMLIFrameElement | null>(null);
 const loading = ref(true);
 const error = ref('');
 
-let generation = '';
+const generation = ref('');
 let port: MessagePort | null = null;
 let broker: ReturnType<typeof createPackageBroker> | null = null;
 let visibilityNegotiated = false;
@@ -27,9 +27,9 @@ function newGeneration(): string {
 }
 
 const iframeSrc = computed(() => {
-  if (!props.module.uiUrl) return '';
+  if (!props.module.uiUrl || !generation.value) return '';
   const origin = encodeURIComponent(window.location.origin);
-  return `${props.module.uiUrl}#nd-parent=${origin}&nd-gen=${encodeURIComponent(generation)}`;
+  return `${props.module.uiUrl}#nd-host-origin=${origin}&nd-generation=${encodeURIComponent(generation.value)}`;
 });
 
 function teardown() {
@@ -45,31 +45,31 @@ function teardown() {
 
 function initSession() {
   teardown();
-  generation = newGeneration();
+  generation.value = newGeneration();
   loading.value = true;
   error.value = '';
 }
 
 function postTheme() {
-  if (!port || !generation) return;
+  if (!port || !generation.value) return;
   const payload = packageAppearance(props.appearance, 'lumen', undefined, { frosted: props.frosted });
-  port.postMessage({ type: 'theme', generation, ...payload, hostBackdrop: 'transparent' });
+  port.postMessage({ type: 'theme', generation: generation.value, ...payload, hostBackdrop: 'transparent' });
 }
 
 function postVisibility() {
-  if (!port || !generation || !visibilityNegotiated) return;
-  port.postMessage({ type: 'visibility', generation, visible: props.visible && !document.hidden });
+  if (!port || !generation.value || !visibilityNegotiated) return;
+  port.postMessage({ type: 'visibility', generation: generation.value, visible: props.visible && !document.hidden });
 }
 
 function onWindowMessage(event: MessageEvent) {
   const win = frame.value?.contentWindow;
-  if (!win || !generation) return;
-  if (!isModuleHello(event, win, window.location.origin, generation)) return;
+  if (!win || !generation.value) return;
+  if (!isModuleHello(event, win, window.location.origin, generation.value)) return;
   teardown();
 
   const channel = new MessageChannel();
   port = channel.port1;
-  const currentGen = generation;
+  const currentGen = generation.value;
   visibilityNegotiated = (event.data as { moduleVisibility?: unknown }).moduleVisibility === 1;
 
   broker = createPackageBroker(

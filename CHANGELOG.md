@@ -2,6 +2,12 @@
 
 <!-- Generated from config/version.json by scripts/version.mjs. Do not edit directly. -->
 
+## 1.9.1 — 2026-12-18
+
+修复手机端 RemotePackageFrame 与 module-sdk 握手片段键名对齐问题，确保虚拟伙伴等 hostApi 1 手机专用页签正常握手通信。
+
+- **桌面工作台 0.2.1**（修复，`core.workbench`）：将 Mobile Shell 内嵌模块 iframe 的握手片段键名对齐至 module-sdk 规范的 nd-host-origin 与 nd-generation，并改为响应式 generation 引用。
+
 ## 1.9.0 — 2026-12-18
 
 新增可选的跨平台手机远程访问（iOS / Android PWA）：支持一键 Cloudflare 出站隧道、局域网直连与 Tailscale HTTPS，内置扫码配对、多视图 Worker 租约及按模块显式开放机制。

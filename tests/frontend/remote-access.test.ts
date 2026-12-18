@@ -102,6 +102,16 @@ describe('mobile remote access helpers and plugin opt-in contracts', () => {
     }
   });
 
+  it('keeps RemotePackageFrame fragment keys aligned with module-sdk createModuleBridge', () => {
+    const root = join(__dirname, '..', '..');
+    const frameSrc = readFileSync(join(root, 'apps/framework/mobile/src/RemotePackageFrame.vue'), 'utf8');
+    const sdkSrc = readFileSync(join(root, 'apps/framework/module-sdk/src/index.ts'), 'utf8');
+    expect(sdkSrc).toContain("fragment.get('nd-host-origin')");
+    expect(sdkSrc).toContain("fragment.get('nd-generation')");
+    expect(frameSrc).toContain('#nd-host-origin=');
+    expect(frameSrc).toContain('&nd-generation=');
+  });
+
   it('keeps MobilePartnerApp draft intact on failed send and clears only after acceptance', async () => {
     const mod = await import('../../apps/features/virtual_partner/frontend/MobilePartnerApp.vue');
     expect(mod.default).toBeDefined();

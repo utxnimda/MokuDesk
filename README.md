@@ -8,7 +8,7 @@
 - 宿主负责桌面视口、光场风格、通用 AI 密钥与代理托管、透明桌面宠物及 `.ndpkg` 生命周期。
 - 所有业务能力均作为独立版本化插件按需插拔，不绑死主程序。
 
-> 当前版本：**`v1.9.0`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
+> 当前版本：**`v1.9.1`** · [更新日志](CHANGELOG.md) · [下载索引](docs/downloads.md) · [文档导航](#文档导航)
 
 ---
 
@@ -37,10 +37,11 @@
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/media/ui-styles.png" alt="UE5 虚幻炫光工作台" /><br/><sub><b>UE5 虚幻炫光</b><br/>曜石暗夜 / 樱月星光 · 5 款动态图形</sub></td>
-    <td width="25%"><img src="docs/media/companions-live.png" alt="3D 透明桌宠" /><br/><sub><b>3D 透明桌宠</b><br/>桌面置顶穿透 · 25%–100% 滑块</sub></td>
-    <td width="25%"><img src="docs/media/dsh-mcp.png" alt="DSH 与 MCP 互联" /><br/><sub><b>DSH × MCP</b><br/>源码编译 · 独立窗口 · 分级审批</sub></td>
-    <td width="25%"><img src="docs/media/package-updates.png" alt="版本化插件管理" /><br/><sub><b>版本化插件</b><br/>扫描安装 · 多版本共存与溯源</sub></td>
+    <td width="20%"><img src="docs/media/mobile-remote.png" alt="跨平台手机远程控制" /><br/><sub><b>手机远程控制 (v1.9)</b><br/>iOS / Android 一键扫码 · AI 留电脑</sub></td>
+    <td width="20%"><img src="docs/media/ui-styles.png" alt="UE5 虚幻炫光工作台" /><br/><sub><b>UE5 虚幻炫光</b><br/>曜石暗夜 / 樱月星光 · 5 款动态图形</sub></td>
+    <td width="20%"><img src="docs/media/companions-live.png" alt="3D 透明桌宠" /><br/><sub><b>3D 透明桌宠</b><br/>桌面置顶穿透 · 25%–100% 滑块</sub></td>
+    <td width="20%"><img src="docs/media/dsh-mcp.png" alt="DSH 与 MCP 互联" /><br/><sub><b>DSH × MCP</b><br/>源码编译 · 独立窗口 · 分级审批</sub></td>
+    <td width="20%"><img src="docs/media/package-updates.png" alt="版本化插件管理" /><br/><sub><b>版本化插件</b><br/>扫描安装 · 多版本共存与溯源</sub></td>
   </tr>
 </table>
 
@@ -68,6 +69,9 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 
 ## 核心模块与特性
 
+- **跨平台手机远程访问（iOS / Android PWA · v1.9+）**
+  - 默认关闭零端口监听；支持 **一键 Cloudflare 出站隧道**（同 T3 原理，免 VPN/账号/命令）、**局域网直连** 与 **Tailscale HTTPS** 三模式。
+  - 120 秒一次性扫码配对、按插件显式白名单开放（首批支持虚拟伙伴、T3 Code、DeepSeek Harness），AI 密钥、本地代理与数据全部保留在桌面电脑。
 - **UE5 虚幻炫光工作台**（[架构](docs/architecture.md) · [通用 AI](docs/shared-ai.md)）
   - WebGL2 实时光场、深度磨砂玻璃、5 款配色与 5 款 3D/4D 动态图形（含一键纯净背景）。
 - **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠说明](docs/companion-assets.md)）
