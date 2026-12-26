@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1798301624,
+  "generatedAt": 1798301969,
   "app": {
     "latest": "1.9.3",
     "publishedAt": 1798301592,
@@ -38,6 +38,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/media-manager.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.10.3",
+          "channel": "stable",
+          "publishedAt": 1798301933,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "nimda-workspace-0.10.3.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.10.3/nimda-workspace-0.10.3.ndpkg",
+          "bytes": 24820176,
+          "sha256": "c616cb5222001ce8a9c8574f784b7d2a4bcf157942e139f1613827652e3ca174",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.10.3",
+          "changelog": "## 作品管理器 0.10.3 · Windows x64\n下载 `nimda-workspace-0.10.3.ndpkg`，在 MokuDesk 的「功能管理」中导入并启用。也可通过官方插件库获取。\n### 自 0.9.2 以来的更新\n- 简化导航，将资源补全操作集中到收集详情，移除独立的「收集情况」和「目录整理」页面。目录归档通过 [media-intake 技能](https://github.com/utxnimda/MokuDesk/blob/main/.agents/skills/media-intake/SKILL.md) 处理。\n- 人物与角色库支持最多 10 万条记录，详情按需读取。改进批量导入时的关联处理。\n- 加强作品入库后的回读校验，改善工作区交接、快捷方式和五套宿主配色的同步。\n沿用 `hostApi 2`、`dataSchema 1`。已有用户可以继续使用原工作区。发布包仅含程序与资源，不含个人作…",
+          "yanked": false
+        },
         {
           "version": "0.9.2",
           "channel": "stable",
