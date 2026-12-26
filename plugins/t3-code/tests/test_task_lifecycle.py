@@ -13,11 +13,13 @@ class TaskLifecycleTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # The installer resolves runtime-cli before cleanup. Use the same root
+        # for the lock simulation when Windows TEMP uses a short path alias.
+        self.root = Path(tmp.name).resolve(strict=True)
         self.service = T3Service(self.root)
         self.addCleanup(self.service.close)
         self.runner = self.service.supervisor
-        self.config = supervisor.T3Config(t3Source="custom", customT3Path=tmp.name)
+        self.config = supervisor.T3Config(t3Source="custom", customT3Path=str(self.root))
 
         probe = Mock(npmPath="npm")
         probe.node.path = ""
