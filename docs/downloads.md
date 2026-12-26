@@ -4,6 +4,7 @@
 
 - **官方静态插件库索引（自动更新）**：[`https://utxnimda.github.io/MokuDesk/catalog.json`](https://utxnimda.github.io/MokuDesk/catalog.json)（[在线概览页](https://utxnimda.github.io/MokuDesk/) · [Raw 回退地址](https://raw.githubusercontent.com/utxnimda/MokuDesk/gh-pages/catalog.json)）。MokuDesk `1.7.0+` 内置此官方索引，启动后可在「功能管理 → 插件库」直接按需下载并校验安装，亦可随时在设置中关闭联网检测回归纯离线模式。
 - 宿主安装包与便携包默认不随附业务页签，请从客户端内置插件库或下方链接按需导入 `.ndpkg` 插件启用。
+- 2026-12-27 已从 GitHub 回下载并核对作品管理器 0.12.2 的 4 个附件，文件大小与 SHA-256 均匹配。新版加入图集管理和阅读器，支持快速浏览作品索引、增量更新与手动重建人物索引。
 - 2026-12-26 已从 GitHub 下载并校验宿主 1.9.3 的 5 个附件和作品管理器 0.10.3 的 4 个附件，文件大小和 SHA-256 均与发布清单一致。其余 5 个公开插件包的版本、源码标签和摘要也已复核。
 - 2026-12-18 已从 GitHub 回下载宿主 1.9.1（5 附件）、1.9.0（5 附件）与虚拟伙伴 1.13.1、T3 Code 0.4.1、DeepSeek Harness 0.7.1（共 22 个附件），字节数与 SHA-256 均与本地发布清单一致，官方静态插件库 `Publish Plugin Catalog` 已自动更新。
 - 2026-12-18 已从 GitHub 回下载宿主 1.8.1 与虚拟伙伴 1.12.8、桌宠工坊 0.5.3、DeepSeek Harness 0.6.5、T3 Code 0.3.3、UE 启动器 0.2.2 全部 25 个附件，字节数与 SHA-256 均与本地发布清单一致，官方静态插件库 `Publish Plugin Catalog` 已自动更新。
@@ -56,7 +57,7 @@
 | 模块 | 最新版本 | 下载链接 | 契约 | 使用说明 |
 |---|---|---|---|---|
 | **T3 Code** (`t3-code`) | [0.4.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Ft3-code%2Fv0.4.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/t3-code-0.4.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `mobile: webapp-proxy` | [T3 Code 说明](t3-code.md) |
-| **作品管理器** (`nimda-workspace`) | [0.10.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.10.3) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.10.3/nimda-workspace-0.10.3.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.10.3/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
+| **作品管理器** (`nimda-workspace`) | [0.12.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.12.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.12.2/nimda-workspace-0.12.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.12.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
 | **虚拟伙伴** (`virtual-partner`) | [1.13.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.13.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/virtual-partner-1.13.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` · `mobile: dedicated` | [虚拟伙伴](virtual-partner.md) |
 | **桌宠工坊** (`companion-studio`) | [0.5.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fcompanion-studio%2Fv0.5.3) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.5.3/companion-studio-0.5.3.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.5.3/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [桌宠资源](companion-assets.md) |
 | **DeepSeek Harness** (`deepseek-harness`) | [0.7.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.7.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.7.1/deepseek-harness-0.7.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.7.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `mobile: webapp-proxy` | [DSH 说明](deepseek-harness.md) |
@@ -65,7 +66,7 @@
 ### 独立插件包 SHA-256
 
 - `t3-code-0.4.1.ndpkg`（`15,122,078 B`） · `54865895c060f438a187ab6016554bfbd41da2ff2ca8d3027d9e91cae52fceb2`
-- `nimda-workspace-0.10.3.ndpkg`（`24,820,176 B`） · `c616cb5222001ce8a9c8574f784b7d2a4bcf157942e139f1613827652e3ca174`
+- `nimda-workspace-0.12.2.ndpkg`（`24,915,898 B`） · `23d0e04e3d9b37fa5d340b857ff217ff66175c18a1695c2faaf6f69231934bf8`
 - `virtual-partner-1.13.1.ndpkg`（`11,152,108 B`） · `2fc6d0d541ffe0937b94c2bd092c7fb5ca459fd8ad59cf2222fc37f6eea9dd50`
 - `companion-studio-0.5.3.ndpkg`（`16,165,952 B`） · `091f341d905090201000ef056208473b48cf0fe4bac6cf1639ea6c7422c10ccf`
 - `deepseek-harness-0.7.1.ndpkg`（`15,104,345 B`） · `8dc2ea75254993a26f82483ea13265b0b2e9b1ca98e13f48fcc1c91d0e93c355`
