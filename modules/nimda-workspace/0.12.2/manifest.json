@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "nimda-workspace",
+  "label": "作品管理器",
+  "version": "0.12.2",
+  "hostApi": 2,
+  "webApp": true,
+  "target": "windows-x64",
+  "frontend": "frontend/index.html",
+  "worker": "worker/module-worker.exe",
+  "methods": [
+    "nimda.status",
+    "nimda.presentation",
+    "nimda.configure",
+    "tools.describe",
+    "nimda.get.workflow",
+    "nimda.find.work",
+    "nimda.preview.add.work",
+    "nimda.preview.add.collection",
+    "nimda.get.plan",
+    "nimda.get.task",
+    "nimda.apply.work",
+    "nimda.apply.collection",
+    "nimda.inspect.release",
+    "nimda.lookup.source",
+    "nimda.apply.source",
+    "nimda.get.work.inventory",
+    "nimda.preview.archive",
+    "nimda.apply.archive",
+    "nimda.apply.shortcuts",
+    "nimda.cleanup.source"
+  ],
+  "dataSchema": 1,
+  "source": {
+    "commit": "fa9657839c33e971957e5671f8e44ca7a375a277",
+    "dirty": false,
+    "repository": "https://github.com/utxnimda/MokuDesk.git"
+  }
+}

@@ -1,0 +1,3 @@
+e48afbf65ec18cb362d715a978e93bc4b3a7b4fe436c2d33603ab4b0ea4f9ddc  manifest.json
+23d0e04e3d9b37fa5d340b857ff217ff66175c18a1695c2faaf6f69231934bf8  nimda-workspace-0.12.2.ndpkg
+80b48e0690aac1467fa2ee648bdf4f21e3c5a40427108f4edf907fe4a85bb9af  release-manifest.json

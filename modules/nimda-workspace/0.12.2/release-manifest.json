@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "kind": "module",
+  "id": "nimda-workspace",
+  "label": "作品管理器",
+  "version": "0.12.2",
+  "tag": "modules/nimda-workspace/v0.12.2",
+  "target": "windows-x64",
+  "hostApi": 2,
+  "dataSchema": 1,
+  "source": {
+    "commit": "fa9657839c33e971957e5671f8e44ca7a375a277",
+    "dirty": false,
+    "repository": "https://github.com/utxnimda/MokuDesk.git"
+  },
+  "artifacts": [
+    {
+      "file": "manifest.json",
+      "bytes": 970,
+      "sha256": "e48afbf65ec18cb362d715a978e93bc4b3a7b4fe436c2d33603ab4b0ea4f9ddc"
+    },
+    {
+      "file": "nimda-workspace-0.12.2.ndpkg",
+      "bytes": 24915898,
+      "sha256": "23d0e04e3d9b37fa5d340b857ff217ff66175c18a1695c2faaf6f69231934bf8"
+    }
+  ]
+}
