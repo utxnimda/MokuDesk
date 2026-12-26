@@ -71,5 +71,11 @@
         "workManagerPython"
       ]
     }
+  },
+  "game-assets": {
+    "folder": "game_assets",
+    "backend": "apps.features.game_assets.backend.service",
+    "marker": "game-assets",
+    "testFixture": false
   }
 }

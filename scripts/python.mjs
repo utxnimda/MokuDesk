@@ -7,6 +7,7 @@ const tests = new Map([
   ['test-registration', 'tests/desktop'],
   ['test-partner', 'apps/features/virtual_partner/tests'],
   ['test-companion-studio', 'apps/features/companion_studio/tests'],
+  ['test-game-assets', 'apps/features/game_assets/tests'],
 ]);
 const mode = process.argv[2];
 const usage = 'Usage: node scripts/python.mjs ' + [...tests.keys(), 'bundle'].join('|');

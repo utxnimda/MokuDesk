@@ -86,7 +86,7 @@
   - 公开模块继续使用 `dist/modules/<id>/<版本>/`、`import --id <id>`、`bump --id <id> --type patch` 和 `stage --target module --id <id>`。独立发布与随附清单仍分别管理。
   - 运行 `node scripts/check-boundaries.mjs --self-test` 验证反向依赖检查。Windows x64 安装冻结构建依赖后，可在 PowerShell 中设置 `$env:OPENDESK_TEST_FREEZE='1'` 再运行 `node --test tests/versioning/plugin-registration.test.mjs`。测试在临时项目中创建、登记、打包两种模板，并校验冻结 Worker 的身份和停机响应。
 - **本地测试入口**
-  - `node scripts/python.mjs --help` 列出受支持的模式。`test` 运行框架 Worker 测试，`test-partner` 运行虚拟伙伴测试，`test-companion-studio` 运行桌宠工坊测试，`bundle` 在 Windows x64 上构建 Worker。
+  - `node scripts/python.mjs --help` 列出受支持的模式。`test` 运行框架 Worker 测试，`test-partner` 运行虚拟伙伴测试，`test-companion-studio` 运行桌宠工坊测试，`test-game-assets` 运行[游戏资源库](game-assets.md)测试，`bundle` 在 Windows x64 上构建 Worker。
 - **发布提醒**
   - 构建和暂存仅产生本地产物，不自动执行 Git 提交、打标签或远端发布。
   - 正式模块按 `modules/<id>/v<版本>` 独立发布并同步更新 [下载索引](downloads.md)。

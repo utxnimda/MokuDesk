@@ -17,6 +17,7 @@
     "test:registration": "node scripts/python.mjs test-registration",
     "test:partner": "node scripts/python.mjs test-partner",
     "test:companion-studio": "node scripts/python.mjs test-companion-studio",
+    "test:game-assets": "node scripts/python.mjs test-game-assets",
     "test:versioning": "node --test tests/versioning/*.test.mjs",
     "version:check": "node scripts/version.mjs check",
     "version:sync": "node scripts/version.mjs sync",
@@ -52,11 +53,13 @@
     "@tauri-apps/api": "2.12.4",
     "highlight.js": "11.12.0",
     "markdown-it": "15.0.3",
+    "three": "0.188.0",
     "vue": "3.5.44"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.3",
     "@types/node": "24.10.1",
+    "@types/three": "0.188.0",
     "@vitejs/plugin-vue": "6.0.10",
     "typescript": "5.9.3",
     "vite": "8.3.4",

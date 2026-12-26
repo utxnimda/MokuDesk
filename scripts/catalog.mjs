@@ -55,6 +55,12 @@ export const OFFICIAL_MODULE_METADATA = Object.freeze({
     author: 'MokuDesk',
     homepage: 'https://github.com/utxnimda/MokuDesk/blob/main/plugins/ue-launcher/README.md',
   }),
+  'game-assets': Object.freeze({
+    summary: '浏览本地游戏资源，预览模型材质与贴图，自动关联并切换播放 FBX、Unity .anim 和 ActorX 动作。',
+    category: 'dev-tools',
+    author: 'MokuDesk',
+    homepage: 'https://github.com/utxnimda/MokuDesk/blob/main/docs/game-assets.md',
+  }),
 });
 
 export function parseSemverParts(version) {

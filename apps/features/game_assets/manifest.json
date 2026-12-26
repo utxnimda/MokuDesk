@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "game-assets",
+  "label": "游戏资源库",
+  "version": "0.3.2",
+  "hostApi": 1,
+  "target": "windows-x64",
+  "frontend": "frontend/index.html",
+  "worker": "worker/module-worker.exe",
+  "methods": [
+    "gameassets.roots",
+    "gameassets.add",
+    "gameassets.remove",
+    "gameassets.star",
+    "gameassets.list",
+    "gameassets.destination",
+    "gameassets.index.start",
+    "gameassets.index.status",
+    "gameassets.index.cancel",
+    "gameassets.preview",
+    "gameassets.scene.files",
+    "gameassets.scene.motions",
+    "gameassets.scene.chunk",
+    "gameassets.thumbnail",
+    "gameassets.media",
+    "gameassets.reveal"
+  ],
+  "dataSchema": 1,
+  "source": {
+    "commit": null,
+    "dirty": true
+  }
+}

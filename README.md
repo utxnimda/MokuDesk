@@ -77,6 +77,8 @@ irm https://raw.githubusercontent.com/utxnimda/MokuDesk/main/scripts/quick-insta
 - **3D 透明桌宠 & 桌宠工坊**（`companion-studio` · [桌宠说明](docs/companion-assets.md)）
   - 内置 3D 阿沐（用电脑 / 吃饭）、透明穿透与 `25%–100%` 滑块；工坊支持单图或视频自动抠图注册。
   - 宿主 1.3.1 优化阿沐的线条和常驻循环。工坊 0.5.1 支持 4096×4096 透明动图母版，可同时生成尺寸适配桌面的播放版，保留 256 / 384 / 512 / 768 像素画布。
+- **游戏资源库**（`game-assets` · [使用说明](docs/game-assets.md)）
+  - 浏览和索引本地游戏资源，预览模型、材质与贴图。选中角色即可查看关联动作，点击切换 FBX、Unity `.anim` 或 ActorX PSA。UE 工程的原始骨骼网格体需要先在编辑器中[导出预览](docs/game-assets-unreal.md)。
 - **T3 Code**（`t3-code` · [使用与源码编译](docs/t3-code.md)）
   - 统一编排本机 Claude Code / Codex / OpenCode / Cursor / Antigravity 等 Coding Agents；支持本地 Fork 源码仓一键编译与热开发、双模式光场融合、独立顶层窗口运行及跨页签 MCP 桥接。
   - 上游（MIT）：[pingdotgg/t3code](https://github.com/pingdotgg/t3code) · 推荐 Fork 仓：[utxnimda/t3code](https://github.com/utxnimda/t3code)
