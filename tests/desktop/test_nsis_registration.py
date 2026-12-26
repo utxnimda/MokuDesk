@@ -19,7 +19,9 @@ class RegistrationTemplateTests(unittest.TestCase):
         self.harness = runpy.run_path(str(Path(__file__).with_name('nsis-registration.py')))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.template = Path(directory.name) / 'installer.nsi'
+        # Windows runners can supply an 8.3 TEMP alias (RUNNER~1). Start with
+        # the real fixture root so the harness still detects redirected children.
+        self.template = Path(directory.name).resolve(strict=True) / 'installer.nsi'
         self.hooks = self.template.with_name('installer-hooks.nsh')
         self.calls = ''.join(f'!ifmacrodef NSIS_HOOK_{phase}\n  !insertmacro NSIS_HOOK_{phase}\n!endif\n'
                              for phase in ('PREINSTALL', 'POSTINSTALL', 'POSTUNINSTALL'))
