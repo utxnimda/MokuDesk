@@ -4,6 +4,7 @@
 
 - **官方静态插件库索引（自动更新）**：[`https://utxnimda.github.io/MokuDesk/catalog.json`](https://utxnimda.github.io/MokuDesk/catalog.json)（[在线概览页](https://utxnimda.github.io/MokuDesk/) · [Raw 回退地址](https://raw.githubusercontent.com/utxnimda/MokuDesk/gh-pages/catalog.json)）。MokuDesk `1.7.0+` 内置此官方索引，启动后可在「功能管理 → 插件库」直接按需下载并校验安装，亦可随时在设置中关闭联网检测回归纯离线模式。
 - 宿主安装包与便携包默认不随附业务页签，请从客户端内置插件库或下方链接按需导入 `.ndpkg` 插件启用。
+- 2026-12-27 已从 GitHub 回下载游戏资源库 0.3.2 的 4 个附件，文件大小和 SHA-256 均与本地发布清单一致。首次公开版支持浏览本地资源、预览带贴图的模型、自动关联动作和切换播放。
 - 2026-12-27 已从 GitHub 回下载并核对作品管理器 0.12.2 的 4 个附件，文件大小与 SHA-256 均匹配。新版加入图集管理和阅读器，支持快速浏览作品索引、增量更新与手动重建人物索引。
 - 2026-12-26 已从 GitHub 下载并校验宿主 1.9.3 的 5 个附件和作品管理器 0.10.3 的 4 个附件，文件大小和 SHA-256 均与发布清单一致。其余 5 个公开插件包的版本、源码标签和摘要也已复核。
 - 2026-12-18 已从 GitHub 回下载宿主 1.9.1（5 附件）、1.9.0（5 附件）与虚拟伙伴 1.13.1、T3 Code 0.4.1、DeepSeek Harness 0.7.1（共 22 个附件），字节数与 SHA-256 均与本地发布清单一致，官方静态插件库 `Publish Plugin Catalog` 已自动更新。
@@ -56,6 +57,7 @@
 
 | 模块 | 最新版本 | 下载链接 | 契约 | 使用说明 |
 |---|---|---|---|---|
+| **游戏资源库** (`game-assets`) | [0.3.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fgame-assets%2Fv0.3.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fgame-assets%2Fv0.3.2/game-assets-0.3.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fgame-assets%2Fv0.3.2/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [游戏资源库](game-assets.md) · [UE 预览导出](game-assets-unreal.md) |
 | **T3 Code** (`t3-code`) | [0.4.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Ft3-code%2Fv0.4.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/t3-code-0.4.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `mobile: webapp-proxy` | [T3 Code 说明](t3-code.md) |
 | **作品管理器** (`nimda-workspace`) | [0.12.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.12.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.12.2/nimda-workspace-0.12.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.12.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
 | **虚拟伙伴** (`virtual-partner`) | [1.13.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.13.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/virtual-partner-1.13.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` · `mobile: dedicated` | [虚拟伙伴](virtual-partner.md) |
@@ -65,6 +67,7 @@
 
 ### 独立插件包 SHA-256
 
+- `game-assets-0.3.2.ndpkg`（`16,725,132 B`） · `9dfb198b6af703e85622f33b24e1926f3e2be9ebf74839d3b55edd0e6eb6d973`
 - `t3-code-0.4.1.ndpkg`（`15,122,078 B`） · `54865895c060f438a187ab6016554bfbd41da2ff2ca8d3027d9e91cae52fceb2`
 - `nimda-workspace-0.12.2.ndpkg`（`24,915,898 B`） · `23d0e04e3d9b37fa5d340b857ff217ff66175c18a1695c2faaf6f69231934bf8`
 - `virtual-partner-1.13.1.ndpkg`（`11,152,108 B`） · `2fc6d0d541ffe0937b94c2bd092c7fb5ca459fd8ad59cf2222fc37f6eea9dd50`
