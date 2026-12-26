@@ -88,22 +88,30 @@ export interface RemotePairingTicket {
   expiresInSeconds: number;
 }
 
+function nextAvailablePort(preferred: number, used: Set<number>): number {
+  const min = 1024;
+  const max = 65535;
+  let port = Number.isInteger(preferred) && preferred >= min && preferred <= max ? preferred : min;
+  for (let attempt = 0; attempt <= max - min; attempt++) {
+    if (!used.has(port)) return port;
+    port = port === max ? min : port + 1;
+  }
+  throw new Error('没有可分配的远程访问端口，请先释放已有端口映射。');
+}
+
 /** Allocate deterministic non-colliding loopback & Tailscale HTTPS ports for a webapp-proxy module. */
 export function allocateWebAppPorts(
   mainPort: number,
   existing: Record<string, WebAppPortMapping>,
 ): WebAppPortMapping {
-  const usedLocal = new Set<number>([mainPort]);
-  const usedPublic = new Set<number>([443]);
+  const used = new Set([mainPort, 443]);
   for (const mapping of Object.values(existing)) {
-    usedLocal.add(mapping.localPort);
-    usedPublic.add(mapping.publicPort);
+    used.add(mapping.localPort);
+    used.add(mapping.publicPort);
   }
-  let localPort = mainPort + 1;
-  while (usedLocal.has(localPort) && localPort < 65535) localPort++;
-  let publicPort = 8443;
-  while (usedPublic.has(publicPort) && publicPort < 65535) publicPort++;
-  return { localPort, publicPort };
+  const localPort = nextAvailablePort(mainPort + 1, used);
+  used.add(localPort);
+  return { localPort, publicPort: nextAvailablePort(8443, used) };
 }
 
 /** Generate exact read-only Tailscale Serve commands matching the user's enabled ports. */

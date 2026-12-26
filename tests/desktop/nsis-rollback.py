@@ -1,7 +1,9 @@
 """Exercise rollback and retry only inside a private Windows app hive and test profile."""
 import argparse
 from contextlib import ExitStack
+import ctypes
 import json
+import msvcrt
 from pathlib import Path
 import runpy
 import secrets
@@ -40,11 +42,26 @@ def resolve_collision(target, archive, previous, relative, incoming):
     directory_id, files = observe_tree(directory)
     assert directory_id and files == {WORKER: previous}
     assert observe_file(worker) == incoming and not private_copy.exists()
-    # Windows rename fails when a destination is already occupied. Never unlink a contender.
-    worker.rename(private_copy)
-    assert observe_file(private_copy) == incoming
+    def move_private_file(source, destination, expected):
+        # Both names can have an NTFS tunnel entry. In this private recovery
+        # simulation, retain each file's *own* creation time across the move.
+        # Never overwrite a contender, or accept a changed ID or payload.
+        source.rename(destination)
+        with destination.open('r+b') as stream:
+            observed = observe_file(destination)
+            if observed != expected:
+                file_id, created = expected['identity'].rsplit(':', 1)
+                assert observed['identity'].rsplit(':', 1)[0] == file_id
+                assert observed['bytes'] == expected['bytes'] and observed['sha256'] == expected['sha256']
+                handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+                stamp = ctypes.c_int64(int(created))
+                if not ctypes.windll.kernel32.SetFileTime(handle, ctypes.byref(stamp), None, None):
+                    raise ctypes.WinError()
+        assert observe_file(destination) == expected
+
+    move_private_file(worker, private_copy, incoming)
     assert observe_file(directory / WORKER) == previous
-    (directory / WORKER).rename(worker)
+    move_private_file(directory / WORKER, worker, previous)
     assert observe_file(worker) == previous and observe_tree(directory) == (directory_id, {})
     directory.rmdir()
     return private_copy

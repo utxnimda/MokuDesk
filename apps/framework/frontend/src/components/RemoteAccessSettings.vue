@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Check, Cloud, Copy, Download, Globe, LoaderCircle, QrCode, RefreshCw, Save, ShieldAlert, Smartphone, Trash2, Wifi } from '@lucide/vue';
 import { errorMessage, type HostAdapter } from '../core/host';
 import {
@@ -33,20 +33,45 @@ const tailscaleDraft = ref('');
 const mainPortDraft = ref(17443);
 const allowedDraft = ref<Record<string, boolean>>({});
 const webappPortsDraft = ref<Record<string, WebAppPortMapping>>({});
+const busy = computed(() => loading.value || saving.value || installingCf.value || pairing.value || !!revokingId.value);
+const canApply = computed(() => props.host.available && !!status.value && !busy.value);
+const runtimeLabel = computed(() => {
+  if (loading.value) return '正在读取状态…';
+  if (!status.value) return '状态不可用';
+  const { config, runtime } = status.value;
+  if (runtime.running && runtime.publicUrl) return `在线 · ${runtime.publicUrl}`;
+  return config.enabled || runtime.running ? '连接未就绪' : '已关闭';
+});
+
+// Status-only requests also return the last saved configuration. Keep pending edits until save succeeds.
+let draftEdited = false;
+watch(
+  [enabledDraft, transportDraft, lanDraft, tailscaleDraft, mainPortDraft, allowedDraft, webappPortsDraft],
+  () => { draftEdited = true; },
+  { flush: 'sync' },
+);
 
 const ticket = ref<RemotePairingTicket | null>(null);
 const ticketSecondsLeft = ref(0);
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let disposed = false;
 
-function stopCountdown() {
-  if (countdownTimer) {
+function clearTicket() {
+  ticket.value = null;
+  ticketSecondsLeft.value = 0;
+  copiedPairUrl.value = false;
+  if (countdownTimer !== null) {
     clearInterval(countdownTimer);
     countdownTimer = null;
   }
 }
 
-function applyStatus(data: RemoteStatusResponse) {
+function applyStatus(data: RemoteStatusResponse, saved = false) {
+  if (!data.config.enabled || !data.runtime.running || data.runtime.publicUrl !== status.value?.runtime.publicUrl) {
+    clearTicket();
+  }
   status.value = data;
+  if (!saved && draftEdited) return;
   enabledDraft.value = data.config.enabled;
   transportDraft.value = data.config.transportMode || 'cloudflared';
   lanDraft.value = data.config.lanHost || data.lanDetected || '';
@@ -58,12 +83,14 @@ function applyStatus(data: RemoteStatusResponse) {
     ports[k] = { localPort: v.localPort, publicPort: v.publicPort };
   }
   webappPortsDraft.value = ports;
+  draftEdited = false;
 }
 
 async function refresh() {
-  if (!props.host.available || !props.host.getRemoteStatus) return;
+  if (!props.host.available || busy.value || !props.host.getRemoteStatus) return;
   loading.value = true;
   error.value = '';
+  notice.value = '';
   try {
     applyStatus(await props.host.getRemoteStatus());
   } catch (e) {
@@ -89,7 +116,7 @@ function updateWebAppPort(id: string, field: 'localPort' | 'publicPort', raw: st
 }
 
 async function downloadCloudflared() {
-  if (!props.host.available || !props.host.installRemoteCloudflared) return;
+  if (!canApply.value || !props.host.installRemoteCloudflared) return;
   installingCf.value = true;
   error.value = '';
   notice.value = '正在从 GitHub 下载官方 cloudflared 并做 SHA-256 验签…';
@@ -106,7 +133,7 @@ async function downloadCloudflared() {
 }
 
 async function save() {
-  if (!props.host.available || !props.host.saveRemoteConfig) return;
+  if (!canApply.value || !props.host.saveRemoteConfig) return;
   saving.value = true;
   error.value = '';
   notice.value = enabledDraft.value && transportDraft.value === 'cloudflared'
@@ -129,10 +156,8 @@ async function save() {
       allowedModules: allowedDraft.value,
       webappPorts: cleanPorts,
     });
-    applyStatus(next);
+    applyStatus(next, true);
     if (!next.config.enabled) {
-      ticket.value = null;
-      stopCountdown();
       notice.value = '手机远程访问已关闭，所有本地监听端口与隧道进程已安全回收。';
     } else if (next.runtime.running && next.runtime.publicUrl) {
       notice.value = `远程隧道已就绪：${next.runtime.publicUrl}，现在可点击下方「生成配对二维码」扫码直连！`;
@@ -148,22 +173,19 @@ async function save() {
 }
 
 async function generateTicket() {
-  if (!props.host.available || !props.host.createRemotePairTicket) return;
+  if (!canGenerateQr.value || !props.host.createRemotePairTicket) return;
   pairing.value = true;
   error.value = '';
   try {
     const created = await props.host.createRemotePairTicket();
+    if (disposed) return;
+    clearTicket();
     ticket.value = created;
     ticketSecondsLeft.value = created.expiresInSeconds;
-    stopCountdown();
+    const expiresAt = Date.now() + created.expiresInSeconds * 1000;
     countdownTimer = setInterval(() => {
-      if (ticketSecondsLeft.value <= 1) {
-        ticket.value = null;
-        ticketSecondsLeft.value = 0;
-        stopCountdown();
-      } else {
-        ticketSecondsLeft.value -= 1;
-      }
+      ticketSecondsLeft.value = Math.ceil((expiresAt - Date.now()) / 1000);
+      if (ticketSecondsLeft.value <= 0) clearTicket();
     }, 1000);
   } catch (e) {
     error.value = errorMessage(e);
@@ -173,12 +195,13 @@ async function generateTicket() {
 }
 
 async function revoke(deviceId: string) {
-  if (!props.host.available || !props.host.revokeRemoteDevice) return;
+  if (!canApply.value || !props.host.revokeRemoteDevice) return;
   revokingId.value = deviceId;
   error.value = '';
+  notice.value = '';
   try {
     applyStatus(await props.host.revokeRemoteDevice(deviceId));
-    notice.value = '已立即撤销该设备会话并断开所有隧道连接。';
+    notice.value = '已撤销该设备的远程访问权限。';
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
@@ -208,7 +231,7 @@ const activeDevices = computed(() =>
 );
 
 const canGenerateQr = computed(() =>
-  Boolean(props.host.available && status.value?.runtime.running && status.value?.runtime.publicUrl && !pairing.value),
+  Boolean(canApply.value && status.value?.config.enabled && status.value.runtime.running && status.value.runtime.publicUrl),
 );
 
 async function copyText(text: string, target: 'cmd' | 'url') {
@@ -238,7 +261,10 @@ function modeLabel(mode: MobileModuleSummary['mode']) {
 }
 
 onMounted(() => { void refresh(); });
-onUnmounted(stopCountdown);
+onUnmounted(() => {
+  disposed = true;
+  clearTicket();
+});
 </script>
 
 <template>
@@ -250,9 +276,9 @@ onUnmounted(stopCountdown);
       </div>
       <div class="remote-actions-bar">
         <span class="remote-pill" :class="{ active: status?.runtime.running && status?.runtime.publicUrl }">
-          {{ status?.runtime.running && status?.runtime.publicUrl ? `在线 · ${status.runtime.publicUrl}` : '已关闭（零端口监听）' }}
+          {{ runtimeLabel }}
         </span>
-        <button type="button" class="button button-secondary button-small" :disabled="loading || !host.available" @click="refresh">
+        <button type="button" class="button button-secondary button-small" :disabled="busy || !host.available" @click="refresh">
           <RefreshCw :size="13" :class="{ spinning: loading }" />刷新
         </button>
       </div>
@@ -273,7 +299,7 @@ onUnmounted(stopCountdown);
           type="button"
           class="remote-mode-card"
           :class="{ selected: transportDraft === 'cloudflared' }"
-          :disabled="saving"
+          :disabled="!canApply"
           @click="transportDraft = 'cloudflared'"
         >
           <div class="remote-mode-title"><Cloud :size="16" /><strong>一键云端隧道（同 T3 原理 · 推荐）</strong></div>
@@ -283,7 +309,7 @@ onUnmounted(stopCountdown);
           type="button"
           class="remote-mode-card"
           :class="{ selected: transportDraft === 'lan' }"
-          :disabled="saving"
+          :disabled="!canApply"
           @click="transportDraft = 'lan'"
         >
           <div class="remote-mode-title"><Wifi :size="16" /><strong>局域网直连（同 Wi-Fi / 热点）</strong></div>
@@ -293,7 +319,7 @@ onUnmounted(stopCountdown);
           type="button"
           class="remote-mode-card"
           :class="{ selected: transportDraft === 'tailscale' }"
-          :disabled="saving"
+          :disabled="!canApply"
           @click="transportDraft = 'tailscale'"
         >
           <div class="remote-mode-title"><Globe :size="16" /><strong>Tailscale HTTPS</strong></div>
@@ -303,9 +329,9 @@ onUnmounted(stopCountdown);
     </div>
 
     <!-- Cloudflared tool status -->
-    <div v-if="transportDraft === 'cloudflared'" class="remote-cf-bar">
+    <div v-if="status && transportDraft === 'cloudflared'" class="remote-cf-bar">
       <div>
-        <strong>Cloudflare Tunnel 引擎（cloudflared {{ status?.cloudflared.version ?? '2026.12.2' }}）</strong>
+        <strong>Cloudflare Tunnel 引擎（cloudflared {{ status.cloudflared.version }}）</strong>
         <small v-if="status?.cloudflared.installed">已就绪并校验通过：<code>{{ status.cloudflared.path }}</code></small>
         <small v-else>尚未安装。点击右侧按钮从 GitHub 官方 Release 下载并做 SHA-256 验签（仅存于应用数据目录，不修改系统 PATH）。</small>
       </div>
@@ -313,7 +339,7 @@ onUnmounted(stopCountdown);
         v-if="!status?.cloudflared.installed"
         type="button"
         class="button button-primary button-small"
-        :disabled="!host.available || installingCf"
+        :disabled="!canApply"
         @click="downloadCloudflared"
       >
         <LoaderCircle v-if="installingCf" :size="14" class="spinning" />
@@ -335,13 +361,13 @@ onUnmounted(stopCountdown);
             type="text"
             class="settings-text-input"
             placeholder="例如 192.168.1.100"
-            :disabled="!host.available || saving"
+            :disabled="!canApply"
           />
           <button
             v-if="status?.lanDetected"
             type="button"
             class="button button-secondary button-small"
-            :disabled="saving"
+            :disabled="!canApply"
             @click="lanDraft = status.lanDetected"
           >
             使用检测值 ({{ status.lanDetected }})
@@ -351,7 +377,7 @@ onUnmounted(stopCountdown);
       <div class="remote-field">
         <label for="remote-main-port"><strong>网关端口</strong></label>
         <small>默认 17443（范围 1024–65535）。</small>
-        <input id="remote-main-port" v-model.number="mainPortDraft" type="number" min="1024" max="65535" class="settings-text-input remote-port-input" :disabled="!host.available || saving" />
+        <input id="remote-main-port" v-model.number="mainPortDraft" type="number" min="1024" max="65535" class="settings-text-input remote-port-input" :disabled="!canApply" />
       </div>
     </div>
 
@@ -367,13 +393,13 @@ onUnmounted(stopCountdown);
             type="text"
             class="settings-text-input"
             placeholder="my-pc.tailnet.ts.net"
-            :disabled="!host.available || saving"
+            :disabled="!canApply"
           />
           <button
             v-if="status?.tailscaleDetected"
             type="button"
             class="button button-secondary button-small"
-            :disabled="saving"
+            :disabled="!canApply"
             @click="tailscaleDraft = status.tailscaleDetected"
           >
             填入本机检测值
@@ -383,7 +409,7 @@ onUnmounted(stopCountdown);
       <div class="remote-field">
         <label for="remote-main-port-ts"><strong>主网关本机端口（127.0.0.1）</strong></label>
         <small>供 Tailscale Serve 映射到 HTTPS 443 端口。</small>
-        <input id="remote-main-port-ts" v-model.number="mainPortDraft" type="number" min="1024" max="65535" class="settings-text-input remote-port-input" :disabled="!host.available || saving" />
+        <input id="remote-main-port-ts" v-model.number="mainPortDraft" type="number" min="1024" max="65535" class="settings-text-input remote-port-input" :disabled="!canApply" />
       </div>
     </div>
 
@@ -392,7 +418,7 @@ onUnmounted(stopCountdown);
         <strong>2. 开启手机远程访问</strong>
         <small>关闭后自动停止所有监听端口并回收受管隧道进程。</small>
       </span>
-      <input v-model="enabledDraft" class="switch" type="checkbox" :disabled="!host.available || saving" />
+      <input v-model="enabledDraft" class="switch" type="checkbox" :disabled="!canApply" />
     </label>
 
     <div class="remote-block">
@@ -409,7 +435,7 @@ onUnmounted(stopCountdown);
               class="switch"
               type="checkbox"
               :checked="Boolean(allowedDraft[mod.id])"
-              :disabled="!host.available || saving"
+              :disabled="!canApply"
               @change="toggleModule(mod, ($event.target as HTMLInputElement).checked)"
             />
           </label>
@@ -422,6 +448,7 @@ onUnmounted(stopCountdown);
                 max="65535"
                 class="settings-text-input remote-port-mini"
                 :value="webappPortsDraft[mod.id]?.localPort ?? ''"
+                :disabled="!canApply"
                 @input="updateWebAppPort(mod.id, 'localPort', ($event.target as HTMLInputElement).value)"
               />
             </label>
@@ -433,17 +460,18 @@ onUnmounted(stopCountdown);
                 max="65535"
                 class="settings-text-input remote-port-mini"
                 :value="webappPortsDraft[mod.id]?.publicPort ?? ''"
+                :disabled="!canApply"
                 @input="updateWebAppPort(mod.id, 'publicPort', ($event.target as HTMLInputElement).value)"
               />
             </label>
           </div>
         </div>
       </div>
-      <p v-else class="inline-note">当前尚未安装或启用声明了 <code>mobile.supported: true</code> 的插件包。</p>
+      <p v-else-if="status" class="inline-note">当前尚未安装或启用声明了 <code>mobile.supported: true</code> 的插件包。</p>
     </div>
 
     <div class="remote-save-row">
-      <button type="button" class="button button-primary" :disabled="!host.available || saving" @click="save">
+      <button type="button" class="button button-primary" :disabled="!canApply" @click="save">
         <LoaderCircle v-if="saving" :size="14" class="spinning" />
         <Save v-else :size="14" />
         {{ saving ? '正在启动并重载网关…' : '保存并应用远程设置' }}
@@ -469,7 +497,7 @@ onUnmounted(stopCountdown);
       <div class="remote-subhead">
         <div>
           <h4>4. 手机扫码配对（iPhone Safari 一扫即连）</h4>
-          <p class="inline-note">一次性配对码 120 秒后自动失效；扫一次主二维码即可同时访问虚拟伙伴、T3 Code 与 DeepSeek Harness。</p>
+          <p class="inline-note">配对码仅可使用一次，120 秒后失效。配对后仅可访问已授权的功能模块。</p>
         </div>
         <button
           type="button"
@@ -482,15 +510,15 @@ onUnmounted(stopCountdown);
         </button>
       </div>
 
-      <div v-if="ticket && qrData" class="remote-qr-box">
-        <div class="remote-qr-frame">
+      <div v-if="ticket" class="remote-qr-box">
+        <div v-if="qrData" class="remote-qr-frame">
           <svg :viewBox="qrData.viewBox" width="176" height="176" role="img" aria-label="手机配对二维码">
             <rect width="100%" height="100%" fill="#ffffff" />
             <path :d="qrData.path" fill="#0f172a" />
           </svg>
         </div>
         <div class="remote-qr-meta">
-          <strong>请使用 iPhone 相机扫码打开（剩余 {{ ticketSecondsLeft }} 秒）</strong>
+          <strong>{{ qrData ? '请使用 iPhone 相机扫码打开' : '二维码生成失败，请复制链接到手机打开' }}（剩余 {{ ticketSecondsLeft }} 秒）</strong>
           <small>打开后点 Safari 底部「分享 → 添加到主屏幕」即可像原生 App 一样使用。</small>
           <div class="remote-input-row">
             <code class="remote-url-preview">{{ ticket.url }}</code>
@@ -515,7 +543,7 @@ onUnmounted(stopCountdown);
           <button
             type="button"
             class="button button-quiet button-small"
-            :disabled="revokingId === dev.id"
+            :disabled="!canApply"
             @click="revoke(dev.id)"
           >
             <Trash2 :size="13" />

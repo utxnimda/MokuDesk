@@ -116,6 +116,16 @@ const MIN_HEIGHT_DIP: f64 = 260.0;
 const MAX_WIDTH_DIP: f64 = 920.0;
 const MAX_HEIGHT_DIP: f64 = 1200.0;
 
+fn live_size_dip(size: PhysicalSize<u32>, scale: f64) -> Option<(f64, f64)> {
+    if size.width == 0 || size.height == 0 || !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    Some((
+        f64::from(size.width) / scale,
+        f64::from(size.height) / scale,
+    ))
+}
+
 // Work area, anchor and retained position are all physical. Only the requested panel is in DIPs.
 fn layout(
     work: &Bounds,
@@ -290,25 +300,73 @@ extern "system" {
     ) -> i32;
 }
 
-/// Toggle native Windows 10/11 Acrylic frosted backdrop on the companion panel HWND.
-/// Independent of CSS opacity so transparency and frosted glass are never mutually exclusive.
+// Keep the user's preference separate from the temporary Win32 move/size
+// loop. A nonzero window property stores flags, never a data pointer.
+// Older comctl32 does not export GetWindowSubclass by name.
 #[cfg(windows)]
-fn apply_backdrop(panel: &WebviewWindow, frosted: bool) {
-    let Ok(hwnd) = panel.hwnd() else {
-        return;
-    };
+const PANEL_STATE: *const u16 = windows_sys::w!("MokuDesk.CompanionPanel.State");
+#[cfg(windows)]
+const INSTALLED: usize = 1;
+#[cfg(windows)]
+const WANTS_GLASS: usize = 2;
+#[cfg(windows)]
+const MOVING: usize = 4;
+
+#[cfg(windows)]
+fn glass_enabled(flags: usize) -> bool {
+    flags & (WANTS_GLASS | MOVING) == WANTS_GLASS
+}
+
+#[cfg(windows)]
+fn panel_flags(hwnd: windows_sys::Win32::Foundation::HWND) -> usize {
+    // SAFETY: the property contains only the three integer flags above.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(hwnd, PANEL_STATE) as usize }
+}
+
+#[cfg(windows)]
+fn update_panel_flags(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    previous: usize,
+    next: usize,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetPropW;
+    if previous == next {
+        return Ok(());
+    }
+    // SAFETY: on the owner thread, storing a nonzero value, removed on WM_NCDESTROY.
+    if unsafe { SetPropW(hwnd, PANEL_STATE, next as *mut core::ffi::c_void) } == 0 {
+        return Err(format!(
+            "无法更新小窗拖动状态：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if previous == 0 || (previous ^ next) & WANTS_GLASS != 0 {
+        apply_corners(hwnd, next & WANTS_GLASS != 0);
+    }
+    if previous == 0 || glass_enabled(previous) != glass_enabled(next) {
+        apply_acrylic(hwnd, glass_enabled(next));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn apply_corners(hwnd: windows_sys::Win32::Foundation::HWND, frosted: bool) {
     // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DONOTROUND = 1; DWMWCP_ROUND = 2
     // Match Win11 system corner rounding when Acrylic is enabled so corners never bleed blur.
     let corner: u32 = if frosted { 2 } else { 1 };
     // SAFETY: hwnd is a valid host-owned WebviewWindow handle; corner is a 4-byte stack u32.
     unsafe {
         let _ = DwmSetWindowAttribute(
-            hwnd.0,
+            hwnd,
             33,
             (&corner as *const u32).cast::<core::ffi::c_void>(),
             std::mem::size_of::<u32>() as u32,
         );
     }
+}
+
+#[cfg(windows)]
+fn apply_acrylic(hwnd: windows_sys::Win32::Foundation::HWND, frosted: bool) {
     // WCA_ACCENT_POLICY = 19; ACCENT_DISABLED = 0; ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
     // Using alpha=0x01 in gradient_color activates hardware DWM blur while letting CSS control exact theme tint & opacity.
     let mut policy = if frosted {
@@ -338,18 +396,24 @@ fn apply_backdrop(panel: &WebviewWindow, frosted: bool) {
             let proc = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
             if !proc.is_null() {
                 let func: SetWindowCompositionAttributeFn = core::mem::transmute(proc);
-                let _ = func(hwnd.0, &mut data);
+                let _ = func(hwnd, &mut data);
             }
         }
     }
 }
 
 #[cfg(not(windows))]
-fn apply_backdrop(_panel: &WebviewWindow, _frosted: bool) {}
+fn apply_backdrop(_panel: &WebviewWindow, _frosted: bool) -> Result<(), String> {
+    Ok(())
+}
 
 pub fn sync_backdrop(app: &tauri::AppHandle, frosted: bool) {
     if let Some(panel) = app.get_webview_window(LABEL) {
-        apply_backdrop(&panel, frosted);
+        if let Err(error) = apply_backdrop(&panel, frosted) {
+            app.state::<AppState>()
+                .diagnostics
+                .record("error", "companion.panel.backdrop", &error);
+        }
     }
 }
 
@@ -388,12 +452,11 @@ fn show(
         .or(app.primary_monitor().map_err(|e| e.to_string())?)
         .ok_or("No monitor available for the companion panel.")?;
     let scale = monitor.scale_factor();
-    // Preserve live resized dimensions during the session, falling back to saved user size or default.
+    // A reopened panel can move to the pet's monitor. Decode its existing size
+    // at its own DPI before layout applies the destination monitor's scale.
     let preferred_dip = existing
         .as_ref()
-        .and_then(|w| w.outer_size().ok())
-        .filter(|sz| sz.width > 0 && sz.height > 0 && scale > 0.0)
-        .map(|sz| (f64::from(sz.width) / scale, f64::from(sz.height) / scale))
+        .and_then(|w| live_size_dip(w.inner_size().ok()?, w.scale_factor().ok()?))
         .or_else(|| saved_size.map(|(w, h)| (f64::from(w), f64::from(h))));
     let bounds = layout(
         monitor.work_area(),
@@ -452,7 +515,7 @@ fn show(
         protect_fullscreen,
         companion::state(app)?.visible,
     )?;
-    apply_backdrop(&panel, frosted);
+    apply_backdrop(&panel, frosted)?;
     place(&panel, Some(bounds), automatic, top)
 }
 
@@ -472,34 +535,147 @@ fn parse_resize_hit_test(action: &str) -> Option<usize> {
 }
 
 #[cfg(windows)]
-fn start_native_resize(window: &WebviewWindow, hit_test: usize) -> Result<(), String> {
+fn packed_point(x: i32, y: i32) -> isize {
+    ((y as u16 as isize) << 16) | x as u16 as isize
+}
+
+// tauri-runtime-wry's native resize border can post a pointer-shaped LPARAM.
+// Normalize it and the WebView's caption / resize requests on the owner thread.
+#[cfg(windows)]
+unsafe extern "system" fn panel_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    hit: usize,
+    mut param: isize,
+    id: usize,
+    _data: usize,
+) -> isize {
     use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_NCLBUTTONDOWN};
-    #[link(name = "user32")]
-    extern "system" {
-        fn ReleaseCapture() -> i32;
-    }
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-    let mut pt = POINT { x: 0, y: 0 };
-    // SAFETY: hwnd is a valid live host-owned WebviewWindow; GetCursorPos writes current screen
-    // coordinates into stack POINT so WM_NCLBUTTONDOWN anchors both horizontal & vertical drag accurately.
-    unsafe {
-        let _ = GetCursorPos(&mut pt);
-        let lparam = (((pt.y as u16) as isize) << 16) | ((pt.x as u16) as isize);
-        let _ = ReleaseCapture();
-        if PostMessageW(hwnd.0, WM_NCLBUTTONDOWN, hit_test, lparam) == 0 {
-            return Err(format!(
-                "Cannot start companion panel resize: {}",
-                std::io::Error::last_os_error()
-            ));
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetSystemMetrics, IsChild, IsWindowVisible, RemovePropW, HTCAPTION,
+        SM_SWAPBUTTON, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY, WM_NCLBUTTONDOWN,
+    };
+    // SAFETY: comctl32 invokes this callback only on the owned panel's GUI
+    // thread. Never dereference the incoming LPARAM or release another window.
+    if message == WM_NCDESTROY {
+        RemovePropW(hwnd, PANEL_STATE);
+        RemoveWindowSubclass(hwnd, Some(panel_proc), id);
+    } else if matches!(message, WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE) {
+        // Acrylic on Windows 10 can stall DWM during both moving and resizing.
+        // Switch once at each boundary, never per WM_MOVE or WM_SIZE. Windows
+        // also sends WM_EXITSIZEMOVE for a drag cancelled with Escape.
+        let flags = panel_flags(hwnd);
+        let next = if message == WM_ENTERSIZEMOVE {
+            flags | MOVING
+        } else {
+            flags & !MOVING
+        };
+        if let Err(error) = update_panel_flags(hwnd, flags, next) {
+            eprintln!("companion.panel.motion: {error}");
         }
+    } else if message == WM_NCLBUTTONDOWN && (hit == HTCAPTION as usize || (10..=17).contains(&hit))
+    {
+        let primary = if GetSystemMetrics(SM_SWAPBUTTON) == 0 {
+            VK_LBUTTON
+        } else {
+            VK_RBUTTON
+        };
+        if panel_flags(hwnd) & MOVING != 0
+            || IsWindowVisible(hwnd) == 0
+            || GetAsyncKeyState(i32::from(primary)) >= 0
+        {
+            return 0; // Ignore clicks released before the posted message arrives.
+        }
+        let captured = GetCapture();
+        if !captured.is_null() {
+            if captured != hwnd && IsChild(hwnd, captured) == 0 {
+                return 0;
+            }
+            if ReleaseCapture() == 0 {
+                return 0;
+            }
+        }
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt) == 0 {
+            return 0;
+        }
+        param = packed_point(pt.x, pt.y);
+    }
+    DefSubclassProc(hwnd, message, hit, param)
+}
+
+#[cfg(windows)]
+fn configure_panel(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    frosted: bool,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+    // Settings can be saved mid-drag. Keep MOVING set until Windows
+    // ends the loop and restore only the latest requested effect.
+    let previous = panel_flags(hwnd);
+    // SAFETY: static callback and integer state on the owning thread.
+    if previous & INSTALLED == 0 && unsafe { SetWindowSubclass(hwnd, Some(panel_proc), 1, 0) } == 0
+    {
+        return Err("无法注册小窗拖动和磨砂处理程序。".to_owned());
+    }
+    let next = INSTALLED | (previous & MOVING) | if frosted { WANTS_GLASS } else { 0 };
+    update_panel_flags(hwnd, previous, next)
+}
+
+#[cfg(windows)]
+fn apply_backdrop(window: &WebviewWindow, frosted: bool) -> Result<(), String> {
+    let panel = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = panel
+                .hwnd()
+                .map_err(|e| e.to_string())
+                .and_then(|hwnd| configure_panel(hwnd.0, frosted));
+            if let Err(error) = result {
+                panel.state::<AppState>().diagnostics.record(
+                    "error",
+                    "companion.panel.backdrop",
+                    &error,
+                );
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn start_native_drag(window: &WebviewWindow, resize: Option<usize>) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+    };
+    // Don't mark a Tao drag in progress or release capture before panel_proc
+    // checks whether the initiating button is still down on the owner thread.
+    let hit_test = resize.unwrap_or(HTCAPTION as usize);
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let mut pt = POINT::default();
+    // SAFETY: post only an allowed non-client hit code and inline screen coordinates.
+    if unsafe {
+        GetCursorPos(&mut pt) == 0
+            || PostMessageW(hwnd.0, WM_NCLBUTTONDOWN, hit_test, packed_point(pt.x, pt.y)) == 0
+    } {
+        return Err(format!(
+            "无法移动小窗或调整大小：{}",
+            std::io::Error::last_os_error()
+        ));
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn start_native_resize(_window: &WebviewWindow, _hit_test: usize) -> Result<(), String> {
-    Ok(())
+fn start_native_drag(window: &WebviewWindow, resize: Option<usize>) -> Result<(), String> {
+    match resize {
+        Some(_) => Err("当前系统不支持小窗边缘拖动。".into()),
+        None => window.start_dragging().map_err(|e| e.to_string()),
+    }
 }
 
 fn validate_action(label: &str, body: &tauri::ipc::InvokeBody, action: &str) -> Result<(), String> {
@@ -524,17 +700,12 @@ pub async fn companion_panel_window(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     validate_action(window.label(), request.body(), &action)?;
-    if action == "drag" {
+    let resize = parse_resize_hit_test(&action);
+    if action == "drag" || resize.is_some() {
         if !window.is_visible().map_err(|e| e.to_string())? {
             return Err("The companion panel is hidden.".into());
         }
-        return window.start_dragging().map_err(|e| e.to_string());
-    }
-    if let Some(hit_test) = parse_resize_hit_test(&action) {
-        if !window.is_visible().map_err(|e| e.to_string())? {
-            return Err("The companion panel is hidden.".into());
-        }
-        return start_native_resize(&window, hit_test);
+        return start_native_drag(&window, resize);
     }
     if action == "hide" {
         let _guard = state.companion_show_lock.lock().await;
@@ -589,7 +760,14 @@ mod tests {
         assert_eq!(left.position, PhysicalPosition::new(-1588, -180));
         let right = layout(&work, 1.5, &bounds(-320, 500, 300, 380), None, None).unwrap();
         assert_eq!(right.position, PhysicalPosition::new(-917, 50));
-        let custom = layout(&work, 1.0, &bounds(-320, 500, 300, 380), None, Some((520.0, 680.0))).unwrap();
+        let custom = layout(
+            &work,
+            1.0,
+            &bounds(-320, 500, 300, 380),
+            None,
+            Some((520.0, 680.0)),
+        )
+        .unwrap();
         assert_eq!(custom.size, PhysicalSize::new(520, 680));
     }
 
@@ -607,8 +785,81 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn native_move_and_resize_suspend_glass_until_exit_and_respect_setting_changes() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SendMessageW, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+            WS_POPUP,
+        };
+
+        // SAFETY: exercise the real callback on a hidden test window owned and
+        // destroyed by this thread, without sending mouse input to the desktop.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            let flags = || panel_flags(hwnd);
+            let send = |message| SendMessageW(hwnd, message, 0, 0);
+            configure_panel(hwnd, true).unwrap();
+            assert!(glass_enabled(flags()));
+            send(WM_ENTERSIZEMOVE);
+            configure_panel(hwnd, true).unwrap(); // Size save during movement.
+            assert_eq!(flags(), INSTALLED | MOVING | WANTS_GLASS);
+            assert!(!glass_enabled(flags()));
+            send(WM_EXITSIZEMOVE);
+            assert!(glass_enabled(flags()));
+
+            send(WM_ENTERSIZEMOVE);
+            configure_panel(hwnd, false).unwrap();
+            assert_eq!(flags(), INSTALLED | MOVING);
+            send(WM_EXITSIZEMOVE);
+            assert_eq!(flags(), INSTALLED);
+            assert!(!glass_enabled(flags()));
+
+            send(WM_ENTERSIZEMOVE);
+            configure_panel(hwnd, true).unwrap();
+            assert!(!glass_enabled(flags()));
+            send(WM_EXITSIZEMOVE);
+            assert!(glass_enabled(flags()));
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn resize_coordinates_preserve_negative_monitor_offsets() {
+        let pos = packed_point(-1320, -12);
+        assert_eq!(pos as i16, -1320);
+        assert_eq!((pos >> 16) as i16, -12);
+    }
+
+    #[test]
+    fn resized_panel_keeps_logical_dimensions_when_reopened_on_another_monitor() {
+        let preferred = live_size_dip(PhysicalSize::new(900, 1200), 2.0);
+        let work = bounds(-1920, 0, 1920, 1080);
+        let anchor = bounds(-420, 820, 120, 120);
+        let resized = layout(&work, 1.5, &anchor, None, preferred).unwrap();
+        assert_eq!(resized.size, PhysicalSize::new(675, 900));
+        assert_eq!(live_size_dip(resized.size, 0.0), None);
+        assert_eq!(live_size_dip(PhysicalSize::new(0, 400), 1.25), None);
+    }
+
+    #[test]
     fn only_main_can_open_and_only_panel_can_drag() {
-        let allowed = |label, action| {
+        let allowed = |label: &str, action: &str| {
             let body = tauri::ipc::InvokeBody::Json(json!({
                 "action": action, "automatic": false, "pinned": false
             }));
@@ -618,9 +869,16 @@ mod tests {
         assert!(!allowed(LABEL, "show"));
         assert!(!allowed("main", "drag"));
         assert!(allowed(LABEL, "drag"));
-        assert!(!allowed("main", "resize:se"));
-        assert!(allowed(LABEL, "resize:se"));
-        assert!(allowed(LABEL, "resize:w"));
+        for (index, dir) in ["w", "e", "n", "nw", "ne", "s", "sw", "se"]
+            .iter()
+            .enumerate()
+        {
+            let action = format!("resize:{dir}");
+            assert_eq!(parse_resize_hit_test(&action), Some(10 + index));
+            assert!(allowed(LABEL, &action));
+            assert!(!allowed("main", &action));
+            assert!(!allowed("companion", &action));
+        }
         assert!(!allowed(LABEL, "resize:invalid"));
         assert!(allowed("main", "hide"));
         assert!(allowed(LABEL, "hide"));

@@ -381,6 +381,7 @@ class RegistrationTemplateTests(unittest.TestCase):
             if lose_uninstaller and version == '1.8.0' and name == 'UninstallString' and uninstall.exists():
                 uninstall.unlink()
             return {'': str(target), 'DisplayName': product, 'DisplayVersion': version, 'Publisher': product,
+                    'MokuHostIdentity': f'v1:1:{version.replace(".", "")}:0:100',
                     'MainBinaryName': app.name, 'InstallLocation': f'"{target}"',
                     'UninstallString': f'"{uninstall}"'}.get(name)
 

@@ -92,8 +92,14 @@ const webAppModules = computed(() =>
 );
 const primaryChatModule = computed(() => embeddedModules.value[0] ?? null);
 const activeModule = computed(() =>
-  embeddedModules.value.find((m) => m.id === activeModuleId.value) ?? null,
+  embeddedModules.value.find((m) => m.id === activeModuleId.value && m.id !== primaryChatModule.value?.id) ?? null,
 );
+const smartSummary = computed(() => {
+  const pet = bootstrap.value?.smart;
+  if (pet?.bubble?.text) return pet.bubble.text;
+  if (pet?.count) return `有 ${pet.count} 条未读提醒。`;
+  return pet?.syncHint || '随时可以继续聊，所有记忆与 AI 都在你的电脑上运行。';
+});
 
 function setTheme(theme: Appearance | null) {
   themeOverride.value = theme;
@@ -221,6 +227,11 @@ async function openWebApp(mod: MobileModuleEntry) {
 }
 
 function openEmbedded(mod: MobileModuleEntry) {
+  // The chat tab keeps its frame mounted, including any unsent draft.
+  if (mod.id === primaryChatModule.value?.id) {
+    tab.value = 'chat';
+    return;
+  }
   activeModuleId.value = mod.id;
   tab.value = 'modules';
 }
@@ -323,7 +334,7 @@ onUnmounted(cleanupLive);
               <h3>阿沐 · 陪伴动态</h3>
               <span class="mobile-badge">{{ bootstrap.smart.thinking ? '回复中…' : (bootstrap.smart.status || '在线') }}</span>
             </div>
-            <p>{{ bootstrap.smart.bubble?.text || bootstrap.smart.latest || bootstrap.smart.syncHint || '随时可以继续聊，所有记忆与 AI 都在你的电脑上运行。' }}</p>
+            <p>{{ smartSummary }}</p>
             <button
               v-if="primaryChatModule"
               type="button"

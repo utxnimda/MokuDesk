@@ -840,10 +840,16 @@ def check_installations(args, packages, product, stage, target, previous, fixtur
                 assert not observe_tree(target)[1], 'Files remain after initial installation rollback'
                 print('Incorrect INI DisplayVersion rejected (74), original INI and empty target verified')
                 return
+            prior_id = value_of(entry, HOST_ID).split(':') if i and args.private_hive else None
             with observe(observer, 'upgrade' if i else 'install', version):
                 run(setup, '/S', '/NS', '/UPDATE' if i else '/D=' + str(target), cwd=stage)
             assert digest(app) == expected and uninstall.is_file()
             installed = True
+            if prior_id is not None:
+                current_id = value_of(entry, HOST_ID).split(':')
+                assert len(current_id) == len(prior_id) == 5
+                assert current_id[2:4] != prior_id[2:4], 'Upgrade reused the original file ID'
+                assert current_id[4] == prior_id[4], 'Creation time changed during same-path upgrade'
             print('Installed', version, 'Recorded location', value_of(location), flush=True)
             if not fixture:
                 versions = [read(entry, 'DisplayVersion', v, root=root) for v in VIEWS]

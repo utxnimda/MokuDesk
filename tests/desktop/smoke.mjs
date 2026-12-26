@@ -37,6 +37,7 @@ function prepareCompanion(data) {
   writeFileSync(join(data, 'config/framework/companion-feedback.json'), JSON.stringify({
     schemaVersion: 1, provider, settings: {
       enabled: true, paused: true, muteUntil: 0, privacy: false, fullscreen: false, unshared: false,
+      ...(panelOnly ? { chatFrosted: true, chatOpacity: 77 } : {}),
       mutedSources: [], bubbleSeconds: 6, intervalMinutes: 0, levels: Object.fromEntries(kinds.map(k => [k, 'record'])),
     },
   }));

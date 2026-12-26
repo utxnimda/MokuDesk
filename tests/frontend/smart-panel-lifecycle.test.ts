@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { createRenderer, ref, type ShallowRef } from 'vue';
-import { createHostAdapter } from '../../apps/framework/frontend/src/core/host';
+import { createRenderer, ref, ssrContextKey, type ShallowRef } from 'vue';
+import { createHostAdapter, host as desktopHost } from '../../apps/framework/frontend/src/core/host';
+import DesktopSmartPanel from '../../apps/framework/frontend/src/companions/DesktopSmartPanel.vue';
 import { useSmartCompanion, useSmartSurface } from '../../apps/framework/frontend/src/companions/smart-controller';
 import { smartDefaults, type PanelState, type SmartPet, type SmartSnapshot } from '../../apps/framework/frontend/src/companions/smart';
 
@@ -9,6 +10,59 @@ import { smartDefaults, type PanelState, type SmartPet, type SmartSnapshot } fro
 const renderer = createRenderer<object, object>({
   insert() {}, remove() {}, patchProp() {}, createElement: () => ({}), createText: () => ({}),
   createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null,
+});
+
+it('flushes only the last visible size on quick close, native hide or debounce', async () => {
+  const viewport = Object.assign(new EventTarget(), { innerWidth: 390, innerHeight: 540 });
+  const actions: unknown[] = [];
+  let update!: (payload: unknown) => void;
+  const bridge = createHostAdapter(async <T>(command: string, args?: Record<string, unknown>) => {
+    const request = args?.request as { type: string; action: unknown };
+    if (request.type === 'read') return { visible: true } as T;
+    actions.push(request.action);
+    return undefined as T;
+  }, async (_, receive) => { update = receive; return () => {}; });
+  const original = desktopHost.smart;
+  const source = DesktopSmartPanel as unknown as { setup: (props: object, ctx: object) => { closePanel(): void } };
+  let panel!: ReturnType<typeof source.setup>;
+  const app = renderer.createApp({ setup(props, ctx) { panel = source.setup(props, ctx); return () => null; } });
+  app.provide(ssrContextKey, { modules: new Set() });
+  const resize = (width: number, height: number) => {
+    Object.assign(viewport, { innerWidth: width, innerHeight: height });
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  vi.useFakeTimers();
+  vi.stubGlobal('window', viewport);
+  vi.stubGlobal('document', { documentElement: { dataset: {} } });
+  Object.assign(desktopHost, { smart: bridge.smart });
+  try {
+    app.mount({});
+    await vi.advanceTimersByTimeAsync(0);
+    resize(415, 510);
+    resize(430, 500);
+    panel.closePanel();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(actions).toEqual([{ type: 'appearance', panelWidth: 430, panelHeight: 500 }, { type: 'close' }]);
+    resize(470, 600);
+    resize(0, 0);
+    update({ visible: false });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(actions.at(-1)).toEqual({ type: 'appearance', panelWidth: 470, panelHeight: 600 });
+    resize(420, 320);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(actions).toHaveLength(3);
+    update({ visible: true });
+    resize(395, 560);
+    resize(510, 580);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(actions).toHaveLength(4);
+    expect(actions.at(-1)).toEqual({ type: 'appearance', panelWidth: 510, panelHeight: 580 });
+  } finally {
+    app.unmount();
+    Object.assign(desktopHost, { smart: original });
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it('keeps one panel subscription across chat, hide, feed and a protected desktop', async () => {

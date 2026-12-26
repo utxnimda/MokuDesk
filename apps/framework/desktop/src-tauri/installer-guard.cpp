@@ -258,11 +258,22 @@ void rememberAddition(const Str&, const Str&, const Str&);
 
 // Copy only from the checked handle. CREATE_NEW must fail if another writer
 // wins the vacancy. On failure, no cleanup is ever attempted by pathname.
-Handle publish(const Handle& source, const Str& path, const Str& expected) {
+Handle publish(const Handle& source, const Str& path, const Str& expected,
+               const Handle* previous = nullptr) {
     Handle target(CreateFileW(path.c_str(), GENERIC_WRITE | GENERIC_READ | DELETE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     require(target.valid(), changed);
     try {
+        // NTFS can tunnel the original creation time to the replacement on
+        // rename. Preserve it before journaling the new file's own ID so
+        // publication and rollback agree even if the tunnel cache expires.
+        if (previous) {
+            FILETIME created{}, actual{};
+            require(GetFileTime(previous->h, &created, nullptr, nullptr) &&
+                    SetFileTime(target.h, &created, nullptr, nullptr) &&
+                    GetFileTime(target.h, &actual, nullptr, nullptr) &&
+                    CompareFileTime(&created, &actual) == 0, changed);
+        }
         const auto id = identity(target, path);
         // A partial copy can never be confused with an owned complete file.
         FILE_DISPOSITION_INFO discard{TRUE};
@@ -603,9 +614,11 @@ struct State {
             subject = plan[i].path;
             const Str path = join(root, subject);
             require(folders.pin(parent(path), true), 87);
-            if (!originals.count(subject)) require(missing(path), conflict);
+            const auto old = originals.find(subject);
+            if (old == originals.end()) require(missing(path), conflict);
             Str staged = join(backup, L".new-" + to_wstring(i));
-            auto file = publish(sources[i], staged, hashes[i]);
+            auto file = publish(sources[i], staged, hashes[i],
+                                old == originals.end() ? nullptr : &old->second.file);
             additions.push_back({{}, staged, identity(file, staged), hashes[i], std::move(file)});
         }
     }

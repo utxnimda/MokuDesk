@@ -41,6 +41,9 @@ export class Feedback {
   fold(id?:string) {
     if(!id || this.bubble?.id===id) this.bubble=null;
   }
+  applyPreferences(ctx:SmartContext,p:SmartSettings,now:number) {
+    if(this.bubble && (ctx.panelVisible || suppress(ctx,p,now) || level(this.bubble,p)!=='bubble')) this.fold();
+  }
   find(id:string, snapshot:SmartSnapshot) {
     return this.unread.get(id) ?? (snapshot.live?.id===id ? snapshot.live : snapshot.events.find(e=>e.id===id));
   }

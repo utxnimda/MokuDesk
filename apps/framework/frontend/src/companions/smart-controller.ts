@@ -106,7 +106,7 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
       state.summary='';
     }
     state.failure='';
-    feedback.fold();
+    feedback.applyPreferences(ctx,state.settings,Date.now());
     await publish();
   }
   async function refresh(){
@@ -189,12 +189,18 @@ export function useSmartCompanion(host:HostAdapter,theme:Ref<string>,navigate:(i
         return;
       case 'pause':return save({...state.settings,paused:!state.settings.paused});
       case 'mute':return save({...state.settings,muteUntil:action.until??0});
-      case 'appearance':return save({
-        ...state.settings,
-        ...(action.chatOpacity !== undefined ? { chatOpacity: clampChatOpacity(action.chatOpacity) } : {}),
-        ...(action.chatFrosted !== undefined ? { chatFrosted: Boolean(action.chatFrosted) } : {}),
-        ...clampPanelSize(action.panelWidth, action.panelHeight),
-      });
+      case 'appearance': {
+        const next = {
+          ...state.settings,
+          ...(action.chatOpacity !== undefined ? { chatOpacity: clampChatOpacity(action.chatOpacity) } : {}),
+          ...(action.chatFrosted !== undefined ? { chatFrosted: Boolean(action.chatFrosted) } : {}),
+          ...clampPanelSize(action.panelWidth, action.panelHeight),
+        };
+        // Deduplicate against confirmed preferences, not the last attempted IPC.
+        const keys = ['panelWidth','panelHeight','chatOpacity','chatFrosted'] as const;
+        if (keys.some(key => next[key] !== state.settings[key])) return save(next);
+        return;
+      }
       case 'sync':
         if(!snapshot)return refresh();
         break;

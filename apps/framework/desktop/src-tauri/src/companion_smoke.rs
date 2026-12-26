@@ -151,7 +151,7 @@ async fn install_smoke_provider(app: &tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(windows)]
 fn observe_panel(app: &tauri::AppHandle, view: &str, visible: bool, trace: &mut Vec<Value>) -> Result<(), String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO, WS_SIZEBOX};
     let panel = app.get_webview_window(crate::companion_panel::LABEL)
         .ok_or("Companion panel is missing")?;
     let hwnd = panel.hwnd().map_err(|e| e.to_string())?;
@@ -176,11 +176,34 @@ fn observe_panel(app: &tauri::AppHandle, view: &str, visible: bool, trace: &mut 
         return Err(std::io::Error::last_os_error().to_string());
     }
     let (w, c) = (info.rcWindow, info.rcClient);
+    if info.dwStyle & WS_SIZEBOX == 0 {
+        return Err("Companion panel lost its native resize style".into());
+    }
     let insets = [c.left - w.left, c.top - w.top, w.right - c.right, w.bottom - c.bottom];
     if insets != [0; 4] {
         return Err(format!("Unexpected native frame around the companion panel: {insets:?}"));
     }
     Ok(())
+}
+
+// Resize only this isolated smoke window. Never move the user's mouse or send
+// global input. Check the WebView -> controller -> persisted preferences path.
+async fn resize_panel(app: &tauri::AppHandle) -> Result<(), String> {
+    let panel = app.get_webview_window(crate::companion_panel::LABEL)
+        .ok_or("Companion panel is missing")?;
+    let config = app.state::<AppState>().data_root.join("config/framework/companion-feedback.json");
+    panel.set_size(tauri::LogicalSize::new(360.0, 400.0)).map_err(|e| e.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(6), async {
+        loop {
+            let saved: Value = serde_json::from_slice(&std::fs::read(&config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let prefs = &saved["settings"];
+            if prefs["panelWidth"] == 360 && prefs["panelHeight"] == 400 {
+                return Ok::<(), String>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        }
+    }).await.map_err(|_| "Companion panel size was not persisted")?
 }
 
 // Only the explicit, isolated smoke process can exercise this path. The regular
@@ -219,6 +242,17 @@ async fn verify_panel(app: &tauri::AppHandle) -> Result<Option<Vec<Value>>, Stri
         observe_panel(app, view, true, &mut trace)?;
         if windows.replace(app.webview_windows().len()).is_some_and(|n| n != app.webview_windows().len()) {
             return Err("Companion panel was duplicated".into());
+        }
+        if view == "chat" {
+            resize_panel(app).await?;
+        } else {
+            let panel = app.get_webview_window(crate::companion_panel::LABEL)
+                .ok_or("Companion panel is missing")?;
+            let size = panel.inner_size().map_err(|e| e.to_string())?
+                .to_logical::<f64>(panel.scale_factor().map_err(|e| e.to_string())?);
+            if (size.width - 360.0).abs() > 1.0 || (size.height - 400.0).abs() > 1.0 {
+                return Err(format!("Reopened panel lost its size: {size:?}"));
+            }
         }
         crate::companion_panel::hide(app)?;
         if crate::companion_panel::desktop_context(app)?["panelVisible"] != false {

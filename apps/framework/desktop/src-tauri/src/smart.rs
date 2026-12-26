@@ -190,6 +190,7 @@ impl Runtime {
             .map_err(|_| "COMPANION_STATE_LOCK")?;
         Ok(self.panel_read.load(Ordering::SeqCst)
             && current["panel"]["view"] == view
+            && current["panel"]["visible"] == true
             && current["panel"]["snapshot"]["v"] == 1)
     }
     // Read panel display prefs without blocking on in-flight companion.snapshot / companion.send RPCs.

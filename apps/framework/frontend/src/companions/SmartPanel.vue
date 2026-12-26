@@ -74,7 +74,6 @@ watch(() => props.chatOpacity, value => {
 watch(() => props.chatFrosted, value => {
   draftFrosted.value = Boolean(value);
 });
-let opacityTimer: ReturnType<typeof setTimeout> | undefined;
 const sliderPct = computed(() => ((draftOpacity.value - CHAT_OPACITY_MIN) / (CHAT_OPACITY_MAX - CHAT_OPACITY_MIN)) * 100);
 const panelStyle = computed(() => {
   const ratio = draftOpacity.value / 100;
@@ -91,17 +90,10 @@ const panelStyle = computed(() => {
 });
 function onPanelOpacityInput(event: Event) {
   draggingOpacity.value = true;
-  const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
-  draftOpacity.value = next;
-  if (opacityTimer) return;
-  opacityTimer = setTimeout(() => {
-    opacityTimer = undefined;
-    emit('appearance', { chatOpacity: draftOpacity.value });
-  }, 90);
+  draftOpacity.value = clampChatOpacity(Number((event.target as HTMLInputElement).value));
 }
 function onPanelOpacityCommit(event: Event) {
   draggingOpacity.value = false;
-  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
   const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
   draftOpacity.value = next;
   emit('appearance', { chatOpacity: next });
@@ -151,7 +143,7 @@ const composerHeight = ref<number>(48);
 let composerDrag: { startY: number; startH: number; pointerId: number } | null = null;
 function startComposerResize(event: PointerEvent) {
   if (event.button !== 0) return;
-  composerDrag = { startY: event.clientY, startH: composerHeight.value, pointerId: event.pointerId };
+  composerDrag = { startY: event.clientY, startH: editor.value?.offsetHeight || composerHeight.value, pointerId: event.pointerId };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 function moveComposerResize(event: PointerEvent) {
@@ -230,7 +222,7 @@ function mark(id: string) {
   emit('read', id);
 }
 function markVisible() {
-  if (document.hidden || !document.hasFocus()) return;
+  if (!props.visible || document.hidden || !document.hasFocus()) return;
   if (!chat.value) {
     if (detail.value && feedList.value?.clientHeight && unread.value.has(detail.value.id)) mark(detail.value.id);
     return;
@@ -292,11 +284,12 @@ onMounted(() => {
   else markVisible();
   document.addEventListener('visibilitychange', markVisible);
   window.addEventListener('focus', markVisible);
+  window.addEventListener('resize', markVisible);
 });
 onUnmounted(() => {
-  if (opacityTimer) clearTimeout(opacityTimer);
   document.removeEventListener('visibilitychange', markVisible);
   window.removeEventListener('focus', markVisible);
+  window.removeEventListener('resize', markVisible);
 });
 </script>
 
@@ -398,6 +391,7 @@ onUnmounted(() => {
             @pointermove="moveComposerResize"
             @pointerup="endComposerResize"
             @pointercancel="endComposerResize"
+            @lostpointercapture="endComposerResize"
           ><span></span></div>
           <div v-if="draft.reference" class="reference">
             <span>{{ draft.reference.title }}</span>
@@ -515,24 +509,23 @@ onUnmounted(() => {
   background: #ffffff; border: 2px solid var(--accent); box-shadow: 0 2px 6px var(--accent-glow);
 }
 .resize-edge, .resize-corner { position: absolute; z-index: 20; user-select: none; }
-.resize-edge.is-n { top: 0; left: 10px; right: 10px; height: 4px; cursor: ns-resize; }
-.resize-edge.is-s { bottom: 0; left: 10px; right: 14px; height: 5px; cursor: ns-resize; }
-.resize-edge.is-w { left: 0; top: 10px; bottom: 10px; width: 4px; cursor: ew-resize; }
-.resize-edge.is-e { right: 0; top: 10px; bottom: 14px; width: 4px; cursor: ew-resize; }
-.resize-corner { width: 10px; height: 10px; }
+.resize-edge.is-n, .resize-edge.is-s { left: 16px; right: 16px; height: 8px; cursor: ns-resize; }
+.resize-edge.is-n { top: 0; }
+.resize-edge.is-s { bottom: 0; right: 22px; }
+.resize-edge.is-w, .resize-edge.is-e { top: 16px; bottom: 16px; width: 8px; cursor: ew-resize; }
+.resize-edge.is-w { left: 0; }
+.resize-edge.is-e { right: 0; bottom: 22px; }
+.resize-corner { width: 16px; height: 16px; }
 .resize-corner.is-nw { top: 0; left: 0; cursor: nwse-resize; }
 .resize-corner.is-ne { top: 0; right: 0; cursor: nesw-resize; }
 .resize-corner.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
-.resize-corner.is-se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.resize-corner.is-se { bottom: 0; right: 0; width: 22px; height: 22px; cursor: nwse-resize; color: var(--muted); }
 .resize-corner.is-se::after {
   content: "";
-  position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px;
-  border-right: 1.5px solid color-mix(in srgb, var(--muted) 48%, transparent);
-  border-bottom: 1.5px solid color-mix(in srgb, var(--muted) 48%, transparent);
-  border-bottom-right-radius: 2px;
-  transition: border-color .15s ease;
+  position: absolute; right: 5px; bottom: 5px; width: 12px; height: 12px;
+  background: linear-gradient(135deg, transparent 44%, currentColor 45% 53%, transparent 54% 65%, currentColor 66% 74%, transparent 75%);
 }
-.resize-corner.is-se:hover::after { border-color: var(--accent); }
+.resize-corner.is-se:hover { color: var(--accent); }
 header, .handle, nav, button, .reference, .send-row, .tools, small { display: flex; align-items: center; gap: 6px; }
 header { user-select: none; flex: none; gap: 2px; padding: 10px 12px 0 16px; }
 .handle { flex: 1; min-width: 0; padding: 5px 12px 5px 0; font-size: 15px; gap: 9px; cursor: move; }
@@ -556,9 +549,9 @@ nav button[aria-pressed=true]::after {
 .topic-wrap { margin-left: auto; min-width: 0; max-width: 48%; display: flex; align-items: center; }
 .scroll {
   min-height: 0; flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
-  /* 4px right margin (clears 4px resize-edge.is-e!) + 6px scrollbar gutter + 4px right padding = 14px, exact match with .composer margin: 14px */
-  margin-right: 4px;
-  padding: 12px 4px 12px 14px;
+  /* Keep the scrollbar inside the resize strip. */
+  margin-right: 8px;
+  padding: 12px 2px 12px 14px;
   scrollbar-gutter: stable;
 }
 .scroll::-webkit-scrollbar { width: 6px; }
@@ -591,11 +584,14 @@ article p { margin: 4px 0 0; white-space: pre-wrap; line-height: 1.72; }
 }
 .mine p { margin: 0; }
 .composer {
-  position: relative; flex: none; margin: 8px 14px 12px; padding: 4px 10px 8px;
+  position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0;
+  margin: 8px 14px 12px; padding: 4px 10px 8px;
   border: 1px solid var(--control-border); border-radius: 12px; box-sizing: border-box;
   background: color-mix(in srgb, var(--surface) var(--panel-composer-pct, 94%), transparent);
 }
 .composer:focus-within { border-color: var(--accent); }
+.composer > :not(textarea) { flex: none; }
+.messages { flex: 1 0 56px; }
 .composer-resizer {
   display: flex; justify-content: center; align-items: center; height: 10px; margin: -2px -6px 2px;
   cursor: ns-resize; touch-action: none; user-select: none;
@@ -610,7 +606,7 @@ article p { margin: 4px 0 0; white-space: pre-wrap; line-height: 1.72; }
 .reference button { margin-left: auto; padding: 4px; }
 .smart-panel .composer textarea {
   display: block; margin: 0; padding: 3px 2px; width: 100%; color: var(--text); border: 0;
-  resize: none; font: inherit; line-height: 21px; letter-spacing: normal; outline: none;
+  flex: 0 1 auto; min-height: 27px; resize: none; font: inherit; line-height: 21px; letter-spacing: normal; outline: none;
   background: transparent !important;
 }
 .composer textarea::placeholder { font: inherit; opacity: 1; }
@@ -637,9 +633,13 @@ button.action:hover:not(:disabled) { color: var(--on-accent); background: var(--
 .back { margin-bottom: 6px; }
 .tools { flex-wrap: wrap; margin-top: 12px; }
 @media (max-height: 406px) {
-  header { padding-top: 3px; }
+  header { padding-top: 8px; }
   nav button { padding-block: 5px; }
   .composer { padding: 4px 8px; }
+  .appearance-bar { position: absolute; z-index: 5; top: 38px; left: 0; right: 0; background: var(--surface); }
+  .smart-panel > .error { max-height: 36px; padding-block: 3px; }
+  .messages { flex-basis: 46px; padding-block: 4px; }
+  .smart-panel:has(> .error) .messages { flex-basis: 20px; }
 }
 @media (max-width: 320px) {
   nav { padding: 0 10px; gap: 8px; }

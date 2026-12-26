@@ -15,6 +15,16 @@ function setup(){
   return q;
 }
 describe('桌面反馈分发',()=>{
+  it('keeps a visible bubble through appearance edits but folds it on mute or a channel change',()=>{
+    for(const patch of [{muteUntil:300}, {levels:smartPreset('quiet')}, {mutedSources:['bilibili']}]){
+      const q=setup();
+      q.update(snapshot(result),context,settings,1);
+      q.applyPreferences(context,{...settings,chatOpacity:50,panelWidth:510},2);
+      expect(q.bubble).toEqual(result);
+      q.applyPreferences(context,{...settings,...patch},3);
+      expect(q.bubble).toBeNull();
+    }
+  });
   it('does not replay history, including after changing or removing a linked message',()=>{
     const q=new Feedback();
     q.update(snapshot({...result,messageId:'share'}),context,settings,0);

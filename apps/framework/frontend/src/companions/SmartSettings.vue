@@ -50,22 +50,18 @@ const confirming = ref(false);
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
 
-const draggingChatOpacity = ref(false);
 const draftChatOpacity = ref(clampChatOpacity(props.settings.chatOpacity));
-watch(() => props.settings.chatOpacity, value => {
-  if (!draggingChatOpacity.value) draftChatOpacity.value = clampChatOpacity(value);
+watch([() => props.settings.chatOpacity, () => props.busy], ([value, busy]) => {
+  // Restore the authoritative value after a failed save, even when it didn't change.
+  if (!busy) draftChatOpacity.value = clampChatOpacity(value);
 });
 const chatFrosted = computed(() => Boolean(props.settings.chatFrosted));
 const chatOpacityPct = computed(() =>
   ((draftChatOpacity.value - CHAT_OPACITY_MIN) / (CHAT_OPACITY_MAX - CHAT_OPACITY_MIN)) * 100,
 );
-let opacityTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(() => { clock = setInterval(() => { now.value = Date.now(); }, 30_000); });
-onUnmounted(() => {
-  clearInterval(clock);
-  if (opacityTimer) clearTimeout(opacityTimer);
-});
+onUnmounted(() => clearInterval(clock));
 const muted = computed(() => props.settings.muteUntil > now.value);
 const mutedUntil = computed(() => new Date(props.settings.muteUntil).toLocaleString('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -103,21 +99,14 @@ function toggleSource(id: string) {
   change({ mutedSources: excluded.includes(id) ? excluded.filter(key => key !== id) : [...excluded, id] });
 }
 function onChatOpacityInput(event: Event) {
-  draggingChatOpacity.value = true;
-  const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
-  draftChatOpacity.value = next;
-  if (opacityTimer) return;
-  opacityTimer = setTimeout(() => {
-    opacityTimer = undefined;
-    change({ chatOpacity: draftChatOpacity.value });
-  }, 110);
+  // Saving disables the fieldset. Keep the drag local until the range commits.
+  draftChatOpacity.value = clampChatOpacity(Number((event.target as HTMLInputElement).value));
 }
 function onChatOpacityCommit(event: Event) {
-  draggingChatOpacity.value = false;
-  if (opacityTimer) { clearTimeout(opacityTimer); opacityTimer = undefined; }
-  const next = clampChatOpacity(Number((event.target as HTMLInputElement).value));
-  draftChatOpacity.value = next;
-  change({ chatOpacity: next });
+  onChatOpacityInput(event);
+  if (draftChatOpacity.value !== clampChatOpacity(props.settings.chatOpacity)) {
+    change({ chatOpacity: draftChatOpacity.value });
+  }
 }
 function toggleChatFrosted(event: Event) {
   const checked = (event.target as HTMLInputElement).checked;

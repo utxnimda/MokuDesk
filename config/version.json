@@ -34,6 +34,38 @@
   ],
   "releases": [
     {
+      "version": "1.9.3",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.7.3",
+          "type": "fixed",
+          "description": "移动或缩放独立小窗时暂时关闭原生磨砂，松手或取消后按当前设置恢复。标题栏和边角统一检查鼠标按键，忽略已松手或重复的拖动请求。"
+        }
+      ],
+      "date": "2026-12-26",
+      "summary": "改善 Windows 上桌面伙伴聊天窗移动和缩放时的卡顿。"
+    },
+    {
+      "summary": "修复桌面伙伴小窗的缩放和尺寸记忆、远程设置重复显示及手机会话复用问题。",
+      "changes": [
+        {
+          "featureId": "core.companion",
+          "version": "0.7.2",
+          "description": "修正无边框聊天窗拖动坐标和跨屏尺寸换算，扩大边角热区，收起时保存尺寸。小窗缩小时保留发送按钮，调整透明度时保留气泡。",
+          "type": "fixed"
+        },
+        {
+          "featureId": "core.workbench",
+          "version": "0.2.2",
+          "description": "消除手机远程设置重复加载，刷新时保留草稿，网关地址变化后清除旧配对码，避免端口分配冲突。手机端复用对话页，首页显示未读数量。修正 Windows 原位升级时 NTFS 沿用创建时间引发的文件身份冲突。",
+          "type": "fixed"
+        }
+      ],
+      "version": "1.9.2",
+      "date": "2026-12-26"
+    },
+    {
       "version": "1.9.1",
       "date": "2026-12-18",
       "summary": "修复手机端 RemotePackageFrame 与 module-sdk 握手片段键名对齐问题，确保虚拟伙伴等 hostApi 1 手机专用页签正常握手通信。",
