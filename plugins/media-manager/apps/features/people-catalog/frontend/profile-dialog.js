@@ -10,8 +10,9 @@
   function valueText(value) { if (value && typeof value === "object" && Object.keys(value).length === 3 && value.category && value.reality && value.subtype) return global.NimdaPeopleTaxonomy.label({ taxonomy: value }); return value == null || value === "" ? "（空）" : typeof value === "object" ? JSON.stringify(value, null, 2) : String(value); }
   function notice(message, error) { if (global.NimdaOperationCenter) global.NimdaOperationCenter.notice(message, !!error, { path: "/api/catalog-library/people-library" }); }
   function operationTitle(route, body) {
+    if (route === "people-library/browse" && body && body.rebuild_index === true) return "全量重建人物索引";
     if (route.indexOf("characters/merge/") === 0) return ({ candidates: "检查相似角色候选", preview: "预览角色合并", apply: "保存确认的角色合并" })[route.split("/").pop()] || "处理角色合并";
-    var actions = { "people-library/browse": "浏览本地人物库", "people-library/detail": "读取本地人物资料", "people-library/edit-preview": "预览人物资料修改", "people-library/edit-apply": "保存人物资料修改", "people-library/clear-preview": "预览人物资料清空", "people-library/clear-apply": "清空所选人物资料", "people-library/source-preview": "读取来源资料预览", "people-library/source-apply": "采用所选来源资料", "people-library/image-preview": "预览人物图片", "people-library/image-apply": "保存人物图片", "people-library/image-candidates": "读取 TMDB 剧照候选" };
+    var actions = { "people-library/browse": "加载人物与组织列表", "people-library/detail": "读取本地人物资料", "people-library/edit-preview": "预览人物资料修改", "people-library/edit-apply": "保存人物资料修改", "people-library/clear-preview": "预览人物资料清空", "people-library/clear-apply": "清空所选人物资料", "people-library/source-preview": "读取来源资料预览", "people-library/source-apply": "采用所选来源资料", "people-library/image-preview": "预览人物图片", "people-library/image-apply": "保存人物图片", "people-library/image-candidates": "读取 TMDB 剧照候选" };
     return (body && labels[body.provider] ? labels[body.provider] + " · " : "") + (actions[route] || "处理人物资料");
   }
   async function request(route, body) {

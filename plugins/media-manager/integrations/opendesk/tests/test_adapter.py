@@ -104,12 +104,15 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(headers[b"referrer-policy"], b"no-referrer")
 
     async def test_resource_token_is_readonly_scoped_and_removed_before_business_logic(self):
-        for path in ["/api/catalog-library/assets/abc.webp", "/api/catalog-library/people/assets/abc.jpg", "/api/operations/task-1/log/file"]:
+        page = "/api/image-manager/page/" + "a" * 64
+        for path in ["/api/catalog-library/assets/abc.webp", "/api/catalog-library/people/assets/abc.jpg",
+                     "/api/operations/task-1/log/file", page + "/thumb", page + "/original"]:
             code, _, content = await request(self.gate, path, "GET", query="download=1&__nimda_session=" + self.gate.token)
             self.assertEqual(code, 200)
             self.assertEqual(json.loads(content)["query"], "download=1")
             self.assertEqual((await request(self.gate, path, "POST", query="__nimda_session=" + self.gate.token))[0], 401)
-        self.assertEqual((await request(self.gate, "/api/read", "GET", query="__nimda_session=" + self.gate.token))[0], 401)
+        for path in ["/api/read", "/api/image-manager/reader", page + "/file", "/api/image-manager/page/bad/thumb"]:
+            self.assertEqual((await request(self.gate, path, "GET", query="__nimda_session=" + self.gate.token))[0], 401)
         self.assertEqual((await request(self.gate, "/api/catalog-library/assets/a.jpg", "GET", query="__nimda_session=wrong"))[0], 401)
         self.assertEqual((await request(self.gate, "/api/catalog-library/assets/a.jpg", "GET", query="__nimda_session=%E4%B8%AD%E6%96%87"))[0], 401)
         self.assertEqual((await request(self.gate, headers={"X-Nimda-Session": "中文"}))[0], 401)

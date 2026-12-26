@@ -194,6 +194,7 @@
         var data = await request("browse", copy(state.filters));
         if (serial !== browseSerial || epoch !== lifecycle || state.disposed) return;
         state.items = array(data.items); state.total = Number(data.total) || 0; state.facets = data.facets || {};
+        state.albumError = text(data.album_error);
         state.filters.page = Math.max(1, Number(data.page) || state.filters.page); state.loaded = true;
         state.identityMissing = Number(data.legacy_count) || 0; state.classificationRevision = data.classification_revision || "";
         state.classifications = array(state.facets.classifications);
@@ -839,6 +840,7 @@
   }
 
   var context = {}, controller = null, view = null, nav = null, ownedView = false, ownedTab = false, ui = {}, returnFocusKey = "";
+  var albumMode = null;
   function el(tag, cls, value) {
     var node = document.createElement(tag); if (cls) node.className = cls;
     if (value != null) node.textContent = text(value); return node;
@@ -877,8 +879,15 @@
   function cover(item) {
     var box = el("div", "library-cover"), url = localCover(item.cover_url || item.cover && item.cover.url);
     var placeholder = el("span", "library-cover-placeholder");
-    append(placeholder, el("span", "library-cover-initial", text(item.name || item.title || "作").trim().slice(0, 1)), el("span", "library-cover-caption", "暂无封面"));
-    if (item.domain_label || item.domain) placeholder.appendChild(el("span", "library-cover-kind", item.domain_label || item.domain));
+    if (item.album_id) {
+      placeholder.classList.add("im-paper");
+      var tone = Array.from(item.album_code || item.name).reduce(function (sum, ch) { return sum + ch.codePointAt(0); }, 0) % 4;
+      placeholder.setAttribute("data-tone", tone);
+      append(placeholder, el("span", "im-paper-code", item.album_code || "图集"), el("strong", "", item.name), el("span", "library-cover-caption", "暂无封面"));
+    } else {
+      append(placeholder, el("span", "library-cover-initial", text(item.name || item.title || "作").trim().slice(0, 1)), el("span", "library-cover-caption", "暂无封面"));
+      if (item.domain_label || item.domain) placeholder.appendChild(el("span", "library-cover-kind", item.domain_label || item.domain));
+    }
     placeholder.setAttribute("aria-hidden", "true"); box.appendChild(placeholder);
     if (url) {
       var image = el("img"); image.src = url; image.alt = titleOf(item) + "封面"; image.loading = "lazy"; image.decoding = "async"; image.width = 160; image.height = 224;
@@ -909,6 +918,10 @@
     fact("年份", item.year, 90);
     var media = item.domain_label || item.domain, releaseType = item.release_type_label || item.release_type;
     fact(releaseType ? "类型" : "媒体", releaseType || media, 30);
+    if (item.album_id) {
+      fact("番号", item.album_code, 80);
+      fact("作者", item.artist || item.publisher, 60);
+    }
     if (releaseType && media) lines.push("媒体：" + media);
     var rating = item.ratings && item.ratings.douban, score = doubanScore(rating);
     if (score != null) fact("评分", "豆瓣 " + score.toFixed(1), 100, "library-card-rating",
@@ -921,6 +934,12 @@
     return facts;
   }
   function cardResources(item) {
+    if (item.album_id) {
+      var versions = el("div", "library-card-resources");
+      versions.appendChild(badge(item.variant_count ? item.variant_count + " 个版本" : "待收集"));
+      array(item.album_formats).slice(0, 2).forEach(function (fmt) { versions.appendChild(badge(fmt)); });
+      return versions;
+    }
     var config = context.config || {}, sourceRows = array(item.press_summary || item.resources || item.press), rows = global.NimdaPressSummary.cardFormats(sourceRows, {
       formatOrder: (config.enum_options || {}).press_format, labels: config.enum_labels, groupRegistry: config.group_registry,
     });
@@ -945,7 +964,9 @@
   }
   function renderCard(item) {
     function openWork() {
-      returnFocusKey = keyOf(item); controller.openDetail(item);
+      returnFocusKey = keyOf(item);
+      if (item.album_id) return showAlbums(item.album_id);
+      return controller.openDetail(item);
     }
     var card = el("article", "library-card"), open = button(titleOf(item), openWork, false, "library-card-link");
     var coverLink = button("", openWork, false, "library-card-cover-link");
@@ -957,6 +978,7 @@
     append(info, heading, cardFacts(item), cardResources(item));
     if (item.summary) info.appendChild(el("p", "library-card-summary", item.summary));
     var tags = el("div", "library-badges"); array(item.classifications).slice(0, 3).forEach(function (tag) { tags.appendChild(badge(tag.name || tag.label)); });
+    if (item.album_id) array(item.tags).slice(0, 3).forEach(function (tag) { tags.appendChild(badge(tag)); });
     info.appendChild(tags); append(card, coverLink, info); return card;
   }
   function browseFilterKey(field, value) {
@@ -1048,15 +1070,28 @@
     if (ui.narrowBrowse) ui.narrowBrowse.addEventListener("change", restoreSidebar);
     restoreSidebar();
   }
+  function workDomains(state) {
+    var choices = [{ value: "", label: "全部" }];
+    array(state.facets.domains).forEach(function (row) {
+      var value = text(row.value == null ? row.id : row.value);
+      if (value !== "image-album") choices.push({ value: value, label: (row.label || row.name || value) + (row.count == null ? "" : " " + row.count) });
+    });
+    return choices;
+  }
   function refreshFacets(state) {
     clear(ui.domains);
-    var domains = array(state.facets.domains), all = button("全部", function () { controller.setFilters({ domain: "" }); });
-    all.setAttribute("aria-pressed", state.filters.domain ? "false" : "true"); ui.domains.appendChild(all);
-    domains.forEach(function (row) {
-      var value = text(row.value == null ? row.id : row.value);
-      var node = button((row.label || row.name || value) + (row.count == null ? "" : " " + row.count), function () { controller.setFilters({ domain: value }); });
-      node.setAttribute("aria-pressed", state.filters.domain === value ? "true" : "false"); ui.domains.appendChild(node);
+    workDomains(state).forEach(function (row) {
+      var node = button(row.label, function () { return controller.setFilters({ domain: row.value }); });
+      node.setAttribute("aria-pressed", state.filters.domain === row.value ? "true" : "false"); ui.domains.appendChild(node);
     });
+    if (context.albumFeature) {
+      var albums = array(state.facets.domains).find(function (row) { return row.value === "image-album"; });
+      var albumButton = button("图集" + (albums ? " " + albums.count : ""), function () { return showAlbums(""); }, state.busy);
+      albumButton.setAttribute("aria-pressed", "false");
+      ui.domains.appendChild(albumButton);
+    }
+    ui.albumWarning.hidden = !state.albumError;
+    ui.albumWarning.textContent = state.albumError ? "图集暂时无法载入，以下仅展示其他作品。" + state.albumError : "";
     clear(ui.year); option(ui.year, "", "所有年份"); array(state.facets.years).forEach(function (row) { var value = typeof row === "object" ? row.value || row.year : row; option(ui.year, value, value); }); ui.year.value = state.filters.year;
     clear(ui.series); option(ui.series, "", "所有系列"); array(state.facets.classifications).filter(function (row) { return (row.type || row.kind) === "series"; }).forEach(function (row) { option(ui.series, row.id, (row.name || row.label) + (row.count == null ? "" : " · " + row.count)); }); ui.series.value = state.filters.classification_id;
     markActiveFilter(ui.search, state.filters.query);
@@ -1633,7 +1668,8 @@
     var shell = document.querySelector(".app-shell") || document.body, tabs = document.querySelector(".app-tabs");
     nav = document.getElementById("tab-catalog-library");
     if (!nav && tabs) { nav = el("button", "app-tab", "作品库"); nav.id = "tab-catalog-library"; nav.type = "button"; nav.setAttribute("role", "tab"); tabs.appendChild(nav); ownedTab = true; }
-    view = document.getElementById("catalog-library-view");
+    // Only clear the imperative work view. The sibling album view belongs to Vue.
+    view = context.libraryContent || document.getElementById("catalog-library-view");
     if (!view) { view = el("main", "catalog-library-view"); view.id = "catalog-library-view"; view.hidden = true; shell.appendChild(view); ownedView = true; }
     view.classList.add("catalog-library-view"); clear(view);
     controller = createController({ request: function (url, options) { return (context.fetchJson || global.NimdaCommon.fetchJson)(url, options); },
@@ -1655,6 +1691,7 @@
     });
     append(actions, ui.maintenance, ui.displaySettings, ui.refresh, ui.add); append(header, title, actions); ui.browse.appendChild(header);
     ui.domains = el("nav", "library-domain-nav"); ui.domains.setAttribute("aria-label", "作品品类"); ui.browse.appendChild(ui.domains);
+    ui.albumWarning = el("p", "status err"); ui.albumWarning.setAttribute("role", "alert"); ui.albumWarning.hidden = true; ui.browse.appendChild(ui.albumWarning);
     var columns = el("div", "library-browse-layout"), mainColumn = el("div", "library-browse-main"), sidebar = el("aside", "library-browse-sidebar");
     ui.columns = columns; sidebar.setAttribute("aria-label", "筛选作品"); append(columns, mainColumn, sidebar);
     var filters = el("form", "library-filters"), searchControl = el("div", "library-search-control"); filters.appendChild(searchControl);
@@ -1706,7 +1743,59 @@
   function disposePeoplePanel() {
     if (global.NimdaPeoplePanel && global.NimdaPeoplePanel.dispose) global.NimdaPeoplePanel.dispose();
   }
+  function deactivateWorks() {
+    disposeChapterPlayer(); disposePeoplePanel(); disposeCardLayout();
+    if (global.NimdaPersonProfile) global.NimdaPersonProfile.close();
+    if (ui.clearDialog) ui.clearDialog.closePanel();
+    if (ui.roleDialog) ui.roleDialog.closePanel();
+    if (global.NimdaLibraryDisplaySettings) global.NimdaLibraryDisplaySettings.close();
+    if (global.NimdaBatchResourceDialog) global.NimdaBatchResourceDialog.dispose();
+    if (controller) controller.deactivate();
+  }
+  function albumContext() {
+    return Object.assign({}, context, {
+      workDomains: workDomains(controller.state), openAlbumId: albumMode.id,
+      selectWorkDomain: function (value) { return returnToWorks(value); },
+      backToWorks: function () { return returnToWorks(); }
+    });
+  }
+  function showAlbums(id) {
+    if (!context.albumFeature || !controller || !controller.state.active || controller.state.busy || albumMode) return;
+    albumMode = { id: id, scroll: global.scrollY || 0 };
+    deactivateWorks();
+    view.hidden = true;
+    if (global.scrollTo) global.scrollTo(0, 0);
+    return context.albumFeature.activate(albumContext());
+  }
+  function leaveAlbums() {
+    if (!albumMode) return;
+    context.albumFeature.deactivate();
+    albumMode = null;
+    view.hidden = false;
+    var read = global.NimdaCommon.readPreference;
+    if (read) {
+      controller.state.mode = read("nimda.catalog-library.view") === "list" ? "list" : "cards";
+      ui.cardSize = global.NimdaLibraryCardLayout.normalizeSize(read("nimda.catalog-library.card-size"));
+      restoreSidebar();
+    }
+  }
+  async function returnToWorks(domain) {
+    if (!albumMode || !controller) return;
+    var previous = albumMode, owner = controller;
+    leaveAlbums();
+    // Apply the choice while inactive, then request a single, current page.
+    if (domain !== undefined) controller.setFilters({ domain: domain });
+    await owner.activate();
+    if (owner !== controller || !owner.state.active || albumMode || owner.state.detailSelector) return;
+    if (domain === undefined && previous.id) {
+      var card = ui.cardButtons && ui.cardButtons[returnFocusKey];
+      if (card && card.focus) card.focus({ preventScroll: true });
+      if (global.scrollTo) global.scrollTo(0, previous.scroll);
+    } else if (global.scrollTo) global.scrollTo(0, 0);
+  }
   function dispose() {
+    if (context.albumFeature) context.albumFeature.dispose();
+    albumMode = null;
     if (ui.narrowBrowse) ui.narrowBrowse.removeEventListener("change", restoreSidebar);
     document.removeEventListener("nimda-people-changed", peopleChanged);
     if (global.NimdaPersonProfile) global.NimdaPersonProfile.close();
@@ -1719,12 +1808,31 @@
     disposeCardLayout();
     if (controller) controller.dispose(); controller = null; document.removeEventListener("keydown", keydown);
     if (ownedView && view) view.remove(); else if (view) clear(view);
-    if (ownedTab && nav) nav.remove(); view = nav = null; ui = {}; ownedView = ownedTab = false;
+    if (ownedTab && nav) nav.remove(); view = nav = null; ui = {}; context = {}; ownedView = ownedTab = false;
   }
   global.NimdaCatalogLibrary = { createController: createController, localCover: localCover, selector: selector, dateLabel: dateLabel, fieldLabel: fieldLabel, episodeRange: episodeRange, sourceLink: sourceLink, doubanSearchUrl: doubanSearchUrl,
-    openWork: function (ref) { if (!controller || !nav) return; nav.click(); return controller.openDetail({ ref: ref }, true); } };
+    openWork: function (ref) {
+      if (!controller || !nav) return;
+      leaveAlbums();
+      nav.click();
+      if (!controller.state.active) controller.activate();
+      return controller.openDetail({ ref: ref }, true);
+    } };
   global.NimdaCommon.ensureFeatureRegistry(global).register({ id: "catalog-library", label: "作品库", tabId: "tab-catalog-library", viewId: "catalog-library-view", order: 5,
-    init: mount, activate: function (nextContext) { mount(nextContext); context = nextContext || context; controller.activate(); },
-    deactivate: function () { disposeChapterPlayer(); disposePeoplePanel(); disposeCardLayout(); if (global.NimdaPersonProfile) global.NimdaPersonProfile.close(); if (ui.clearDialog) ui.clearDialog.closePanel(); if (ui.roleDialog) ui.roleDialog.closePanel(); if (global.NimdaLibraryDisplaySettings) global.NimdaLibraryDisplaySettings.close(); if (global.NimdaBatchResourceDialog) global.NimdaBatchResourceDialog.dispose(); if (controller) controller.deactivate(); },
-    refreshAfterConfig: function (nextContext) { context = nextContext || context; if (controller && controller.state.active) controller.browse(); }, dispose: dispose });
+    init: mount,
+    activate: function (nextContext) {
+      mount(nextContext);
+      if (albumMode) return context.albumFeature.activate(albumContext());
+      return controller.activate();
+    },
+    deactivate: function () {
+      if (albumMode) context.albumFeature.deactivate();
+      else deactivateWorks();
+    },
+    refreshAfterConfig: function (nextContext) {
+      context = nextContext || context;
+      if (albumMode) return context.albumFeature.refreshAfterConfig(albumContext());
+      if (controller && controller.state.active) return controller.browse();
+    },
+    dispose: dispose });
 })(window);

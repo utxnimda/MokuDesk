@@ -12,7 +12,10 @@ from urllib.parse import parse_qsl, urlencode
 
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-RESOURCE = re.compile(r"^/api/(?:catalog-library/(?:people/)?assets/[^/]+|operations/[^/]+/log/file)$")
+RESOURCE = re.compile(
+    r"^/api/(?:catalog-library/(?:people/)?assets/[^/]+|operations/[^/]+/log/file"
+    r"|image-manager/page/[0-9a-f]{64}/(?:thumb|original))$"
+)
 PREFERENCE = re.compile(r"^(?:nimda\.|jp-tv-browse-)[A-Za-z0-9_.-]{1,120}$")
 APPEARANCE_KEYS = ("jp-tv-browse-appearance-mode", "jp-tv-browse-theme", "jp-tv-browse-font")
 BOOTSTRAP_PATH = Path(__file__).with_name("bootstrap.js")

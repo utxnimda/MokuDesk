@@ -205,7 +205,7 @@ def _get_config_api(query: dict[str, str]) -> JSONResponse:
                 "catalog_yaml_relpaths": cat_rels,
                 "history_root": hist_root_s,
             },
-            "link_index": collection_link_index_config_json(),
+            "link_index": collection_link_index_config_json(quick=True),
             "default_load": {
                 "enabled": st.default_load_enabled(),
                 "resolved_path": st.resolved_default_readable or "",
@@ -484,7 +484,7 @@ def _get_collection_detail_library_status_api(query: dict[str, str]) -> JSONResp
         return error_response(f"读取数据链路失败：{exc}", status_code=500)
 
 
-@query_endpoint
+@query_endpoint(read_queue="inspection")
 def _get_collection_detail_link_index_api(query: dict[str, str]) -> JSONResponse:
     try:
         st, _cfg_used = get_resolved_browse_settings()
@@ -493,6 +493,8 @@ def _get_collection_detail_link_index_api(query: dict[str, str]) -> JSONResponse
     try:
         refresh_links = str(query.get("refresh_links") or "").lower() in {"1", "true", "yes"}
         lite = str(query.get("lite") or "").lower() in {"1", "true", "yes"}
+        if lite and not refresh_links and query.get("quick") == "1":
+            return JSONResponse(collection_link_index_payload(st, refresh_links=False, lite=True, quick=True))
         return JSONResponse(collection_link_index_payload(st, refresh_links=refresh_links, lite=lite))
     except ValueError as e:
         return error_response(str(e), status_code=400)

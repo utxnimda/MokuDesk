@@ -294,8 +294,12 @@ def browse(body=None, *, settings=None, people_root=None, data_root=None):
     # Browse filters are not provider mutations: an empty provider means all
     # sources, and existing custom provider names must remain searchable.
     body = {} if body is None else body
-    if not isinstance(body, dict) or set(body) - {"query", "type", "kind", "category", "reality", "subtype", "provider", "page", "page_size"}:
-        raise ValueError("人员库查询必须为仅包含有效筛选和分页参数的对象")
+    if not isinstance(body, dict) or set(body) - {"query", "type", "kind", "category", "reality", "subtype",
+                                                "provider", "page", "page_size", "rebuild_index"}:
+        raise ValueError("人员库查询仅支持筛选、分页和重建索引参数")
+    rebuild = body.get("rebuild_index", False)
+    if type(rebuild) is not bool:
+        raise ValueError("重建人物索引参数 rebuild_index 必须为布尔值")
     query = providers._text(body.get("query", ""), 1000)
     kind, subtype, provider = body.get("type", ""), body.get("kind", ""), body.get("provider", "")
     if not isinstance(kind, str) or kind not in {"", "person", "character"} or not isinstance(subtype, str) or len(subtype) > 100:
@@ -312,7 +316,7 @@ def browse(body=None, *, settings=None, people_root=None, data_root=None):
     if type(page) is not int or not 1 <= page <= MAX_PEOPLE or type(page_size) is not int or not 1 <= page_size <= 100:
         raise ValueError("人员库分页参数无效")
     repository = PeopleRepository(people_root)
-    if inventory.large(repository):
+    if rebuild or inventory.large(repository):
         return _browse_index(repository, {**body, "query": query}, page, page_size)
     all_rows = _inventory(repository)
     projected = {row["id"]: taxonomy.project(row) for row in all_rows}
@@ -341,8 +345,11 @@ def browse(body=None, *, settings=None, people_root=None, data_root=None):
 
 def _browse_index(repository, body, page, page_size):
     from collections import Counter
-    report_progress("正在校验人员库当前文件内容")
-    records = inventory.capture(repository, browsing=True, progress=lambda n: report_progress(f"人员库索引已核对 {n} 项"))
+    rebuild = body.get("rebuild_index", False)
+    report_progress("正在全量重建人物索引，重新读取全部资料" if rebuild else "正在检查人物索引和本地资料变更")
+    records = inventory.capture(repository, browsing=True, rebuild=rebuild, progress=lambda n:
+        report_progress(f"人物索引已处理 {n} 项", completed=n, unit="项"))
+    stats = records.index_stats
     categories, realities, types, providers_used = Counter(), Counter(), Counter(), set()
     matches = []
     filters = [(key, body[key]) for key in ("type", "kind", "category", "reality", "subtype") if body.get(key)]
@@ -362,8 +369,12 @@ def _browse_index(repository, body, page, page_size):
     matches.sort()
     start = (page - 1) * page_size
     items = [_projection(records[key], card=True) for _, key in matches[start:start + page_size]]
-    report_progress(f"人员库扫描完成：{sum(types.values())} 个有效人物与角色")
+    mode = {"memory": "复用内存索引", "incremental": "增量更新索引", "full": "全量重建索引"}[stats["mode"]]
+    report_progress(f"{mode}，共 {stats['total']} 项，复用 {stats['reused']} 项，"
+                    f"重读 {stats['updated']} 项，移除 {stats['removed']} 项",
+                    completed=stats["total"], total=stats["total"], unit="项", detail=stats.get("warning", ""))
     return {"ok": True, "items": items, "total": len(matches), "page": page, "page_size": page_size,
+        "index_stats": stats, **({"warnings": [stats["warning"]]} if stats.get("warning") else {}),
         "taxonomy_options": taxonomy.options(),
         "facets": {"categories": [{"value": k, "label": v, "count": categories[k]} for k, v in taxonomy.CATEGORIES.items()],
                    "realities": [{"value": k, "label": v, "count": realities[k]} for k, v in taxonomy.REALITIES.items()],

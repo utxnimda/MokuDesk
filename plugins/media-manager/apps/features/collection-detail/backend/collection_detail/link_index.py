@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 
 import hashlib
 import json
@@ -79,6 +80,7 @@ _DEFAULT_LEGACY_MEDIA_ROOT = "data/media"
 _DEFAULT_SHORTCUT_ROOT = "data/shortcuts"
 _SHORTCUT_SCAN_CACHE: dict[str, Any] = {"signature": None, "leaves": []}
 _FEATURE_CONFIG_CACHE: dict[str, Any] = {"signature": None, "data": None}
+_CACHE_LOCK = threading.RLock()
 _RESOURCE_SCAN_CACHE_FILENAME = "resource-library-scan-cache.yaml"
 _RESOURCE_SCAN_LEGACY_JSON_FILENAME = "resource-library-scan-cache.json"
 _RESOURCE_SCAN_NODE_DIRNAME = "resource-library-scan-cache"
@@ -144,8 +146,8 @@ def _shortcut_date_range_label(begin_date: str, end_date: str) -> str:
 
 
 def _invalidate_feature_config_cache() -> None:
-    _FEATURE_CONFIG_CACHE["signature"] = None
-    _FEATURE_CONFIG_CACHE["data"] = None
+    with _CACHE_LOCK:
+        _FEATURE_CONFIG_CACHE.update(signature=None, data=None)
 
 
 def _feature_config() -> dict[str, Any]:
@@ -156,14 +158,14 @@ def _feature_config() -> dict[str, Any]:
         _invalidate_feature_config_cache()
         return {}
     signature = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size))
-    if _FEATURE_CONFIG_CACHE.get("signature") == signature:
-        cached = _FEATURE_CONFIG_CACHE.get("data")
-        return cast(dict[str, Any], cached) if isinstance(cached, dict) else {}
-    raw = load_yaml(p)
-    data = raw if isinstance(raw, dict) else {}
-    _FEATURE_CONFIG_CACHE["signature"] = signature
-    _FEATURE_CONFIG_CACHE["data"] = data
-    return data
+    with _CACHE_LOCK:
+        if _FEATURE_CONFIG_CACHE.get("signature") == signature:
+            cached = _FEATURE_CONFIG_CACHE.get("data")
+            return cast(dict[str, Any], cached) if isinstance(cached, dict) else {}
+        raw = load_yaml(p)
+        data = raw if isinstance(raw, dict) else {}
+        _FEATURE_CONFIG_CACHE.update(signature=signature, data=data)
+        return data
 
 
 def _paths_config() -> dict[str, Any]:
@@ -362,14 +364,14 @@ def _resource_scan_max_depth() -> int:
     return 1
 
 
-def collection_link_index_config_json() -> dict[str, Any]:
-    roots = resource_roots()
-    shortcut_profiles = _shortcut_root_profiles()
+def collection_link_index_config_json(*, quick: bool = False) -> dict[str, Any]:
+    roots = resource_roots(resolve_links=False) if quick else resource_roots()
+    shortcut_profiles = _shortcut_root_profiles(resolve_links=False) if quick else _shortcut_root_profiles()
     return {
         "resource_roots": [str(p) for p in roots],
-        "resource_excludes": {str(p): resource_excludes_for_root(p) for p in roots},
-        "shortcut_root": str(shortcut_root()),
-        "shortcut_roots": [str(p) for p in shortcut_roots()],
+        "resource_excludes": {str(p): resource_excludes_for_root(p, resolve_links=not quick) for p in roots},
+        "shortcut_root": str(shortcut_root(resolve_links=False) if quick else shortcut_root()),
+        "shortcut_roots": [str(p) for p in (shortcut_roots(resolve_links=False) if quick else shortcut_roots())],
         "shortcut_root_profiles": [
             {"root": str(item["root"]), "match": dict(cast(dict[str, str], item["match"]))}
             for item in shortcut_profiles
@@ -1451,7 +1453,8 @@ def _index_entry_key(work: dict[str, Any], press: dict[str, Any]) -> str:
     return hashlib.sha1(json.dumps(raw, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _index_relpath_for(work: dict[str, Any], press: dict[str, Any]) -> tuple[str, list[str]]:
+def _index_relpath_for(work: dict[str, Any], press: dict[str, Any], *,
+                       layout: tuple[tuple[str, ...], str] | None = None) -> tuple[str, list[str]]:
     ctx = _plan_context(work, press)
     begin_date = _compact_shortcut_date(ctx.get("begin_date"))
     end_date = _compact_shortcut_date(ctx.get("end_date"))
@@ -1459,8 +1462,9 @@ def _index_relpath_for(work: dict[str, Any], press: dict[str, Any]) -> tuple[str
         ctx["begin_date"] = begin_date
         ctx["end_date"] = end_date
         ctx["date_range_label"] = _shortcut_date_range_label(begin_date, end_date)
-    parts = [_template_text(level, ctx) for level in _layout_levels()]
-    filename = _template_text(_shortcut_name_template(), ctx)
+    levels, template = layout or (_layout_levels(), _shortcut_name_template())
+    parts = [_template_text(level, ctx) for level in levels]
+    filename = _template_text(template, ctx)
     if not filename.lower().endswith(".lnk"):
         filename += ".lnk"
     parts.append(filename)
@@ -1833,6 +1837,41 @@ def _save_index_entries(entries: list[dict[str, Any]], *, catalog_root: str) -> 
     return payload
 
 
+def _directory_entries(works: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project catalog bindings for display only. Do not touch any media volume."""
+    profiles = _shortcut_root_profiles(resolve_links=False)
+    fallback = shortcut_root(resolve_links=False)
+    media = _legacy_media_root(resolve_links=False)
+    layout = (_layout_levels(), _shortcut_name_template())
+    entries = []
+    for work in works:
+        root = next((p["root"] for p in profiles if all(
+            _str_or_blank(work.get(k)) == v for k, v in p["match"].items())), fallback)
+        for press in work.get("press") or []:
+            if not isinstance(press, dict):
+                continue
+            relpath, parts = _index_relpath_for(work, press, layout=layout)
+            work_path = normalize_copied_path(work.get("path"))
+            press_path = normalize_copied_path(press.get(TV_JP_PRESS_PATH_KEY))
+            target, error = "", ""
+            if work_path and press_path:
+                try:
+                    target = str(resolve_catalog_directory(media, work_path, press_path, resolve_links=False))
+                except (OSError, ValueError) as exc:
+                    error = str(exc)
+            entries.append({
+                **{k: work.get(k) for k in ("work_key", "yaml_source_rel", "index_in_file", "name", "year")},
+                **{k: press.get(k) for k in ("press_key", "press_format", "press_group")},
+                "entry_key": _index_entry_key(work, press), "press_label": press.get("label") or "",
+                "source": "index_db", "work_path": work_path, "press_path": press_path,
+                "target_path": target, "target_checked": False, "error": error,
+                "status": "invalid_path" if error else "target_unchecked" if target else "missing_catalog_binding",
+                "shortcut_path": str(root / relpath), "shortcut_root": str(root),
+                "shortcut_parts": parts, "shortcut_relpath": relpath,
+            })
+    return entries
+
+
 def _index_db_items_for_payload(works: list[dict[str, Any]], *, catalog_root: str = "") -> tuple[list[dict[str, Any]], bool]:
     # This file is a derived index only; current catalog records define the plan.
     return _index_entries_from_works(works, use_resource_index=False), _link_index_db_path().is_file()
@@ -1860,7 +1899,7 @@ def _join_observed_shortcuts(
         item.update(shortcut_exists=False, db_linked=False, link_exists=False,
                     shortcut_target_path="", shortcut_target_exists=False,
                     matched_shortcut_path="", matched_shortcut_relpath="")
-        if not _str_or_blank(item.get("target_path")):
+        if item.get("target_checked") is not False and not _str_or_blank(item.get("target_path")):
             item["status"] = "missing_catalog_binding"
         if actual is not None:
             consumed.add(key)
@@ -1877,6 +1916,9 @@ def _join_observed_shortcuts(
                 matched_shortcut_relpath=_str_or_blank(actual.get("shortcut_relpath")),
                 target_resolved=resolved, target_error=_str_or_blank(actual.get("target_error")),
             )
+            if item.get("target_checked") is False:
+                display.append(item)
+                continue
             if not _str_or_blank(item.get("target_path")):
                 item["status"] = "missing_catalog_binding"
             elif not resolved:
@@ -1887,6 +1929,8 @@ def _join_observed_shortcuts(
     remaining = [dict(item) for item in leaves
                  if _shortcut_path_identity(item.get("shortcut_path") or item.get("path")) not in consumed]
     return display, remaining
+
+
 def _settings_catalog_root_key(settings: JpTvBrowseSettings) -> str:
     if settings.filesystem_root is None:
         return ""
@@ -1908,19 +1952,10 @@ def _planned_relpath_keys(plan: list[dict[str, Any]]) -> set[str]:
     }
 
 
-def _planned_target_keys(plan: list[dict[str, Any]]) -> set[str]:
-    return {
-        key
-        for key in (_path_compare_key(item.get("target_path")) for item in plan)
-        if key
-    }
-
-
 def _disk_leaf_is_unmapped(
     item: dict[str, Any],
     *,
     planned_relpaths: set[str],
-    planned_targets: set[str],
 ) -> bool:
     shortcut_key = _path_compare_key(item.get("shortcut_path") or item.get("path"))
     if shortcut_key and shortcut_key in planned_relpaths:
@@ -2131,7 +2166,7 @@ def _refresh_shortcut_target_facts(leaves: list[dict[str, Any]]) -> list[dict[st
 
 
 def _scan_shortcut_leaves(
-    *, refresh_targets: bool = False, publish_cache: bool = True
+    *, refresh_targets: bool = False, publish_cache: bool = True, names_only: bool = False,
 ) -> list[dict[str, Any]]:
     max_dirs = _scan_max_dirs()
     max_depth = max(_scan_max_depth(), len(_layout_levels()) + 2)
@@ -2199,17 +2234,26 @@ def _scan_shortcut_leaves(
                             "shortcut_exists": True,
                         }
                     )
+    if names_only:
+        # A directory listing has no verified targets and must never seed a verification cache.
+        return leaves
     signature = ("|".join(scanned_roots), tuple(sorted(signature_parts)))
-    if not refresh_targets and _SHORTCUT_SCAN_CACHE.get("signature") == signature:
-        return _refresh_shortcut_target_facts(cast(list[dict[str, Any]], _SHORTCUT_SCAN_CACHE.get("leaves") or []))
+    with _CACHE_LOCK:
+        prior = _SHORTCUT_SCAN_CACHE.get("leaves") if _SHORTCUT_SCAN_CACHE.get("signature") == signature else None
+    if not refresh_targets and prior is not None:
+        return _refresh_shortcut_target_facts(prior)
     if publish_cache and not refresh_targets:
         cached_leaves = _load_shortcut_scan_cache(signature)
         if cached_leaves is not None:
-            _SHORTCUT_SCAN_CACHE["signature"] = signature
-            _SHORTCUT_SCAN_CACHE["leaves"] = _copy_shortcut_leaves(cached_leaves)
+            with _CACHE_LOCK:
+                _SHORTCUT_SCAN_CACHE.update(signature=signature, leaves=_copy_shortcut_leaves(cached_leaves))
             return _refresh_shortcut_target_facts(cached_leaves)
-    report_progress("解析快捷方式实际目标", completed=0, total=len(shortcut_paths), unit="快捷方式")
-    target_infos = _windows_shortcut_targets(shortcut_paths)
+    # Limit each Windows Shell call independently. One large library can
+    # otherwise exceed the subprocess timeout without a single progress tick.
+    target_infos = {}
+    for start in range(0, len(shortcut_paths), 512):
+        report_progress("解析快捷方式实际目标", completed=start, total=len(shortcut_paths), unit="快捷方式")
+        target_infos.update(_windows_shortcut_targets(shortcut_paths[start:start + 512]))
     report_progress("快捷方式目标解析完成", completed=len(shortcut_paths), total=len(shortcut_paths), unit="快捷方式")
     for item in leaves:
         shortcut_s = str(item.get("shortcut_path") or "")
@@ -2220,8 +2264,8 @@ def _scan_shortcut_leaves(
         item["target_resolved"] = bool(info.get("target_resolved", bool(target_s)))
         item["target_error"] = str(info.get("error") or "")
     leaves = _refresh_shortcut_target_facts(leaves)
-    _SHORTCUT_SCAN_CACHE["signature"] = signature
-    _SHORTCUT_SCAN_CACHE["leaves"] = _copy_shortcut_leaves(leaves)
+    with _CACHE_LOCK:
+        _SHORTCUT_SCAN_CACHE.update(signature=signature, leaves=_copy_shortcut_leaves(leaves))
     if publish_cache:
         try:
             _save_shortcut_scan_cache(signature, leaves)
@@ -2268,10 +2312,12 @@ def _build_tree(
     plan: list[dict[str, Any]],
     disk_leaves: list[dict[str, Any]] | None = None,
     disk_matches: dict[str, dict[str, Any]] | None = None,
+    *,
+    quick: bool = False,
 ) -> dict[str, Any]:
-    configured_roots = shortcut_roots()
+    configured_roots = shortcut_roots(resolve_links=False) if quick else shortcut_roots()
     multi_root = len(configured_roots) > 1
-    default_root = shortcut_root()
+    default_root = shortcut_root(resolve_links=False) if quick else shortcut_root()
     root: dict[str, Any] = {
         "type": "root",
         "name": "快捷方式索引" if multi_root else (default_root.name or str(default_root)),
@@ -2283,10 +2329,12 @@ def _build_tree(
     root_nodes: dict[str, dict[str, Any]] = {}
 
     def tree_root_for(raw_root: Any) -> tuple[Path, dict[str, Any]]:
-        sr = Path(_str_or_blank(raw_root) or str(default_root)).expanduser().resolve()
+        sr = Path(_str_or_blank(raw_root) or str(default_root)).expanduser()
+        if not quick:
+            sr = sr.resolve()
         if not multi_root:
             return sr, root
-        key = _path_compare_key(sr)
+        key = _shortcut_path_identity(str(sr)) if quick else _path_compare_key(sr)
         node = root_nodes.get(key)
         if node is None:
             node = {
@@ -2301,8 +2349,8 @@ def _build_tree(
             root["children"].append(node)
         return sr, node
 
-    planned_relpaths = _planned_relpath_keys(plan)
-    planned_targets = _planned_target_keys(plan)
+    # Quick callers supply only the unmatched leaves from the exact-path join.
+    planned_relpaths = set() if quick else _planned_relpath_keys(plan)
     for item in plan:
         parts = item.get("shortcut_parts")
         if not isinstance(parts, list) or not parts:
@@ -2325,7 +2373,7 @@ def _build_tree(
         for part in [str(x) for x in parts[:-1]]:
             rel_parts.append(part)
             rel = "/".join(rel_parts)
-            folder = _folder_child(cur, part, rel, str((sr / rel).resolve()))
+            folder = _folder_child(cur, part, rel, str(sr / rel if quick else (sr / rel).resolve()))
             _append_assoc(folder, assoc)
             cur = folder
         link_name = str(parts[-1])
@@ -2360,6 +2408,14 @@ def _build_tree(
             "associated": [assoc],
             "children": [],
         }
+        if quick:
+            link_node["target_checked"] = False
+            for key in ("target_exists", "shortcut_target_exists", "link_exists", "db_linked"):
+                link_node.pop(key)
+            if not link_node["shortcut_exists"]:
+                link_node["warnings"] = ["索引链接尚未生成"]
+            cur.setdefault("children", []).append(link_node)
+            continue
         if isinstance(item.get("target_fix"), dict):
             link_node["target_fix"] = dict(cast(dict[str, Any], item["target_fix"]))
         if not link_node["shortcut_exists"]:
@@ -2377,11 +2433,7 @@ def _build_tree(
         cur.setdefault("children", []).append(link_node)
     for item in disk_leaves or []:
         rel_l = str(item.get("shortcut_relpath") or "").lower()
-        if not rel_l or not _disk_leaf_is_unmapped(
-            item,
-            planned_relpaths=planned_relpaths,
-            planned_targets=planned_targets,
-        ):
+        if not rel_l or (not quick and not _disk_leaf_is_unmapped(item, planned_relpaths=planned_relpaths)):
             continue
         parts = item.get("shortcut_parts")
         if not isinstance(parts, list) or not parts:
@@ -2391,7 +2443,7 @@ def _build_tree(
         for part in [str(x) for x in parts[:-1]]:
             rel_parts.append(part)
             rel = "/".join(rel_parts)
-            cur = _folder_child(cur, part, rel, str((sr / rel).resolve()))
+            cur = _folder_child(cur, part, rel, str(sr / rel if quick else (sr / rel).resolve()))
         rel = str(item.get("shortcut_relpath") or "")
         match = (disk_matches or {}).get(_shortcut_path_identity(item.get("shortcut_path"))) or {}
         candidates_raw = match.get("candidates") if isinstance(match, dict) else None
@@ -2426,6 +2478,11 @@ def _build_tree(
             }
         )
         disk_node = cur.setdefault("children", [])[-1]
+        if quick:
+            disk_node["target_checked"] = False
+            for key in ("target_exists", "shortcut_target_exists", "link_exists", "db_linked"):
+                disk_node.pop(key, None)
+            continue
         if not disk_node.get("target_resolved"):
             disk_node.setdefault("warnings", []).append("实际快捷方式目标未确认")
         elif not disk_node.get("target_exists"):
@@ -2457,6 +2514,7 @@ def _slim_tree_for_index_browser(node: dict[str, Any]) -> dict[str, Any]:
     if node_type == "link":
         for key in (
             "status",
+            "target_checked",
             "source",
             "shortcut_path",
             "target_path",
@@ -2940,13 +2998,18 @@ def _payload_from_works(
     lite: bool = False,
     catalog_root: str = "",
     plan_override: list[dict[str, Any]] | None = None,
+    quick: bool = False,
 ) -> dict[str, Any]:
-    if plan_override is not None:
+    if quick:
+        plan = _directory_entries(works)
+        index_db_exists = _link_index_db_path().is_file()
+    elif plan_override is not None:
         plan = plan_override
         index_db_exists = True
     else:
         plan, index_db_exists = _index_db_items_for_payload(works, catalog_root=catalog_root)
-    leaves = _scan_shortcut_leaves(refresh_targets=refresh_links, publish_cache=False)
+    leaves = (_scan_shortcut_leaves(names_only=True, publish_cache=False) if quick else
+              _scan_shortcut_leaves(refresh_targets=refresh_links, publish_cache=False))
     plan, unmapped = _join_observed_shortcuts(plan, leaves)
     # Keep diagnostics outside the tree as well: lite responses must retain the
     # complete list, even when branches are collapsed or the UI is paginated.
@@ -2974,10 +3037,10 @@ def _payload_from_works(
                         total=len(leaves), unit="快捷方式", detail=detail)
     plan_summary = _plan_summary(plan)
     plan_summary["unmapped_on_disk"] = len(unmapped)
-    tree = _build_tree(plan, unmapped, {})
+    tree = _build_tree(plan, unmapped, {}, quick=quick)
     payload: dict[str, Any] = {
         "ok": True,
-        "config": collection_link_index_config_json(),
+        "config": collection_link_index_config_json(quick=True) if quick else collection_link_index_config_json(),
         "plan_summary": plan_summary,
         "mapping_summary": _mapping_summary(works),
         "disk_summary": {
@@ -2991,6 +3054,12 @@ def _payload_from_works(
         "unmapped_shortcuts": unmapped_shortcuts,
         "issues": _index_plan_issues(plan),
     }
+    if quick:
+        payload["quick"] = True
+        plan_summary["target_unchecked"] = sum(item["status"] == "target_unchecked" for item in plan)
+        for shortcut in unmapped_shortcuts:
+            shortcut["target_checked"] = False
+            shortcut.pop("target_exists", None)
     if lite:
         return payload
     payload.update(
@@ -3004,21 +3073,36 @@ def _payload_from_works(
 
 
 
+def _browse_revision(settings: JpTvBrowseSettings) -> dict[Path, bytes]:
+    """Detect concurrent edits to catalog inputs while a separate reader is running."""
+    config = feature_config_path("collection-detail")
+    sources = CatalogRepository(settings).catalog_paths()
+    if config.is_file():
+        sources.append(config)
+    return {p: hashlib.sha256(p.read_bytes()).digest() for p in sources}
+
+
 def collection_link_index_payload(
     settings: JpTvBrowseSettings,
     *,
     refresh_links: bool = False,
     lite: bool = False,
+    quick: bool = False,
 ) -> dict[str, Any]:
     # Tree caches are derived: always join current DB records and current disk
     # observations. YAML parsing and shortcut-target parsing retain their own
     # versioned caches; neither may replace the work catalog as the authority.
-    return _payload_from_works(
+    revision = _browse_revision(settings)
+    payload = _payload_from_works(
         CatalogRepository(settings).load_works(),
         refresh_links=refresh_links,
         lite=lite,
         catalog_root=_settings_catalog_root_key(settings),
+        quick=quick and lite and not refresh_links,
     )
+    if _browse_revision(settings) != revision:
+        raise ValueError("作品或索引配置在读取期间已有变化，请刷新目录")
+    return payload
 
 
 def preview_link_index_from_ui_body(body: dict[str, Any], *, settings: JpTvBrowseSettings) -> dict[str, Any]:

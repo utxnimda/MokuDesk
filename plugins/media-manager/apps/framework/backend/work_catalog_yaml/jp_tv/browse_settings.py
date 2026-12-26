@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -16,7 +18,8 @@ from work_catalog_yaml.layout import (
     workspace_config_root,
     workspace_root,
 )
-from work_catalog_yaml.yaml_io import load_yaml
+from work_catalog_yaml.yaml_cache import YamlParseCache
+from work_catalog_yaml.yaml_io import load_yaml, load_yaml_string
 
 try:
     from ruamel.yaml.error import YAMLError
@@ -25,6 +28,11 @@ except ImportError:  # pragma: no cover
 
 _ENV_CONFIG = "JP_TV_BROWSE_CONFIG_PATH"
 _LEGACY_CONFIG_NAME = "jp-tv-browse.config.yaml"
+
+# Keep only the optional browse.enum projection, never the work records. The
+# generic YAML cache would deep-copy the entire catalog on every settings read.
+_CATALOG_ENUM_CACHE = YamlParseCache(max_entries=256, max_bytes=2 * 1024**2)
+_POSSIBLE_KEY_ESCAPE = re.compile(r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[\r\n\x85\u2028\u2029])")
 
 
 def _configs_under_catalog_data_root(data_root: Path) -> tuple[Path, ...]:
@@ -46,7 +54,7 @@ _DEFAULT_APP_FEATURES: tuple[Mapping[str, Any], ...] = (
     MappingProxyType({"id": "people-catalog", "label": "人物与组织", "order": 6}),
     MappingProxyType({"id": "collection-detail", "label": "作品数据", "order": 10}),
 )
-_RETIRED_APP_FEATURE_IDS = frozenset({"collection-info", "directory-organizer"})
+_RETIRED_APP_FEATURE_IDS = frozenset({"collection-info", "directory-organizer", "image-manager"})
 
 
 @dataclass(frozen=True)
@@ -431,6 +439,30 @@ def _merge_enum_option_sequences(
     return tuple(out)
 
 
+def _catalog_enum_block(path: Path) -> dict[str, Any] | None:
+    """Read only optional config contributions. Work loading still validates full documents."""
+    raw = path.read_bytes()
+    source = raw.decode("utf-8")
+    # A block sequence cannot have a top-level browse key. In other documents,
+    # account for double-quoted YAML keys with escapes or line continuations.
+    # Ambiguous cases still use the original parser, including aliases/merges.
+    if source.startswith(("- ", "-\n", "-\r")) or (
+        "browse" not in source and not ('"' in source and _POSSIBLE_KEY_ESCAPE.search(source))
+    ):
+        return None
+
+    def extract() -> dict[str, Any] | None:
+        document = load_yaml_string(source)
+        block = document.get("browse") if isinstance(document, dict) else None
+        if isinstance(block, dict) and isinstance(block.get("enum"), list):
+            return {"enum": block["enum"]}
+        return None
+
+    # Never key by path or timestamps: same-size rewrites and atomic replacements
+    # must be observable. Failed parses are never retained by YamlParseCache.
+    return _CATALOG_ENUM_CACHE.parse(sha256(raw).hexdigest(), extract)
+
+
 def merged_jp_tv_browse_enum_maps(
     settings: JpTvBrowseSettings,
 ) -> tuple[Mapping[str, tuple[str, ...]], Mapping[str, Mapping[str, str]], Mapping[str, str]]:
@@ -451,14 +483,9 @@ def merged_jp_tv_browse_enum_maps(
         if not p.is_file():
             continue
         try:
-            raw_any = load_yaml(p)
+            br = _catalog_enum_block(p)
         except YAMLError:
             continue
-        br: dict[str, Any] | None = None
-        if isinstance(raw_any, dict):
-            bx = raw_any.get("browse")
-            if isinstance(bx, dict):
-                br = bx
         if not br:
             continue
         opt_add, lbl_add = _enum_mappings_from_raw(br)
@@ -559,5 +586,5 @@ def get_resolved_browse_settings() -> tuple[JpTvBrowseSettings, Path | None]:
 
 
 def reset_browse_settings_cache() -> None:
-    """兼容旧调用；读取逻辑已不设进程内缓存，此函数无副作用。"""
-    pass
+    """清空按文件内容复用的枚举片段。每次读取仍从当前配置解析路径和文件列表。"""
+    _CATALOG_ENUM_CACHE.clear()

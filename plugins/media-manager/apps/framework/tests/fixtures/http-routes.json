@@ -464,6 +464,37 @@
     ]
   },
   {
+    "path": "/image-manager/auto-cover",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/list",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/page/{key}/{kind}",
+    "methods": [
+      "GET",
+      "HEAD"
+    ]
+  },
+  {
+    "path": "/image-manager/reader",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/save",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/operations",
     "methods": [
       "GET"

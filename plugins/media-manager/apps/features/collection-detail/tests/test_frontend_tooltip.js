@@ -31,6 +31,17 @@ function setup() {
   return { ...app.hooks, pending, button, tooltip: () => tooltip };
 }
 
+test("hover over quick rows preserves the unknown state and does not resolve targets", () => {
+  const app = setup(), btn = app.button("shortcut.lnk");
+  btn.setAttribute("data-target-exists", "unknown");
+  app.show(btn, { clientX: 10, clientY: 20 });
+  assert.equal(app.tooltip().textContent, "目标未核验");
+  btn.setAttribute("data-link-target-path", "S:/Saved");
+  app.show(btn, { clientX: 10, clientY: 20 });
+  assert.equal(app.tooltip().textContent, "登记目录：S:/Saved · 目标未核验");
+  assert.equal(app.pending.length, 0);
+});
+
 test("an older shortcut resolution cannot overwrite the currently hovered target", async () => {
   const app = setup();
   const first = app.button("A.lnk");

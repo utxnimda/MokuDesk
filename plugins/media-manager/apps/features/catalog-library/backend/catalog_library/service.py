@@ -231,7 +231,7 @@ def _number(raw, default, maximum, label):
     return value
 
 
-def browse(body=None, *, settings, data_root=None) -> dict:
+def browse(body=None, *, settings, data_root=None, album_cards=None) -> dict:
     body = body or {}
     if not isinstance(body, dict):
         raise ValueError("查询参数必须为对象")
@@ -244,6 +244,10 @@ def browse(body=None, *, settings, data_root=None) -> dict:
     year_counts = Counter(item["year"] for item in items if item["year"])
     classification_counts = Counter(tag["value_id"] for item in items for tag in item["classifications"])
     labels = {item["domain"]: item["domain_label"] for item in items}
+    if album_cards is not None:
+        domain_counts["image-album"] = len(album_cards)
+        labels["image-album"] = "图集"
+        year_counts.update(card["year"] for card in album_cards if card["year"])
     facets = {"domains": [{"value": key, "label": labels.get(key, key), "count": count} for key, count in sorted(domain_counts.items())],
               "years": [{"value": key, "count": count} for key, count in sorted(year_counts.items(), reverse=True)],
               "classifications": [{**item, "kind": item["type"], "count": classification_counts[item["id"]]} for item in definitions.values()],
@@ -264,6 +268,15 @@ def browse(body=None, *, settings, data_root=None) -> dict:
         if query and query not in _normal(searchable):
             continue
         filtered.append(item)
+    # Include albums before sorting and pagination. Country, press, format and
+    # series filters belong to the original work projection only.
+    if not classification and not selected_filters and (not body.get("domain") or body["domain"] == "image-album"):
+        for card in album_cards or ():
+            if body.get("year") and str(body["year"]) != card["year"]:
+                continue
+            if query and query not in _normal(" ".join((card["name"], card["summary"], card["_search"]))):
+                continue
+            filtered.append({key: value for key, value in card.items() if key != "_search"})
     sort = body.get("sort", "date_desc")
     if sort not in {"name", "name_asc", "date_desc", "date_asc", "series_order"}:
         raise ValueError("不支持的排序方式")

@@ -50,6 +50,29 @@ class LargePeopleTest(unittest.TestCase):
         self.assertFalse(path.read_bytes().startswith(b"{"))
 
     @patch.object(inventory, "SMALL_LIBRARY", 1)
+    def test_browse_index_statistics_cover_all_records_and_preserve_page(self):
+        self.apply(self.preview())
+        query = {"type": "person", "provider": "bangumi", "page": 2, "page_size": 1}
+        first = people_library.browse(query, people_root=self.people_root)
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(len(first["items"]), 1)
+        for rebuild in (False, True):
+            with self.subTest(rebuild=rebuild):
+                page = people_library.browse({**query, "rebuild_index": rebuild}, people_root=self.people_root)
+                self.assertEqual(page["items"], first["items"])
+                self.assertEqual(page["facets"], first["facets"])
+                self.assertEqual((page["page"], page["total"]), (2, 2))
+                stats = page["index_stats"]
+                self.assertEqual(stats["total"], 3)
+                self.assertIs(stats["persisted"], True)
+                self.assertEqual(stats["removed"], 0)
+                if rebuild:
+                    self.assertEqual((stats["mode"], stats["updated"], stats["reused"]), ("full", 3, 0))
+                else:
+                    self.assertIn(stats["mode"], ("memory", "incremental"))
+                    self.assertEqual((stats["updated"], stats["reused"]), (0, 3))
+
+    @patch.object(inventory, "SMALL_LIBRARY", 1)
     def test_same_size_rewrite_stale_index_and_bounds(self):
         self.apply(self.preview())
         rows = inventory.capture(self.repo)

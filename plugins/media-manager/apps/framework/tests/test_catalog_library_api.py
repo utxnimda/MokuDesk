@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from catalog_library import web
+from image_manager import library as album_library
 from work_catalog_yaml.jp_tv.browse_app import build_jp_tv_browse_app
 from test_api_runtime import request
 
@@ -15,12 +16,15 @@ class CatalogLibraryApiTest(unittest.IsolatedAsyncioTestCase):
     async def test_browse_uses_shared_disk_queue_and_existing_settings(self):
         configured = object()
         received = []
+        cards = [{"id": "album:test"}]
 
-        def browse(body, *, settings):
+        def browse(body, *, settings, album_cards):
+            self.assertIs(album_cards, cards)
             received.append((body, settings, threading.current_thread().name))
             return {"items": [], "total": 0, "page": 1}
 
-        app = build_jp_tv_browse_app()
+        with patch.object(album_library, "cards", return_value=cards):
+            app = build_jp_tv_browse_app()
         async with app.router.lifespan_context(app):
             with patch.object(web, "get_resolved_browse_settings", return_value=(configured, None)), patch.object(
                 web.service, "browse", side_effect=browse,

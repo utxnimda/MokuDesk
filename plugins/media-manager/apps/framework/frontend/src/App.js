@@ -1,8 +1,9 @@
 import CollectionDetailView from "/features/collection-detail/view.js?v=137";
+import ImageManagerView from "/features/image-manager/view.js?v=202";
 
 export default {
   name: "NimdaApp",
-  components: { CollectionDetailView },
+  components: { CollectionDetailView, ImageManagerView },
   data() {
     return {
       featureError: "",
@@ -36,7 +37,7 @@ export default {
         await import("/features/collection-detail/new-work-dialog.js?v=155");
         await import("/features/collection-detail/work-record-form.js?v=145");
         await import("/features/collection-detail/work-detail-dialog.js?v=155");
-        await import("/features/collection-detail/index.js?v=198");
+        await import("/features/collection-detail/index.js?v=203");
         await import("/features/catalog-library/chapter-number-format.js?v=164");
         await import("/features/catalog-library/chapter-title-format.js?v=171");
         await import("/features/catalog-library/chapter-batch-dialog.js?v=168");
@@ -47,15 +48,16 @@ export default {
         await import("/features/catalog-library/people-selection.js?v=199");
         await import("/features/catalog-library/people-panel.js?v=194");
         await import("/features/people-catalog/profile-images.js?v=195");
-        await import("/features/people-catalog/profile-dialog.js?v=195");
+        await import("/features/people-catalog/profile-dialog.js?v=204");
         await import("/features/catalog-library/display-settings.js?v=172");
         await import("/features/catalog-library/batch-resource-dialog.js?v=168");
         await import("/features/catalog-library/card-layout.js?v=183");
         await import("/features/catalog-library/card-popover.js?v=183");
-        await import("/features/catalog-library/index.js?v=197");
-        await import("/features/people-catalog/index.js?v=189");
+        await import("/features/catalog-library/index.js?v=201");
+        await import("/features/people-catalog/index.js?v=204");
         await import("/features/collection-detail/table-controller.js?v=198");
         if (this._nimdaDisposed) return;
+        const albumFeature = this.$refs.imageManager.feature();
         const setStatus = (message, isError) => {
           if (window.NimdaOperationCenter && window.NimdaOperationCenter.notice) {
             const activeFeature = document.body.getAttribute("data-active-tab");
@@ -68,7 +70,11 @@ export default {
           document,
           registry,
           initialId: "catalog-library",
-          getContext: () => table.getFeatureContext(),
+          getContext: () => ({
+            ...table.getFeatureContext(),
+            libraryContent: this.$refs.libraryContent,
+            albumFeature,
+          }),
           onBeforeTabChange: () => table.closeDbCatalogPopover(),
           onActiveChanged: (id) => table.handleActiveChange(id),
         });
@@ -149,7 +155,10 @@ export default {
       </nav>
 
       <div class="app-shell">
-        <main id="catalog-library-view" class="catalog-library-view"></main>
+        <section id="catalog-library-view" aria-label="作品库">
+          <main ref="libraryContent" class="catalog-library-view"></main>
+          <ImageManagerView ref="imageManager" />
+        </section>
         <CollectionDetailView hidden />
       </div>
       <p v-if="featureError" class="status err">功能加载失败：{{ featureError }}</p>

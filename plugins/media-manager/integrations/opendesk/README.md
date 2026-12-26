@@ -6,7 +6,7 @@
 
 在兼容 hostApi 2 的 MokuDesk 中打开「功能管理」，导入已构建的 `nimda-workspace-<版本>.ndpkg`，选择并启用。首次打开填写独立数据工作树的绝对路径，该目录应直接包含 `config/` 与 `data/`。之后点击「弹出窗口」或「嵌入页签」切换。
 
-正式包 [0.9.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.9.2) 仍使用原导航。0.10.2 开发版默认打开「作品库」，另有「人物与组织」和「作品数据」。在「作品数据 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
+0.12.2 开发版默认打开「作品库」，另有「人物与组织」和「作品数据」。在「作品库 → [图集](../../apps/features/image-manager/README.md)」管理画集、来源和版本，可自动选封面及阅读本地图片。在「作品数据 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
 
 ### 在 DSH 中建档和登记收集版本
 

@@ -12,13 +12,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from work_catalog_yaml.api_runtime import (
-    ApiWorkQueue, WorkQueueBusy, WorkQueueClosed, install_api_queues, json_endpoint,
+    ApiWorkQueue, WorkQueueBusy, WorkQueueClosed, api_work_queues, install_api_queues, json_endpoint, query_endpoint,
 )
 from work_catalog_yaml.jp_tv import browse_api
 from work_catalog_yaml.jp_tv.browse_app import build_jp_tv_browse_app
 
 
-async def request(app, path: str, *, body: bytes = b"", method: str = "GET", content_type: str = "application/json", headers=()):
+async def request(app, path: str, *, body: bytes = b"", method: str = "GET", content_type: str = "application/json",
+                  headers=(), query=b""):
     messages = []
     sent = False
 
@@ -35,7 +36,7 @@ async def request(app, path: str, *, body: bytes = b"", method: str = "GET", con
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
         "method": method, "scheme": "http", "path": path, "raw_path": path.encode(),
-        "root_path": "", "query_string": b"", "server": ("127.0.0.1", 8765),
+        "root_path": "", "query_string": query, "server": ("127.0.0.1", 8765),
         "client": ("127.0.0.1", 12345),
         "headers": [(b"host", b"127.0.0.1:8765"), (b"content-type", content_type.encode()), *headers],
     }
@@ -50,6 +51,12 @@ async def request(app, path: str, *, body: bytes = b"", method: str = "GET", con
 
 
 class ApiQueueTest(unittest.IsolatedAsyncioTestCase):
+    def test_read_queues_are_explicit_and_cannot_overlap_provider_queue(self):
+        with self.assertRaises(ValueError):
+            query_endpoint(read_queue="network")
+        with self.assertRaises(ValueError):
+            json_endpoint(read_queue="scan", network=True)
+
     async def test_opt_in_json_body_limit_rejects_bytes_not_only_declared_length(self) -> None:
         calls = []
         app = Starlette(routes=[Route("/bounded", endpoint=json_endpoint(max_body_bytes=7)(
@@ -66,7 +73,7 @@ class ApiQueueTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("大小", payload["error"])
             self.assertEqual(calls, [{"x": 1}])
         finally:
-            await asyncio.gather(app.state.api_disk_queue.close(), app.state.api_network_queue.close())
+            await asyncio.gather(*(queue.close() for queue in api_work_queues(app)))
 
     def test_optional_json_body_limit_requires_positive_integer(self) -> None:
         for value in (0, -1, True, 1.5, "100"):
@@ -193,6 +200,94 @@ class ApiSchedulingTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self) -> None:
         await self.lifespan.__aexit__(None, None, None)
+
+    async def test_background_reads_are_independent_and_allow_serial_saves(self) -> None:
+        from catalog_library import web
+        started = {"scan": threading.Event(), "inspection": threading.Event()}
+        release = threading.Event()
+        threads = {}
+
+        def hold(name):
+            threads[name] = threading.current_thread().name
+            started[name].set()
+            release.wait(5)
+            return {"ok": True}
+
+        def save(body, *, settings):
+            threads["save"] = threading.current_thread().name
+            return {"ok": True}
+
+        with (patch.object(web, "get_resolved_browse_settings", side_effect=AssertionError("unexpected catalog scan")),
+              patch.object(web.people_library, "browse", side_effect=lambda body: hold("scan")),
+              patch.object(browse_api, "collection_link_index_payload", side_effect=lambda *a, **k: hold("inspection")),
+              patch.object(browse_api, "save_link_index_from_ui_body", side_effect=save)):
+            people = asyncio.create_task(request(self.app, "/api/catalog-library/people-library/browse",
+                                                 method="POST", body=b"{}"))
+            links = asyncio.create_task(request(self.app, "/api/collection-detail/link-index"))
+            try:
+                for event in started.values():
+                    self.assertTrue(await asyncio.to_thread(event.wait, 1))
+                _, health = await request(self.app, "/api/health")
+                self.assertEqual(health["state"], "busy")
+                for name in started:
+                    self.assertEqual(health[name], {"running": 1, "queued": 0, "closing": False})
+                    self.assertTrue(threads[name].startswith("nimda-" + name))
+                self.assertEqual(health["disk"]["running"], 0)
+                status, _ = await asyncio.wait_for(request(
+                    self.app, "/api/collection-detail/link-index/save", body=b'{"read_queue":"scan"}',
+                    method="POST", query=b"read_queue=inspection"), 1)
+                self.assertEqual(status, 200)
+                self.assertTrue(threads["save"].startswith("nimda-disk"))
+                self.assertFalse(people.done() or links.done())
+            finally:
+                release.set()
+                responses = await asyncio.gather(people, links)
+        self.assertEqual([response[0] for response in responses], [200, 200])
+        self.assertEqual((await request(self.app, "/api/health"))[1]["state"], "ready")
+
+    async def test_read_queues_are_serial_bounded_and_include_shutdown_hooks(self) -> None:
+        for name in ("scan", "inspection"):
+            queue = getattr(self.app.state, f"api_{name}_queue")
+            self.assertIn(queue, api_work_queues(self.app))
+            started, release = threading.Event(), threading.Event()
+
+            def slow():
+                started.set()
+                release.wait(4)
+
+            active = asyncio.create_task(queue.run(slow))
+            waiting = []
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                waiting = [asyncio.create_task(queue.run(self.fail)) for _ in range(7)]
+                await asyncio.sleep(0)
+                self.assertEqual(queue.snapshot(), {"running": 1, "queued": 7, "closing": False})
+                with self.assertRaises(WorkQueueBusy):
+                    await queue.run(self.fail)
+                queue.begin_shutdown()
+                state = (await request(self.app, "/api/health"))[1]
+                self.assertEqual(state["state"], "stopping")
+                self.assertTrue(state[name]["closing"])
+                self.assertFalse(active.done())
+            finally:
+                release.set()
+                await active
+                outcomes = await asyncio.gather(*waiting, return_exceptions=True)
+            self.assertTrue(all(isinstance(outcome, WorkQueueClosed) for outcome in outcomes))
+
+    async def test_quick_link_index_requires_explicit_lite_and_no_refresh(self) -> None:
+        with patch.object(browse_api, "collection_link_index_payload", return_value={"ok": True}) as read:
+            for query, lite, refresh, extra in (
+                (b"lite=true&quick=1", True, False, {"quick": True}),
+                (b"lite=true&quick=1&refresh_links=1", True, True, {}),
+                (b"quick=1", False, False, {}),
+                (b"lite=1", True, False, {}),
+            ):
+                with self.subTest(query=query):
+                    status, _ = await request(self.app, "/api/collection-detail/link-index", query=query)
+                    self.assertEqual(status, 200)
+                    read.assert_called_once_with(None, lite=lite, refresh_links=refresh, **extra)
+                    read.reset_mock()
 
     async def test_scan_requires_post_and_rejects_cross_site_before_disk_work(self) -> None:
         path = "/api/collection-detail/resource-libraries/scan"
@@ -346,7 +441,7 @@ class ApiSchedulingTest(unittest.IsolatedAsyncioTestCase):
             release.set()
             if pending is not None:
                 await pending
-            await asyncio.gather(provider_app.state.api_disk_queue.close(), provider_app.state.api_network_queue.close())
+            await asyncio.gather(*(queue.close() for queue in api_work_queues(provider_app)))
 
     async def test_save_error_contract_survives_worker_boundary(self) -> None:
         with patch.object(browse_api, "save_link_index_from_ui_body", side_effect=PermissionError("保存被拒绝")):

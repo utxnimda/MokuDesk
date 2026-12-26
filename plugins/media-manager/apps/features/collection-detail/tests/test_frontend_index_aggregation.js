@@ -210,6 +210,33 @@ test("explicitly absent observed shortcuts fall back only to the current saved t
   assert.equal(target.getAttribute("data-can-open"), "1");
 });
 
+test("quick view labels unverified targets and defers shortcut and DB-only opening to the guarded API", async () => {
+  const app = setup();
+  const saved = dbNode({ type: "link", status: "target_unchecked", target_checked: false, target_exists: false });
+  const actual = { ...saved, shortcut_exists: true, matched_shortcut_path: "L:/actual.lnk" };
+  app.setState({ ok: true, quick: true, tree: { type: "root", children: [saved, actual] },
+    unmapped_shortcuts: [{ shortcut_path: "L:/extra.lnk", shortcut_exists: true, target_exists: false }] });
+  assert.match(app.html(), /<td>目标未核验<\/td>/);
+  assert.doesNotMatch(app.html(), /目标丢失|目标目录不存在|已配置|stale-shortcut-target/);
+  for (const [item, expected] of [[saved, saved.target_path], [actual, actual.matched_shortcut_path]]) {
+    const target = button(app.attrs(item));
+    assert.equal(target.getAttribute("data-target-exists"), "unknown");
+    assert.equal(target.getAttribute("data-can-open"), "1");
+    const run = app.open(target);
+    const req = app.requests.at(-1);
+    assert.equal(req.url, "/api/collection-detail/link-index/open");
+    assert.deepEqual(JSON.parse(req.options.body), { path: expected });
+    req.respond({ ok: true });
+    await run;
+  }
+  for (const item of [{ ...saved, target_path: "" }, { ...actual, status: "invalid_path" }]) {
+    const attrs = app.attrs(item);
+    assert.match(attrs, / disabled$/);
+    await app.open(button(attrs));
+  }
+  assert.equal(app.requests.length, 2);
+});
+
 test("index reload explicitly requests fresh physical observations without generating anything", async () => {
   const app = setup();
   app.click("reload");
@@ -291,7 +318,7 @@ test("unmapped shortcut details paginate all items without rendering an unbounde
 test("legacy responses explicitly state that unmatched details need a reload", () => {
   const app = setup();
   app.setState({ ok: true, plan_summary: { unmapped_on_disk: 2 } });
-  assert.match(app.html(), /当前响应没有具体明细，请点击“重读”获取/);
+  assert.match(app.html(), /当前响应没有具体明细，请点击“核对实际目标”获取/);
 });
 
 test("open errors are routed through the shared status/details entry without alerts", async () => {

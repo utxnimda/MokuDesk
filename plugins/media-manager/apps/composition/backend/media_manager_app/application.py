@@ -77,7 +77,7 @@ class _BrowseLocalApiSecurityMiddleware(BaseHTTPMiddleware):
         is_progress_request = request.url.path == "/api/operations" or request.url.path.startswith("/api/operations/") or (
             request.url.path.startswith("/api") and "x-nimda-operation-id" in request.headers
         )
-        if is_api_mutation or is_progress_request:
+        if is_api_mutation or is_progress_request or request.url.path.startswith("/api/image-manager/page/"):
             fetch_site = request.headers.get("sec-fetch-site", "").strip().casefold()
             if fetch_site == "cross-site":
                 return JSONResponse(
@@ -151,15 +151,22 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
     # import. Load them only after the runtime has selected its workspace.
     from collection_detail import web as api
     from catalog_library import web as library_api
+    from image_manager import library as album_library, web as image_api
 
     static_dir = str(_resolve_browse_static_dir())
     collection_detail_frontend = str(_resolve_feature_frontend_dir("collection-detail"))
     library_frontend = str(_resolve_feature_frontend_dir("catalog-library"))
     people_frontend = str(_resolve_feature_frontend_dir("people-catalog"))
+    image_frontend = str(_resolve_feature_frontend_dir("image-manager"))
     jp_tv_browse_api = Router(
         routes=[
             Route("/health", endpoint=api_health, methods=["GET"]),
-            Route("/catalog-library/browse", endpoint=library_api.browse, methods=["POST"]),
+            Route("/image-manager/list", endpoint=image_api.list_albums, methods=["POST"]),
+            Route("/image-manager/save", endpoint=image_api.save, methods=["POST"]),
+            Route("/image-manager/reader", endpoint=image_api.open_album, methods=["POST"]),
+            Route("/image-manager/auto-cover", endpoint=image_api.auto_cover, methods=["POST"]),
+            Route("/image-manager/page/{key}/{kind}", endpoint=image_api.page, methods=["GET", "HEAD"]),
+            Route("/catalog-library/browse", endpoint=library_api.browse_endpoint(album_library.cards), methods=["POST"]),
             Route("/catalog-library/detail", endpoint=library_api.detail, methods=["POST"]),
             Route("/catalog-library/characters/merge/candidates", endpoint=library_api.character_merge_candidates, methods=["POST"]),
             Route("/catalog-library/characters/merge/preview", endpoint=library_api.character_merge_preview, methods=["POST"]),
@@ -320,6 +327,7 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
         Mount("/api", app=jp_tv_browse_api),
         Mount("/features/catalog-library", app=StaticFiles(directory=library_frontend), name="catalog_library_frontend"),
         Mount("/features/people-catalog", app=StaticFiles(directory=people_frontend), name="people_catalog_frontend"),
+        Mount("/features/image-manager", app=StaticFiles(directory=image_frontend), name="image_manager_frontend"),
         Mount(
             "/features/collection-detail",
             app=StaticFiles(directory=collection_detail_frontend),

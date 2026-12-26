@@ -9,10 +9,13 @@ from work_catalog_yaml.jp_tv.browse_settings import get_resolved_browse_settings
 from . import assets, character_merge, display_settings, douban_browser, people, people_assets, people_images, people_import, people_library, people_repair, people_retry, playback, providers, role_catalog, service, source_sync, work_details
 
 
-def _call(handler, body):
+def _call(handler, body, *, resolve_settings=True):
     try:
-        settings, _ = get_resolved_browse_settings()
-        result = handler(body, settings=settings)
+        if resolve_settings:
+            settings, _ = get_resolved_browse_settings()
+            result = handler(body, settings=settings)
+        else:
+            result = handler(body)
         return JSONResponse({"ok": True, **result}, headers={"Cache-Control": "no-store"})
     except (ValueError, OSError, RuntimeError) as exc:
         return error_response(
@@ -21,9 +24,21 @@ def _call(handler, body):
         )
 
 
-@json_endpoint
-def browse(body):
-    return _call(service.browse, body)
+def browse_endpoint(album_reader):
+    """Only the composed library includes albums. Other catalog readers retain their contracts."""
+    def combined(body, *, settings):
+        try:
+            cards = album_reader()
+        except (ValueError, OSError, RuntimeError) as exc:
+            # A damaged album file must not take unrelated works offline.
+            return {**service.browse(body, settings=settings), "album_error": str(exc)}
+        return service.browse(body, settings=settings, album_cards=cards)
+
+    @json_endpoint
+    def browse(body):
+        return _call(combined, body)
+
+    return browse
 
 
 @json_endpoint
@@ -31,9 +46,9 @@ def detail(body):
     return _call(service.detail, body)
 
 
-@json_endpoint
+@json_endpoint(read_queue="scan")
 def people_library_browse(body):
-    return _call(people_library.browse, body)
+    return _call(people_library.browse, body, resolve_settings=False)
 
 
 @json_endpoint

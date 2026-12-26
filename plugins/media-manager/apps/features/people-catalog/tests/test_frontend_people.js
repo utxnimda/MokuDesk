@@ -342,6 +342,141 @@ test("library filters reject stale browse responses and show Chinese names with 
   assert.equal(f.button("上一页").disabled, true); assert.equal(f.button("下一页").disabled, true);
 });
 
+const indexResult = (mode, extra = {}) => ({
+  items: [person], total: 39,
+  index_stats: { mode, total: 48000, updated: 3, reused: 47997, removed: 2, persisted: true, ...extra }
+});
+
+test("ordinary refresh is incremental and rebuilding requires confirmation, keeps filters and survives switching tabs", async () => {
+  const scan = deferred();
+  const f = fixture((route, body) => body.rebuild_index ? scan.promise : indexResult("incremental"));
+  f.feature.activate(); await flush();
+  f.find("input").value = "中文";
+  await submit(f, f.find(".person-library-filters"));
+  await f.click("下一页");
+  await f.click("刷新本地列表");
+  assert.match(f.find(".library-header").textContent, /复用 47997 · 更新 3 · 移除 2/);
+  const count = f.calls.length;
+  await f.click("全量重建索引"); await f.click("取消");
+  assert.equal(f.calls.length, count);
+  assert.equal(f.button("开始重建"), undefined);
+  assert.equal(f.calls.some(row => "rebuild_index" in row.body), false);
+  await f.click("全量重建索引");
+  const start = f.button("开始重建");
+  f.fire(start); f.fire(start);
+  await f.click("全量重建索引"); await f.click("刷新本地列表");
+  f.feature.deactivate(); f.feature.activate();
+  assert.equal(f.calls.length, count + 1);
+  assert.deepEqual(f.calls.at(-1), { route: "people-library/browse", body: {
+    ...f.calls[count - 1].body, query: "中文", page: 2, rebuild_index: true
+  } });
+  assert.equal(f.button("全量重建索引").disabled, true);
+  assert.match(f.document.body.textContent, /正在全量重建/);
+  scan.resolve(indexResult("full")); await flush();
+  assert.match(f.document.body.textContent, /已全量重建 48000 项/);
+  assert.equal(f.calls.length, count + 1);
+  assert.equal(f.button("全量重建索引").disabled, false);
+  assert.equal(f.button("刷新本地列表").disabled, false);
+  assert.equal(f.find(".person-library-grid").attrs["aria-busy"], "false");
+});
+
+test("only the latest search runs after a rebuild and its results replace the older selection", async () => {
+  const scan = deferred();
+  const f = fixture((route, body) => body.rebuild_index ? scan.promise : { items: [], total: 0 });
+  f.feature.activate(); await flush();
+  await f.click("全量重建索引"); await f.click("开始重建");
+  for (const query of ["旧查询", "新查询"]) {
+    f.find("input").value = query;
+    await submit(f, f.find(".person-library-filters"));
+  }
+  assert.equal(f.calls.length, 2);
+  scan.resolve(indexResult("full")); await flush();
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.at(-1).body.query, "新查询");
+  assert.equal("rebuild_index" in f.calls.at(-1).body, false);
+  assert.equal(f.find(".person-library-card"), null);
+});
+
+test("a failed or unconfirmed rebuild never claims success and retry only reloads the list", async () => {
+  for (const [result, message] of [
+    [{ ok: false, error: "资料读取失败" }, /资料读取失败/],
+    [indexResult("full", { persisted: false, warning: "缓存写入失败" }), /缓存写入失败/],
+    [{ items: [], total: 0 }, /未确认全量重建/]
+  ]) {
+    const f = fixture((route, body) => body.rebuild_index ? result : indexResult("memory"));
+    f.feature.activate(); await flush();
+    await f.click("全量重建索引"); await f.click("开始重建");
+    assert.match(f.document.body.textContent, message);
+    assert.doesNotMatch(f.document.body.textContent, /已全量重建/);
+    assert.equal(f.button("全量重建索引").disabled, false);
+    await f.click(result.ok === false ? "重试" : "刷新本地列表");
+    assert.equal(f.calls.filter(row => row.body.rebuild_index).length, 1);
+    assert.doesNotMatch(f.document.body.textContent, message);
+  }
+});
+
+test("returning to an in-flight list shares the request and a completed list is not cached", async () => {
+  const read = deferred(), f = fixture(() => read.promise);
+  f.feature.activate();
+  f.feature.deactivate();
+  f.feature.activate();
+  await submit(f, f.find(".person-library-filters"));
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.titles, ["加载人物与组织列表"]);
+  read.resolve({ items: [person], total: 1 });
+  await flush();
+  assert.equal(f.find(".person-library-card").querySelector("strong").textContent, "中文姓名");
+  assert.equal(f.find(".person-library-grid").attrs["aria-busy"], "false");
+  f.feature.deactivate();
+  f.feature.activate();
+  await flush();
+  assert.equal(f.calls.length, 2);
+});
+
+test("refresh, config, edits and disposal invalidate pending reads without losing their replacement", async () => {
+  for (const action of ["manual", "config", "edit-while-away", "dispose"]) {
+    const older = deferred(), newer = deferred();
+    let first = true;
+    const f = fixture(() => { const result = first ? older : newer; first = false; return result.promise; });
+    f.feature.activate();
+    if (action === "manual") await f.click("刷新本地列表");
+    if (action === "config") f.feature.refreshAfterConfig();
+    if (action === "edit-while-away") {
+      f.feature.deactivate();
+      f.document.dispatchEvent({ type: "nimda-people-changed" });
+      assert.equal(f.calls.length, 1);
+      f.feature.activate();
+    }
+    if (action === "dispose") { f.feature.dispose(); f.feature.activate(); }
+    assert.equal(f.calls.length, 2, action);
+    older.resolve({ items: [], total: 0 });
+    await flush();
+    assert.equal(f.find(".person-library-grid").attrs["aria-busy"], "true", action);
+    f.feature.deactivate();
+    f.feature.activate();
+    assert.equal(f.calls.length, 2, action);
+    newer.resolve({ items: [person], total: 1 });
+    await flush();
+    assert.ok(f.find(".person-library-card"), action);
+  }
+});
+
+test("a shared failed browse is removed and retry performs a new read", async () => {
+  const read = deferred();
+  let count = 0;
+  const f = fixture(() => ++count === 1 ? read.promise : { items: [person], total: 1 });
+  f.feature.activate();
+  f.feature.deactivate();
+  f.feature.activate();
+  read.reject(Error("读取失败"));
+  await flush();
+  assert.equal(count, 1);
+  assert.equal(f.find(".person-library-error").textContent, "读取失败");
+  await f.click("重试");
+  assert.equal(count, 2);
+  assert.ok(f.find(".person-library-card"));
+});
+
 test("library deactivation and redraw do not close the shared profile or accept late lists", async () => {
   const pending = deferred(), f = fixture(() => pending.promise); let closes = 0;
   f.window.NimdaPersonProfile.close = () => { closes++; }; f.feature.activate(); await flush(); f.feature.deactivate(); pending.resolve({ items: [person], total: 1 }); await flush();

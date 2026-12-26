@@ -1,6 +1,6 @@
 # Browser Features
 
-The 0.10.2 development version has three top-level tabs.
+The 0.12.2 development version has three top-level tabs.
 
 | Tab | Feature | Scope |
 | --- | --- | --- |
@@ -8,7 +8,12 @@ The 0.10.2 development version has three top-level tabs.
 | 人物与组织 | `people-catalog` | People, characters, organizations and credits |
 | 作品数据 | `collection-detail` | Collection records (收集列表), shortcut indexes (索引目录) and resource libraries (资源库目录) |
 
-The application ignores retired `collection-info` and `directory-organizer`
+The work library includes [image albums](image-manager/README.md) in its combined
+search, sorting and pagination. The album category uses the same navigation,
+cards and detail interaction with its own sources, versions, local reader,
+thumbnail cache, cover selection and inventory.
+
+The application ignores retired `collection-info`, `image-manager` and `directory-organizer`
 entries in existing workspace navigation settings. Historical collection data,
 archive receipts and completion marks remain in the workspace. The shared
 [organizer backend](directory-organizer/README.md) supplies rules for

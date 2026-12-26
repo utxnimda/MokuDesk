@@ -158,6 +158,23 @@ test("collapsed resource trees omit hidden descendants and reveal one requested 
   assert.equal(app.requests.length, 1, "expanding loaded folders must not make redundant requests");
 });
 
+test("initial index read uses quick mode until the user explicitly checks actual targets", async () => {
+  const app = setup();
+  app.tab("index");
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests[0].url, "/api/collection-detail/link-index?lite=1&quick=1");
+  app.requests[0].respond({ ok: true, quick: true, plan_summary: { total: 9 } });
+  await flush();
+  assert.match(app.html(INDEX_SLOT), /目标未核验/);
+  assert.match(app.html(INDEX_SLOT), />核对实际目标<\/button>/);
+  app.reloadIndex();
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests[1].url, "/api/collection-detail/link-index?lite=1&refresh_links=1");
+  app.requests[1].respond({ ok: true, plan_summary: { total: 9 } });
+  await flush();
+  assert.doesNotMatch(app.html(INDEX_SLOT), /目标未核验/);
+});
+
 test("older index reloads cannot replace the most recent visible index", async () => {
   const app = setup();
   app.tab("index");

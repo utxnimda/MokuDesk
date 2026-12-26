@@ -111,6 +111,56 @@ class IndexDisplayProjectionTest(unittest.TestCase):
         self.assertEqual(len(matches), 1, str(shortcut))
         return matches[0]
 
+    def test_quick_listing_does_not_wake_media_or_treat_unchecked_as_missing(self):
+        local = self.target("Local")
+        offline = self.media / "Unavailable" / "Other"
+        self.save_records([record("Local", local), record("Unavailable", offline, country="korea"),
+                           record("Empty", None)])
+        first = self.shortcut("Local", local)
+        second = self.shortcut("Unavailable", offline, root=self.korea_finish)
+        orphan = self.shortcut("Orphan", offline)
+        original = Path.resolve
+
+        def resolve(path, *args, **kwargs):
+            if path.is_relative_to(self.media):
+                self.fail("quick listing resolved a media path")
+            return original(path, *args, **kwargs)
+
+        with (patch.object(Path, "resolve", resolve),
+              patch.object(link_index, "_refresh_shortcut_target_facts", side_effect=AssertionError),
+              patch.object(link_index, "_catalog_target_for_work_press", side_effect=AssertionError)):
+            data = link_index.collection_link_index_payload(self.settings, lite=True, quick=True)
+        self.reader.assert_not_called()
+        self.assertTrue(data["quick"])
+        self.assertEqual(data["plan_summary"]["target_unchecked"], 2)
+        self.assertEqual(data["plan_summary"]["missing_catalog_binding"], 1)
+        self.assertEqual(data["plan_summary"]["missing_target"], 0)
+        self.assertEqual(len(data["unmapped_shortcuts"]), 1)
+        self.assertEqual(path_key(data["unmapped_shortcuts"][0]["shortcut_path"]), path_key(orphan))
+        for path in [first, second]:
+            node = self.database_node(data, path)
+            self.assertEqual(node["status"], "target_unchecked")
+            self.assertTrue(node["shortcut_exists"])
+            self.assertFalse(node["target_checked"])
+            self.assertNotIn("target_exists", node)
+            self.assertNotIn("目标目录不存在", node.get("warnings", []))
+        full = link_index.collection_link_index_payload(self.settings, lite=True, quick=True, refresh_links=True)
+        self.assertNotIn("quick", full)
+        self.reader.assert_called_once()
+        self.assertTrue(self.database_node(full, first)["target_exists"])
+        self.assertFalse(self.database_node(full, second)["target_exists"])
+
+    def test_quick_listing_detects_concurrent_catalog_edit(self):
+        self.save_records([record("Before", None)])
+
+        def changed(**kwargs):
+            self.save_records([record("After", None)])
+            return []
+
+        with patch.object(link_index, "_scan_shortcut_leaves", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "刷新目录"):
+                link_index.collection_link_index_payload(self.settings, lite=True, quick=True)
+
     def test_fresh_saved_catalog_add_delete_and_rename_override_old_derived_index(self) -> None:
         original, removed = self.target("Original"), self.target("Removed")
         self.save_records([record("Original", original), record("Removed", removed)])

@@ -228,7 +228,7 @@
       (summary.empty_target_path || 0) +
       " 项，磁盘未关联 " +
       (summary.unmapped_on_disk || 0) +
-      " 项"
+      " 项" + (data && data.quick ? " · 目标未核验" : "")
     );
   }
 
@@ -826,6 +826,7 @@
 
   function displayLinkPath(node) {
     if (!node) return "";
+    if (node.target_checked === false) return node.target_path || "目标未核验";
     var target = node.shortcut_target_path || node.target_path || "";
     if (target) return String(target);
     if (node.shortcut_exists) return node.target_error ? "目标解析失败" : "目标未解析";
@@ -877,6 +878,7 @@
   function statusLabel(status) {
     var labels = {
       ready: "已配置",
+      target_unchecked: "目标未核验",
       missing_target: "目标丢失",
       missing_catalog_binding: "DB 缺少目录绑定",
       target_mismatch: "快捷方式指向不一致",
@@ -1091,13 +1093,15 @@
       (node.shortcut_exists !== false && node.matched_shortcut_path)));
     var shortcutPath = observedShortcut ? (node.matched_shortcut_path || node.shortcut_path || node.path || "") : "";
     var hasShortcut = !!shortcutPath;
-    var targetPath = (node && (hasShortcut ? (node.shortcut_target_path || node.target_path) : node.target_path)) || "";
+    var unchecked = !!node && node.target_checked === false;
+    var targetPath = (node && (hasShortcut && !unchecked ? (node.shortcut_target_path || node.target_path) : node.target_path)) || "";
     var targetExists = !!(node && (hasShortcut
       ? (node.shortcut_target_exists === true || (node.shortcut_target_exists == null && node.target_exists === true))
       : node.target_exists === true));
     var openPath = hasShortcut ? shortcutPath : targetPath;
     // Real shortcuts may be lazily resolved; only a resolved missing target disables them.
-    var canOpen = !!(openPath && (hasShortcut ? (node.target_resolved !== true || targetExists) : targetExists));
+    var canOpen = !!(openPath && node.status !== "invalid_path" && (unchecked ||
+      (hasShortcut ? (node.target_resolved !== true || targetExists) : targetExists)));
     return (
       ' data-link-index-open="' +
       esc(openPath) +
@@ -1106,7 +1110,7 @@
       '" data-link-target-path="' +
       esc(targetPath) +
       '" data-target-exists="' +
-      esc(targetExists ? "1" : "0") +
+      esc(unchecked ? "unknown" : targetExists ? "1" : "0") +
       '" data-can-open="' +
       esc(canOpen ? "1" : "0") +
       '" data-link-target-error="' +
@@ -1233,7 +1237,9 @@
     for (var i = 0; i < children.length; i++) {
       var child = children[i] || {};
       if (child.type === "link") {
-        var pathTitle = child.shortcut_target_path || child.target_path || child.target_error || "";
+        var pathTitle = child.target_checked === false
+          ? (child.target_path ? "登记目录：" + child.target_path + " · 目标未核验" : "目标未核验")
+          : child.shortcut_target_path || child.target_path || child.target_error || "";
         var pathText = displayLinkPath(child);
         rows +=
           '<tr class="link-index-file-row is-link is-' +
@@ -1332,7 +1338,8 @@
     var start = linkIndexUnmappedPage * UNMAPPED_PAGE_SIZE;
     var rows = items.slice(start, start + UNMAPPED_PAGE_SIZE).map(function (item, index) {
       var resolved = !!item.target_resolved;
-      var status = !resolved ? "目标未解析" : item.target_exists ? "目标目录存在" : "目标目录不存在";
+      var status = data.quick || item.target_checked === false ? "目标未核验" :
+        !resolved ? "目标未解析" : item.target_exists ? "目标目录存在" : "目标目录不存在";
       return '<tr><td>' + esc(String(start + index + 1)) + '</td><td><code>' +
         esc(item.shortcut_path || "路径未知") + '</code></td><td><code>' +
         esc(item.target_path || "未解析") + '</code></td><td>' +
@@ -1349,7 +1356,7 @@
       '<details class="link-index-warnings" open><summary>' +
       esc("实际索引目录中有 " + count + " 个 .lnk 未在 DB 中找到关联。") + '</summary>' +
       (items.length ? '<div class="link-index-list-files"><table class="link-index-files-table"><thead><tr><th>序号</th><th>完整快捷方式路径</th><th>实际目标目录</th><th>实际状态 / 解析错误</th></tr></thead><tbody>' +
-        rows + '</tbody></table></div>' + pager : '<p>当前响应没有具体明细，请点击“重读”获取。</p>') +
+        rows + '</tbody></table></div>' + pager : '<p>当前响应没有具体明细，请点击“核对实际目标”获取。</p>') +
       '</details>'
     );
   }
@@ -1369,7 +1376,7 @@
         '<div class="link-index-actions">' +
         '<button type="button" class="btn secondary sm" data-link-index-action="reload"' +
         (linkIndexFileGenerationBusy ? " disabled" : "") +
-        '>重读</button>' +
+        ' title="重新读取快捷方式并检查目标目录，可能需要一些时间">核对实际目标</button>' +
         '<button type="button" class="btn secondary sm" data-link-index-action="validate"' +
         (loaded && !linkIndexFileGenerationBusy ? "" : " disabled") +
         ">重新校验索引</button>" +
@@ -1402,14 +1409,16 @@
     var refreshLinks = !!opts.refreshLinks;
     linkIndexLoading = true;
     renderLinkIndexPanel();
-    setStatus(refreshLinks ? "实际索引目录刷新中..." : "索引目录读取中...", false);
+    setStatus(refreshLinks ? "正在核对快捷方式和实际目标…" : "索引目录读取中...", false);
     var params = new URLSearchParams();
     params.set("lite", "1");
     if (refreshLinks) params.set("refresh_links", "1");
+    else params.set("quick", "1");
     var out;
     try {
       out = await fetchJson("/api/collection-detail/link-index?" + params.toString(), {
         method: "GET",
+        operationTitle: refreshLinks ? "核对快捷方式和实际目标" : "读取索引目录",
       });
     } catch (error) {
       if (serial !== linkIndexRequestSerial || !linkIndexPanelActive()) return;
@@ -1430,7 +1439,7 @@
     linkIndexUnmappedPage = 0;
     if (resourceRootDrafts === null) ensureResourceRootDrafts(linkIndexState);
     renderLinkIndexPanel();
-    setStatus(refreshLinks ? "实际索引目录观察已更新。" : "", false);
+    setStatus(linkIndexState.quick ? "索引目录已加载，目标未核验。" : refreshLinks ? "实际索引目录观察已更新。" : "", false);
   }
 
   async function loadResourceScanCache() {
@@ -1646,7 +1655,7 @@
       return;
     }
     if (!linkIndexPanelActive()) return;
-    linkIndexState = Object.assign({}, linkIndexState || {}, out.data);
+    mergeIndexResult(out.data);
     var generatedCount = (out.data.index_db && Number(out.data.index_db.item_count || 0)) || Number((out.data.plan_summary || {}).total || 0);
     var emptyCount = Number((out.data.plan_summary || {}).empty_target_path || 0);
     var generatedMsg = "索引缓存已重建：共 " + generatedCount + " 项，空路径 " + emptyCount + " 项。";
@@ -1730,7 +1739,7 @@
         publish((out.data && out.data.error) || "快捷方式补建失败。", true);
         return;
       }
-      linkIndexState = Object.assign({}, linkIndexState || {}, out.data);
+      mergeIndexResult(out.data);
       var result = out.data.file_generation || {};
       var msg = "快捷方式补建完成：创建 " + (result.created || 0) +
         " 个，已有 " + (result.already_exists_count || 0) +
@@ -1745,6 +1754,12 @@
       linkIndexFileGenerationBusy = false;
       if (linkIndexPanelActive()) renderLinkIndexPanel();
     }
+  }
+
+  function mergeIndexResult(result) {
+    linkIndexState = Object.assign({}, linkIndexState || {}, result);
+    // A new full tree replaces the quick view. A summary alone does not.
+    if (result.tree) linkIndexState.quick = result.quick === true;
   }
 
   async function validateLinkIndex() {
@@ -1764,7 +1779,7 @@
       return;
     }
     if (!linkIndexPanelActive()) return;
-    linkIndexState = Object.assign({}, linkIndexState || {}, out.data);
+    mergeIndexResult(out.data);
     if (out.data.validation && out.data.validation.resource_scan_summary) {
       resourceScanState = Object.assign({}, resourceScanState || {}, {
         ok: true,
@@ -1829,6 +1844,10 @@
 
   async function openLinkIndexPath(btn) {
     var canOpen = btn.getAttribute("data-can-open") === "1";
+    if (!canOpen && btn.getAttribute("data-target-exists") === "unknown") {
+      setStatus("没有可安全打开的路径，请先检查目录绑定。", true);
+      return;
+    }
     if (btn.getAttribute("data-target-exists") === "0" && !canOpen) {
       setStatus("目标目录不存在，链接可能已经丢失。", true);
       return;
@@ -1861,6 +1880,9 @@
 
   function linkTooltipText(btn) {
     var target = btn.getAttribute("data-link-target-path") || "";
+    if (btn.getAttribute("data-target-exists") === "unknown") {
+      return target ? "登记目录：" + target + " · 目标未核验" : "目标未核验";
+    }
     if (target) {
       if (btn.getAttribute("data-target-exists") === "0") return target + "（目标不存在）";
       return target;
@@ -1931,7 +1953,7 @@
     tip.hidden = false;
     setLinkTooltipTitle(btn, text);
     placeLinkTooltip(ev);
-    if (!btn.getAttribute("data-link-target-path")) {
+    if (!btn.getAttribute("data-link-target-path") && btn.getAttribute("data-target-exists") !== "unknown") {
       resolveLinkTargetForTooltip(btn, ev).catch(function () {});
     }
   }

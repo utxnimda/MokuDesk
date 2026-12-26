@@ -460,6 +460,7 @@ class JpTvBrowseEditTest(unittest.TestCase):
             legacy = {
                 "collection-info": {"label": "旧收集", "order": 1},
                 "directory-organizer": {"label": "旧整理", "order": 2},
+                "image-manager": {"label": "旧图集入口", "order": 7},
                 "collection-detail": {"label": "我的数据", "order": 3},
                 "catalog-library": {"label": "片库", "order": 9},
             }

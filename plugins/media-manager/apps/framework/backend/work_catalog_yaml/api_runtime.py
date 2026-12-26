@@ -1,8 +1,9 @@
 """Owned worker queues and request adapters for the local filesystem API.
 
-Disk operations run serially, preserving read/modify/write ordering without
-blocking the ASGI loop. Cancelling a queued request cancels its work; work that
-has already started finishes, and application shutdown waits for it.
+The default disk lane preserves read/modify/write ordering. Independent, slow
+readers can opt into bounded serial lanes without holding up saves or each
+other. Cancelling a queued request cancels its work; work that has already
+started finishes, and application shutdown waits for it.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial, wraps
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Literal, TypeVar
 from uuid import uuid4
 
 from starlette.requests import Request
@@ -27,6 +28,9 @@ from work_catalog_yaml.common.operation_logs import OperationLogStore
 
 
 T = TypeVar("T")
+ReadQueue = Literal["scan", "inspection"]
+_READ_QUEUES = ("scan", "inspection")
+_QUEUE_NAMES = ("disk", "network", *_READ_QUEUES)
 
 
 class WorkQueueClosed(RuntimeError):
@@ -111,6 +115,8 @@ class ApiWorkQueue:
 def install_api_queues(app: Any, *, operation_log_root: Path | None = None) -> None:
     app.state.api_disk_queue = ApiWorkQueue()
     app.state.api_network_queue = ApiWorkQueue(workers=2, name="nimda-provider")
+    for name in _READ_QUEUES:
+        setattr(app.state, f"api_{name}_queue", ApiWorkQueue(name=f"nimda-{name}", max_pending=8))
     if not isinstance(getattr(app.state, "operation_registry", None), OperationRegistry):
         app.state.operation_registry = OperationRegistry(log_store=OperationLogStore(operation_log_root) if operation_log_root is not None else None)
 
@@ -118,8 +124,8 @@ def install_api_queues(app: Any, *, operation_log_root: Path | None = None) -> N
 def api_work_queues(app: Any) -> tuple[ApiWorkQueue, ...]:
     state = getattr(app, "state", None)
     return tuple(
-        queue for name in ("api_disk_queue", "api_network_queue")
-        if isinstance(queue := getattr(state, name, None), ApiWorkQueue)
+        queue for name in _QUEUE_NAMES
+        if isinstance(queue := getattr(state, f"api_{name}_queue", None), ApiWorkQueue)
     )
 
 
@@ -137,15 +143,14 @@ async def api_lifespan(app: Any):
 
 
 async def api_health(request: Request) -> JSONResponse:
-    disk, network = api_work_queues(request.app)
-    state = {"disk": disk.snapshot(), "network": network.snapshot()}
+    state = {name: getattr(request.app.state, f"api_{name}_queue").snapshot() for name in _QUEUE_NAMES}
     closing = any(row["closing"] for row in state.values())
     busy = any(row["running"] or row["queued"] for row in state.values())
     return JSONResponse({"ok": not closing, "state": "stopping" if closing else "busy" if busy else "ready", **state})
 
 
-async def _dispatch(request: Request, function: Callable[..., T], value: Any, *, network: bool = False) -> T | JSONResponse:
-    queue = request.app.state.api_network_queue if network else request.app.state.api_disk_queue
+async def _dispatch(request: Request, function: Callable[..., T], value: Any, *, queue_name: str = "disk") -> T | JSONResponse:
+    queue = getattr(request.app.state, f"api_{queue_name}_queue")
     registry = request.app.state.operation_registry
     operation = None
     raw_operation_id = request.headers.get("x-nimda-operation-id")
@@ -181,11 +186,25 @@ async def _dispatch(request: Request, function: Callable[..., T], value: Any, *,
         )
 
 
-def query_endpoint(function: Callable[..., T]) -> Callable[..., Any]:
-    @wraps(function)
-    async def endpoint(request: Request):
-        return await _dispatch(request, function, dict(request.query_params))
-    return endpoint
+def _select_queue(read_queue: ReadQueue | None, network: bool = False) -> str:
+    # Only an endpoint declaration can opt into parallel reads. The request
+    # itself must never be able to move an operation off the serial disk lane.
+    if read_queue is not None:
+        if network or read_queue not in _READ_QUEUES:
+            raise ValueError("Invalid or conflicting read queue")
+        return read_queue
+    return "network" if network else "disk"
+
+
+def query_endpoint(function: Callable[..., T] | None = None, *, read_queue: ReadQueue | None = None):
+    queue_name = _select_queue(read_queue)
+
+    def decorate(handler: Callable[..., T]):
+        @wraps(handler)
+        async def endpoint(request: Request):
+            return await _dispatch(request, handler, dict(request.query_params), queue_name=queue_name)
+        return endpoint
+    return decorate(function) if function is not None else decorate
 
 
 async def _register_operation(registry: OperationRegistry, operation_id: str, title: str):
@@ -220,7 +239,9 @@ async def _invalid_request(request: Request, message: str) -> JSONResponse:
     return JSONResponse({"ok": False, "error": message}, status_code=400, headers={"X-Nimda-Operation-Id": operation.id})
 
 
-def json_endpoint(function: Callable[..., T] | None = None, *, network: bool = False, max_body_bytes: int | None = None):
+def json_endpoint(function: Callable[..., T] | None = None, *, network: bool = False,
+                  max_body_bytes: int | None = None, read_queue: ReadQueue | None = None):
+    queue_name = _select_queue(read_queue, network)
     if max_body_bytes is not None and (type(max_body_bytes) is not int or max_body_bytes < 1):
         raise ValueError("JSON request body limit must be a positive integer")
     def decorate(handler: Callable[..., T]):
@@ -244,7 +265,7 @@ def json_endpoint(function: Callable[..., T] | None = None, *, network: bool = F
                     raise ValueError("not an object")
             except (ValueError, UnicodeError):
                 return await _invalid_request(request, "请求体须为 JSON 对象")
-            return await _dispatch(request, handler, body, network=network)
+            return await _dispatch(request, handler, body, queue_name=queue_name)
         return endpoint
     return decorate(function) if function is not None else decorate
 

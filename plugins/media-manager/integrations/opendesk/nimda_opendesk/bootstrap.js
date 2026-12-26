@@ -28,7 +28,9 @@
   };
   function resource(value) {
     var u = protectedUrl(value);
-    if (!token || !u || !(/^\/api\/catalog-library\/(?:people\/)?assets\/[^/]+$/.test(u.pathname) || /^\/api\/operations\/[^/]+\/log\/file$/.test(u.pathname))) return value;
+    if (!token || !u || !(/^\/api\/catalog-library\/(?:people\/)?assets\/[^/]+$/.test(u.pathname) ||
+        /^\/api\/image-manager\/page\/[0-9a-f]{64}\/(?:thumb|original)$/.test(u.pathname) ||
+        /^\/api\/operations\/[^/]+\/log\/file$/.test(u.pathname))) return value;
     u.searchParams.set("__nimda_session", token);
     return u.href;
   }
