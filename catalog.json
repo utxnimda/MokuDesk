@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1798301969,
+  "generatedAt": 1798311875,
   "app": {
     "latest": "1.9.3",
     "publishedAt": 1798301592,
@@ -38,6 +38,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/media-manager.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.12.2",
+          "channel": "stable",
+          "publishedAt": 1798311856,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "nimda-workspace-0.12.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.12.2/nimda-workspace-0.12.2.ndpkg",
+          "bytes": 24915898,
+          "sha256": "23d0e04e3d9b37fa5d340b857ff217ff66175c18a1695c2faaf6f69231934bf8",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.12.2",
+          "changelog": "## 作品管理器 0.12.2 · Windows x64\n在 MokuDesk 的「功能管理 → 插件库」中选择作品管理器，也可下载 `nimda-workspace-0.12.2.ndpkg` 并手动导入。此版本支持 `hostApi 2`，沿用 `dataSchema 1`。\n### 自 0.10.3 以来\n- **图集加入作品库**。在「图集」品类登记作品、来源、番号和多个本地版本，按作者、标签、格式等信息检索。支持载入本地盘点清单。\n- **自动封面与图集阅读器**。可批量补齐缺少的封面，在详情中选封面和阅读图集。缩略图在本地缓存。\n- **更快打开作品数据**。「索引目录」先按登记资料和快捷方式列出内容。需要检查磁盘上的实际指向时，点击「核对实际目标」。标有「目标未核验」的记录不代表磁盘在线。\n- **人物与组织增量索引**。大型资料库首次建立索引后可跨重启复用。点击「刷新本地列表」更新变化的记录，或选择「全量重建…",
+          "yanked": false
+        },
         {
           "version": "0.10.3",
           "channel": "stable",
