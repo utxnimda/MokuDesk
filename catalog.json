@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1798311875,
+  "generatedAt": 1798320354,
   "app": {
     "latest": "1.9.3",
     "publishedAt": 1798301592,
@@ -523,6 +523,33 @@
           "sha256": "362b4e7127f01de10d899159e7470af23d5ea7a9671e232d1b75c20a5f0a2ff8",
           "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/companion-studio/v0.1.2",
           "changelog": "## 桌宠工坊 0.1.2（MokuDesk 独立页签包）\n适用于 Windows x64 **MokuDesk v1.0.0**（`hostApi: 1`、`dataSchema: 1`）。\n### 核心功能\n- **单张立绘 / 参考视频直转透明循环 APNG**：支持通用 AI API、免费云端开源模型（智谱 `cogvideox-flash`、硅基流动 `FLUX.1-schnell` / `Wan2.1-I2V`、魔搭等，Key 经独立 Windows DPAPI 托管）或本地参考视频抠图封装。\n- **零成本验收与一键动态注册**：支持棋盘底 / 浅色底 / 深色底及 96 / 160 / 256 px 实时预览、免 AI 调整抠图容差，一键注册至 MokuDesk 三端桌宠列表。\n### 安装与校验\n1. 下载 `companion-studio-0.1.2.ndpkg`，在 MokuDesk「功能管理 → 导入…",
+          "yanked": false
+        }
+      ]
+    },
+    {
+      "id": "game-assets",
+      "label": "游戏资源库",
+      "summary": "浏览本地游戏资源，预览模型材质与贴图，自动关联并切换播放 FBX、Unity .anim 和 ActorX 动作。",
+      "author": "MokuDesk",
+      "category": "dev-tools",
+      "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/game-assets.md",
+      "repository": "https://github.com/utxnimda/MokuDesk.git",
+      "versions": [
+        {
+          "version": "0.3.2",
+          "channel": "stable",
+          "publishedAt": 1798320334,
+          "hostApi": 1,
+          "webApp": false,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "game-assets-0.3.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/game-assets/v0.3.2/game-assets-0.3.2.ndpkg",
+          "bytes": 16725132,
+          "sha256": "9dfb198b6af703e85622f33b24e1926f3e2be9ebf74839d3b55edd0e6eb6d973",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/game-assets/v0.3.2",
+          "changelog": "## 游戏资源库 0.3.2 · Windows x64\n首次公开发布。可在 MokuDesk「功能管理 → 插件库」中找到游戏资源库，或下载 `game-assets-0.3.2.ndpkg` 手动导入。选择版本并启用后，从侧栏打开「游戏资源库」。\n### 浏览角色与播放动作\n1. 点击「添加目录」，输入本地资源文件夹的绝对路径，按回车或点击「添加并浏览」。可以收藏常用位置，也可以按需建立子目录索引。\n2. 打开 FBX、OBJ 或 PSK 模型，旋转、缩放查看材质和贴图。找不到贴图时，可在「材质与贴图」中手动指定。预览不会写回模型文件。\n3. 选中角色后，右侧列出匹配的动作。点击切换 FBX、Unity 文本 `.anim` 或 ActorX PSA，支持暂停、逐帧、循环和变速。列表按目录结构和命名关联，实际绑定取决于骨骼兼容性。\n### 兼容与升级\n- 需要支持 WebGL 2 的 WebView2 环境。UE 已导出的…",
           "yanked": false
         }
       ]
