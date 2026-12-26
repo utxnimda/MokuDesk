@@ -11,6 +11,10 @@ from image_manager.inventory import inventory  # noqa: E402
 
 
 def main():
+    # Redirected Windows streams can default to a legacy code page. Keep
+    # Chinese messages and paths printable even after the report is saved.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="只读盘点图集，不联网、不入库、不执行快捷方式")
     parser.add_argument("--root", type=Path, required=True, help="图集根目录的绝对路径")
     parser.add_argument("--ledger", type=Path, help="可选的旧 yande.re 台账")

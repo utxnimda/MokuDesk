@@ -1,5 +1,6 @@
 from pathlib import Path, PureWindowsPath
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -129,19 +130,23 @@ class InventoryTests(unittest.TestCase):
     def test_command_writes_only_a_new_report_outside_root(self):
         script = Path(__file__).resolve().parents[4] / "scripts" / "inventory-images.py"
         self.image("example/sample.png")
-        output = self.base / "preview.json"
+        output = self.base / "盘点预览.json"
 
         def run(target):
             return subprocess.run([sys.executable, "-B", str(script), "--root", str(self.root),
-                                   "--output", str(target)], capture_output=True, timeout=30)
+                                   "--output", str(target)], capture_output=True, timeout=30,
+                                  env={**os.environ, "PYTHONIOENCODING": "cp1252"})
 
         self.assertNotEqual(run(self.root / "inside.json").returncode, 0)
         self.assertFalse((self.root / "inside.json").exists())
         result = run(output)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(output), result.stdout.decode("utf-8"))
         data = output.read_bytes()
         self.assertEqual(json.loads(data)["kind"], "image-inventory")
-        self.assertNotEqual(run(output).returncode, 0)
+        repeated = run(output)
+        self.assertNotEqual(repeated.returncode, 0)
+        self.assertIn("输出路径已存在", repeated.stderr.decode("utf-8"))
         self.assertEqual(output.read_bytes(), data)
 
 
