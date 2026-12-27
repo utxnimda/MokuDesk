@@ -94,6 +94,61 @@ class WorkspaceMCPTests(unittest.TestCase):
         self.addCleanup(owner_lock.release)
         return owner_lock
 
+    def test_yande_collection_and_workflow_on_wire(self):
+        client = self.client()
+        client.init()
+        tools = {t["name"]: t for t in client.send("tools/list", {})["result"]["tools"]}
+        self.assertTrue(tools["inspect_yande_collection"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["preview_yande_sync"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["preview_yande_sync"]["annotations"]["openWorldHint"])
+        self.assertFalse(tools["apply_yande_sync"]["annotations"]["readOnlyHint"])
+        self.assertEqual(tools["preview_yande_sync"]["inputSchema"]["properties"]["post_ids"]["items"]["type"], "integer")
+        skill = client.tool("get_workflow", workflow="media-yande-sync")
+        self.assertFalse(skill.get("isError"), skill)
+        self.assertIn("preview_yande_sync", json.loads(skill["content"][0]["text"])["instructions"])
+        result = client.tool("inspect_yande_collection", post_ids=[123])
+        self.assertFalse(result.get("isError"), result)
+        self.assertEqual(json.loads(result["content"][0]["text"])["total"], 0)
+        self.assertTrue(client.tool("preview_yande_sync", post_ids=["123"])["isError"])
+        self.assertTrue(client.tool("apply_yande_sync", plan_id="yande_test", summary="test")["isError"])
+
+    def test_yande_sync_via_active_owner_checks_files_and_registers_once(self):
+        import hashlib
+        from image_manager import yande_sync
+        from media_manager_app.ai_tools import ToolSession
+
+        self.hold()
+        owner = WorkspaceToolOwner(self.workspace, lambda: ToolSession(server.load_jp_tv_browse_settings()))
+        owner.start()
+        self.addCleanup(owner.stop)
+        client = self.client()
+        client.init()
+
+        def call(name, **args):
+            response = client.tool(name, **args)
+            self.assertFalse(response.get("isError"), response)
+            return json.loads(response["content"][0]["text"])
+
+        directory = self.workspace.parent / "图集"
+        directory.mkdir()
+        originals = {1: b"local fixture", 2: b"missing fixture"}
+        (directory / "yande.re 1.jpg").write_bytes(originals[1])
+        with patch.object(yande_sync, "YandeSource", autospec=True) as source:
+            remote = source.return_value
+            remote.pool.return_value = {"id": 42, "name": "Fixture", "posts": [
+                {"id": key, "status": "active", "rating": "s", "file_ext": "jpg", "file_size": len(data),
+                 "md5": hashlib.md5(data, usedforsecurity=False).hexdigest()} for key, data in originals.items()]}
+            remote.download.side_effect = lambda post, path: path.write_bytes(originals[post["id"]])
+            plan = call("preview_yande_sync", pool_id=42, directory=str(directory))
+            self.assertEqual([row["action"] for row in plan["items"]], ["register", "download"])
+            self.assertEqual(call("inspect_yande_collection", pool_id=42)["total"], 0)
+            remote.download.assert_not_called()
+            applied = call("apply_yande_sync", plan_id=plan["plan_id"], summary=plan["summary"])
+            self.assertEqual(applied["downloaded_ids"], [2])
+            self.assertEqual(call("inspect_yande_collection", pool_id=42)["items"][0]["album_id"], applied["album_id"])
+            self.assertEqual(call("preview_yande_sync", pool_id=42)["status"], "no_changes")
+            remote.download.assert_called_once()
+
     def test_offline_work_and_collection_on_wire(self):
         client = self.client()
         self.assertIn("error", client.send("tools/list", {}))

@@ -2,11 +2,11 @@
 
 作品管理器（原 Nimda）可独立运行，也可作为 MokuDesk 页签使用。模块 ID 为 `nimda-workspace`，使用 `hostApi=2`、`dataSchema=1`。
 
-当前[源码开发版](integrations/opendesk/manifest.json)为 0.12.2。已发布的正式页签见[下载索引](../../docs/downloads.md)。
+当前[源码开发版](integrations/opendesk/manifest.json)为 0.13.1。已发布的正式页签见[下载索引](../../docs/downloads.md)。
 
 页签与弹窗共用后台，关闭弹窗返回页签。两视图各自保留未提交的输入，不自动同步表单草稿。独立应用和插件共用单实例锁，避免同时写入同一工作区。
 
-## 0.12.2 页面导航
+## 0.13.1 页面导航
 
 | 页面 | 用途 |
 | --- | --- |
@@ -89,7 +89,7 @@ MokuDesk 使用已构建、导入并启用的 `nimda-workspace` 包。首次连�
 
 ## 用 AI 建档与登记收集版本
 
-作品管理器提供建档、登记版本和目录归档三个技能。用 `$media-intake` 可以从一个发布目录识别作品、核对已有版本和磁盘、逐版选择压制组，再预览归档及快捷方式。可选择保留原件继续做种。MokuDesk 的 DSH 从启用的页签读取技能，Codex 使用工程提供的 `media-manager` stdio MCP 配置和同一份技能。工作区选择、示例指令及其他 Agent 的接入方法见[使用说明](AI-WORKFLOWS.md#开始使用)。
+作品管理器提供建档、登记版本、目录归档和图集补收四个技能。用 `$media-intake` 可以从一个发布目录识别作品、核对已有版本和磁盘、逐版选择压制组，再预览归档及快捷方式。可选择保留原件继续做种。用 [`$media-yande-sync`](skills/media-yande-sync/SKILL.md) 按 Pool 或上传编号核对已收原图，确认后补图并登记到作品库的图集版本。MokuDesk 的 DSH 从启用的页签读取技能，Codex 使用工程提供的 `media-manager` stdio MCP 配置和同一份技能。工作区选择、示例指令及其他 Agent 的接入方法见[使用说明](AI-WORKFLOWS.md#开始使用)。
 
 AI 归档预览列出拟新增的库项。用户未明确指定的新增项先询问，确认后再执行。BD Box 共通特典随正片保留，不单独登记收集。
 

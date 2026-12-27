@@ -241,6 +241,17 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual({t["name"] for t in catalog["tools"] if t["access"] == "write"},
                          {"apply_work", "apply_collection", "apply_source", "apply_archive", "apply_shortcuts", "cleanup_source"})
         self.assertEqual(len(catalog["tools"]), 16)
+        schemas = {tool["name"]: tool["inputSchema"] for tool in catalog["tools"]}
+        for name, schema in schemas.items():
+            self.assertLessEqual(len(schema["properties"]), 12, name)
+            for rule in schema["properties"].values():
+                if rule["type"] == "array":
+                    self.assertEqual(rule["items"]["type"], "string")
+                    self.assertLessEqual(rule["maxItems"], 32)
+        self.assertIn("media-yande-sync", schemas["get_workflow"]["properties"]["workflow"]["enum"])
+        self.assertEqual(schemas["get_work_inventory"]["properties"]["operation"]["enum"], ["inspect_yande_collection"])
+        self.assertEqual(schemas["get_plan"]["properties"]["post_ids"]["type"], "string")
+        self.assertEqual(schemas["apply_collection"]["required"], ["plan_id", "summary"])
         poll = next(t for t in catalog["tools"] if t["name"] == "get_task")
         self.assertEqual((poll["access"], poll["readOnly"]), ("read", True))
         self.assertEqual({t["method"] for t in catalog["tools"]},
@@ -299,6 +310,52 @@ class ControllerTests(unittest.TestCase):
         self.controller._loader.join(2)
         self.assertTrue(self.controller.configured)
         return self.controller.dispatch
+
+    def test_yande_routes_preserve_read_and_write_boundaries(self):
+        setup_python(Path(__file__).resolve().parents[3])
+        from media_manager_app.ai_tools import ToolSession
+        from image_manager import yande_sync
+
+        session = ToolSession(SimpleNamespace())
+        call = self._start_tool_queue(session.call)
+        private = object()
+        public = {"status": "ready", "summary": "登记 2 张", "new_entries": ["图集"], "items": []}
+        with patch.object(yande_sync, "inspect_collection", return_value={"total": 1}) as inspect, \
+                patch.object(yande_sync, "preview", return_value=(public, private)) as preview, \
+                patch.object(yande_sync, "apply", return_value={"status": "applied"}) as apply:
+            result = call("nimda.get.work.inventory", {"operation": "inspect_yande_collection", "post_ids": "5, 7"})
+            self.assertEqual(result, {"total": 1})
+            inspect.assert_called_once_with({"post_ids": [5, 7]})
+            for invalid in ({"post_ids": "5,?"}, {"post_ids": "0"}, {"post_ids": [5]}, {"pool_id": -1},
+                            {"plan_id": "yande_a", "pool_id": 5}, {"post_ids": "5", "summary": "写入"}):
+                with self.subTest(invalid=invalid), self.assertRaises(ProtocolError) as caught:
+                    call("nimda.get.plan", invalid)
+                self.assertEqual(caught.exception.code, "TOOL_REJECTED")
+            preview.assert_not_called()
+            plan = call("nimda.get.plan", {"post_ids": "5,7", "limit": 2})
+            preview.assert_called_once_with({"post_ids": [5, 7], "limit": 2})
+            self.assertEqual(call("nimda.get.plan", {"plan_id": plan["plan_id"]}), plan)
+            args = {"plan_id": plan["plan_id"], "summary": plan["summary"]}
+            with self.assertRaises(ProtocolError):
+                call("nimda.apply.collection", dict(args, summary="wrong"))
+            apply.assert_not_called()
+            self.assertEqual(call("nimda.apply.collection", args), {"status": "applied"})
+            apply.assert_called_once_with(private)
+            call("nimda.get.plan", {"post_ids": "variants:101"})
+            preview.assert_called_with({"variant_of": 101})
+            call("nimda.get.plan", {"post_ids": "variants:101, 201,202"})
+            preview.assert_called_with({"variant_of": 101, "post_ids": [201, 202]})
+            with self.assertRaises(ProtocolError):
+                call("nimda.get.plan", {"post_ids": "variants:101,?"})
+
+    def test_shared_archive_fits_host_property_limit(self):
+        call = self._start_tool_queue(lambda name, params: params)
+        args = {"folder_name": "系列", "target_root": "S:/TV"}
+        self.assertEqual(call("nimda.preview.archive", args), args)
+        self.assertEqual(call("nimda.preview.archive", dict(args, folder_name="shared:系列")),
+                         dict(args, shared_folder="系列"))
+        with self.assertRaises(ProtocolError):
+            call("nimda.preview.archive", dict(args, folder_name="shared:系列", shared_folder="其他"))
 
     def test_slow_read_and_queued_write_return_receipts_and_run_once(self):
         from nimda_opendesk import tool_tasks

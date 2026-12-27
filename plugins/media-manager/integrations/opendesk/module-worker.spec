@@ -33,8 +33,10 @@ def tree(source, target):
         if path.is_file():
             datas.append((str(path), str(Path(target) / path.relative_to(source).parent)))
 
+from media_manager_app.ai_tools import WORKFLOWS
+
 tree(repo_root / 'apps/framework/frontend', 'application/apps/framework/frontend')
-for skill in ('media-add-work', 'media-add-collection', 'media-intake'):
+for skill in WORKFLOWS:
     workflow = repo_root / 'skills' / skill / 'SKILL.md'
     if not workflow.is_file() or workflow.is_symlink() or workflow.parent.is_symlink():
         raise ValueError(f'Missing or linked work catalog skill: {skill}')

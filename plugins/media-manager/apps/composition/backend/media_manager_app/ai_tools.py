@@ -7,7 +7,7 @@ import re
 from work_catalog_yaml.layout import application_root
 
 
-WORKFLOWS = ("media-add-work", "media-add-collection", "media-intake")
+WORKFLOWS = ("media-add-work", "media-add-collection", "media-intake", "media-yande-sync")
 
 
 def _text(description, length=500):
@@ -32,10 +32,16 @@ _PLAN = _text("当前会话预览返回的计划 ID", 100)
 _APPLY = {"plan_id": _PLAN, "summary": _text("逐字传回预览里的变更摘要，供核对后执行", 320)}
 _PAGE = {"type": "integer", "minimum": 1}
 _WORK = _text("查找或建档后取得的作品标识")
+_YANDE_ID = {**_PAGE, "maximum": 2_147_483_647}
+_YANDE_SOURCE = {
+    "pool_id": {**_YANDE_ID, "description": "yande.re 图集 Pool 编号"},
+    "post_ids": {"type": "array", "description": "上传编号列表，最多 100 个",
+                 "items": _YANDE_ID, "minItems": 1, "maxItems": 100},
+}
 _ASK_FIRST = "未明确指定的新增项须先列给用户确认，确认前不得写库。整理或复制指令不包含新增授权。"
 _TOOLS = {
     tool["name"]: tool for tool in (
-        _tool("get_workflow", "读取作品管理器技能", "归档资源目录用 media-intake，单独建档或登记版本用相应技能。",
+        _tool("get_workflow", "读取作品管理器技能", "归档资源目录用 media-intake，图集查缺用 media-yande-sync，单独建档或登记版本用相应技能。",
               {"workflow": {**_text("技能名"), "enum": list(WORKFLOWS)},
                "group_query": _text("按名称或简称查询原组表", 120), "page": _PAGE}, ["workflow"]),
         _tool("find_work", "查找本地作品", "按片名、别名、作品标识或已绑定的来源 ID 查找作品及已有收集。按页返回。",
@@ -104,6 +110,19 @@ _TOOLS = {
               _APPLY, ["plan_id", "summary"], write=True),
         _tool("cleanup_source", "清理已核验的归档源文件", "仅限用户明确选择清理的复制任务，复核目标、DB、快捷方式及原件后清理本次文件。",
               _APPLY, ["plan_id", "summary"], write=True),
+        _tool("inspect_yande_collection", "查询本地 yande.re 收集", "先读 media-yande-sync。只查本地图集及版本，按 Pool、上传编号或关键词筛选。",
+              {**_YANDE_SOURCE, "query": _text("本地图集关键词", 120), "page": _PAGE,
+               "page_size": {**_PAGE, "maximum": 20, "description": "每页条数，默认 10"}}, []),
+        _tool("preview_yande_sync", "预览 yande.re 图集补全", "仅查询站点元数据并核对本地收集。指定 Pool、Post 列表、闭区间或 variant_of 同图参照编号，不下载图片。",
+              {**_YANDE_SOURCE, "start_id": {**_YANDE_ID, "description": "起始上传编号，区间最多 100 项"},
+               "variant_of": {**_YANDE_ID, "description": "已收录的参照 Post，自动查关联版本。可用 post_ids 指定候选。"},
+               "end_id": {**_YANDE_ID, "description": "结束上传编号"},
+               "directory": _text("用户指定的图片目录"), "album_id": _text("已有图集标识"),
+               "variant_index": {"type": "integer", "minimum": 0, "maximum": 255, "description": "已有图集的版本序号，从 0 开始"},
+               "title": _text("新图集标题", 120), "variant_label": _text("收集版本名", 120),
+               "limit": {**_PAGE, "maximum": 100, "description": "本批最多下载或补登的图片数，默认 50"}}, []),
+        _tool("apply_yande_sync", "补全 yande.re 图集收集", "仅按用户确认的计划下载缺图并登记收集，原样传回计划编号和摘要。",
+              _APPLY, ["plan_id", "summary"], write=True),
     )
 }
 
@@ -111,7 +130,7 @@ _TOOLS = {
 def tool_descriptors():
     tools = deepcopy(list(_TOOLS.values()))
     for tool in tools:
-        if tool["name"] in {"apply_work", "apply_collection", "apply_source", "apply_archive"}:
+        if tool["name"] in {"apply_work", "apply_collection", "apply_source", "apply_archive", "apply_yande_sync"}:
             tool["description"] += _ASK_FIRST
     return tools
 
@@ -121,6 +140,11 @@ def _check_text(value, field, limit):
             or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)
             or ".." in re.split(r"[\\/]", value)):
         raise ValueError(f"字段 {field} 需要不含控制字符或上级路径的短文本")
+
+
+def _check_integer(value, field, rule):
+    if type(value) is not int or value < rule["minimum"] or ("maximum" in rule and value > rule["maximum"]):
+        raise ValueError(f"字段 {field} 需要范围内的整数")
 
 
 def _validate(name, args):
@@ -137,13 +161,15 @@ def _validate(name, args):
             if "enum" in rule and value not in rule["enum"]:
                 raise ValueError(f"字段 {key} 不在可选范围内")
         elif rule["type"] == "integer":
-            if type(value) is not int or value < rule["minimum"] or ("maximum" in rule and value > rule["maximum"]):
-                raise ValueError(f"字段 {key} 需要范围内的整数")
+            _check_integer(value, key, rule)
         elif rule["type"] == "array":
-            if not isinstance(value, list) or len(value) > rule["maxItems"]:
+            if not isinstance(value, list) or not rule.get("minItems", 0) <= len(value) <= rule["maxItems"]:
                 raise ValueError(f"字段 {key} 的列表超出范围")
             for item in value:
-                _check_text(item, key, 240)
+                if rule["items"]["type"] == "integer":
+                    _check_integer(item, key, rule["items"])
+                else:
+                    _check_text(item, key, 240)
 
 
 class ToolSession:
@@ -155,6 +181,7 @@ class ToolSession:
         self.operations = CatalogOperations(settings)
         self.intake = None
         self.sources = None
+        self.yande = None
 
     def call(self, name, arguments):
         _validate(name, arguments)
@@ -184,7 +211,7 @@ class ToolSession:
                 from directory_organizer.release_inspection import lookup_groups
                 return {"workflow": workflow, "instructions": instructions,
                         **lookup_groups(arguments["group_query"], arguments.get("page", 1))}
-            if workflow == "media-intake":
+            if workflow in ("media-intake", "media-yande-sync"):
                 return {"workflow": workflow, "instructions": instructions}
             fields = ("country", "domain", "release_type") if workflow == "media-add-work" else ("press_format", "press_group")
             from work_catalog_yaml.jp_tv.browse_settings import jp_tv_browse_merged_enum_bundle_for_api
@@ -194,6 +221,12 @@ class ToolSession:
             return {"workflow": workflow, "instructions": instructions,
                     "field_examples": options}
         plan_id = arguments.get("plan_id", "")
+        if (name in ("inspect_yande_collection", "preview_yande_sync", "apply_yande_sync")
+                or name == "get_plan" and plan_id.startswith("yande_")):
+            from .yande_plans import YandeSession
+            if self.yande is None:
+                self.yande = YandeSession()
+            return self.yande.call(name, arguments)
         if name in ("lookup_source", "apply_source") or (name == "get_plan" and plan_id.startswith("src_")):
             from catalog_library.intake_sources import SourceSession
             if self.sources is None:

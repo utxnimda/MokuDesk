@@ -164,7 +164,7 @@ class MCP:
             "name": tool["name"], "description": tool["description"],
             "inputSchema": tool["inputSchema"], "annotations": {
                 "title": tool["title"], "readOnlyHint": tool["access"] == "read",
-                "openWorldHint": False,
+                "openWorldHint": tool["name"] in ("preview_yande_sync", "apply_yande_sync"),
             },
         } for tool in descriptors]
         self.names = {tool["name"] for tool in self.tools}

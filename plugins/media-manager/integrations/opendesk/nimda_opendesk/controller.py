@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .protocol import ProtocolError
 from .security import PREFERENCE, SessionGate
-from .tool_tasks import DshToolTasks, GET_TASK
+from .tool_tasks import DshToolTasks, dsh_tools
 
 if getattr(sys, "frozen", False):
     # Build tooling generates this Python constant from the package manifest.
@@ -313,8 +313,7 @@ class Controller:
                 raise ProtocolError("INVALID_PARAMS", "Invalid maximum tool contract version.")
             if version == 1:
                 return {"contractVersion": 1, "tools": []}
-            from media_manager_app.ai_tools import tool_descriptors
-            return {"contractVersion": 2, "tools": [*tool_descriptors(), GET_TASK]}
+            return {"contractVersion": 2, "tools": dsh_tools()}
         if method == "nimda.configure":
             if set(params) == {"chooseOnRestart"} and params["chooseOnRestart"] is True:
                 with self.lock, self.gate.lock:

@@ -6,7 +6,7 @@
 
 在兼容 hostApi 2 的 MokuDesk 中打开「功能管理」，导入已构建的 `nimda-workspace-<版本>.ndpkg`，选择并启用。首次打开填写独立数据工作树的绝对路径，该目录应直接包含 `config/` 与 `data/`。之后点击「弹出窗口」或「嵌入页签」切换。
 
-0.12.2 开发版默认打开「作品库」，另有「人物与组织」和「作品数据」。在「作品库 → [图集](../../apps/features/image-manager/README.md)」管理画集、来源和版本，可自动选封面及阅读本地图片。在「作品数据 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
+0.13.1 开发版默认打开「作品库」，另有「人物与组织」和「作品数据」。在「作品库 → [图集](../../apps/features/image-manager/README.md)」管理画集、来源和版本，可自动选封面及阅读本地图片。在「作品数据 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
 
 ### 在 DSH 中建档和登记收集版本
 
@@ -15,6 +15,23 @@
 AI 归档预览列出拟新增的库项。用户未明确指定的新增项先询问，确认后再执行。BD Box 共通特典随正片保留，不单独登记收集。
 
 遇到英文原名和对应的片假名音译，技能先询问采用哪种写法。单版本作品可按明确选择同步更新库名、标准目录和受管快捷方式。音乐整包仅暂存到指定视频版本的 CD 分类，保留原件，不登记新收集。
+
+宿主 v2 契约最多允许 16 个工具，每个工具最多 12 个参数。DSH 的 `preview_archive` 将共用目录合并到 `folder_name`。仅在明确同意同系列共用同一个目录时，传入 `target_root` 和 `folder_name="shared:目录名"`。本地 stdio MCP 继续传 `shared_folder`，新作同时指定同名的 `folder_name`。
+
+### 在 DSH 中补全 yande.re 图集
+
+用 `get_workflow(workflow="media-yande-sync")` 读取[图集技能](../../skills/media-yande-sync/SKILL.md)。DSH 复用现有工具并保持原有读写权限，MCP 与 DSH 共用同一套查重、下载和登记逻辑。
+
+| 步骤 | DSH | 本地 stdio MCP |
+| --- | --- | --- |
+| 查询本地收集 | `get_work_inventory(operation="inspect_yande_collection", ...)` | `inspect_yande_collection(...)` |
+| 联网查元数据并预览 | `get_plan(pool_id=123)`，不传 `plan_id` | `preview_yande_sync(pool_id=123)` |
+| 核对计划 | `get_plan(plan_id=..., page=1)` | 同左 |
+| 确认后下载并登记 | `apply_collection(plan_id=..., summary=...)` | `apply_yande_sync(plan_id=..., summary=...)` |
+
+预览时可改用 `start_id` 和 `end_id` 指定闭区间，或用 `post_ids` 传上传编号。DSH 传英文逗号分隔的文本（如 `"123,456"`，最多 500 字符），本地 stdio MCP 传整数数组（如 `[123,456]`）。每批最多 100 个上传编号。确认计划前不下载图片。计划的每页最多列 16 张，预览和执行须在同一会话，15 分钟失效。
+
+### 查询任务与恢复
 
 工作区尚未连接时，工具调用会提示先配置工作区。作品管理器后台重启、切换版本或计划过期后，需重新预览。技能参数和 Codex 本地接入见[工作流说明](../../AI-WORKFLOWS.md)。
 

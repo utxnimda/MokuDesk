@@ -14,7 +14,7 @@ def main():
     executable, version = sys.argv[1:]
     skills = Path(executable).parent / '_internal' / 'application' / 'skills'
     source_skills = Path(__file__).resolve().parents[3] / 'skills'
-    for name in ('media-add-work', 'media-add-collection', 'media-intake'):
+    for name in ('media-add-work', 'media-add-collection', 'media-intake', 'media-yande-sync'):
         relative = Path(name) / 'SKILL.md'
         assert (skills / relative).read_bytes() == (source_skills / relative).read_bytes()
     # WebView2 can release its metrics cache shortly after the GUI process exits.
@@ -62,6 +62,9 @@ def main():
                 }
                 schemas = {row['name']: row['inputSchema']['properties'] for row in catalog['tools']}
                 assert 'group_query' in schemas['get_workflow']
+                assert 'media-yande-sync' in schemas['get_workflow']['workflow']['enum']
+                assert 'inspect_yande_collection' in schemas['get_work_inventory']['operation']['enum']
+                assert schemas['get_plan']['post_ids']['type'] == 'string'
                 assert set(schemas['preview_add_collection']['operation']['enum']) == {
                     'add', 'register_group', 'confirm_catalog', 'normalize_directory', 'rename_work'
                 }

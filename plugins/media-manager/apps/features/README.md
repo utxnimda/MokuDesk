@@ -1,6 +1,6 @@
 # Browser Features
 
-The 0.12.2 development version has three top-level tabs.
+The 0.13.1 development version has three top-level tabs.
 
 | Tab | Feature | Scope |
 | --- | --- | --- |
