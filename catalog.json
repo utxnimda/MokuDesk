@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1798320354,
+  "generatedAt": 1798380027,
   "app": {
     "latest": "1.9.3",
     "publishedAt": 1798301592,
@@ -38,6 +38,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/media-manager.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.13.1",
+          "channel": "stable",
+          "publishedAt": 1798380006,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "nimda-workspace-0.13.1.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.13.1/nimda-workspace-0.13.1.ndpkg",
+          "bytes": 24982402,
+          "sha256": "f467402b21e72775ee239aa3d60dc45c53d7fd935fef48dffd3b7adae014b8fc",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.13.1",
+          "changelog": "## 作品管理器 0.13.1 · Windows x64\n### 图集查缺与同图补收\n- 在 Codex 的本地 MCP 或 MokuDesk 的 DSH 中使用 `media-yande-sync`，按 yande.re 的 Pool、Post 列表或连续编号段核对已有收集。预览会列出待下载、已有原图、仅需补登记、冲突与跳过项。\n- 用已有 Post 作为参照，查找同一画面的不同分辨率、格式和压缩版本。确认执行后，程序在临时目录比对画面和局部差异，再将匹配的版本追加到指定收集目录，保留旧图。\n- 原图下载限站点明确标记为安全且状态正常的公开记录。保存前核验格式、大小、MD5、尺寸和完整解码。遇到重复文件、离线目录或归属冲突时可查看具体原因。\n- 修复 Windows 旧编码环境下重定向图集盘点输出时的中文编码问题。\n### 使用与升级\n在 MokuDesk 的「功能管理 → 插件库」中更新作品管理器，或下载 `nimda-…",
+          "yanked": false
+        },
         {
           "version": "0.12.2",
           "channel": "stable",
