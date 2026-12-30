@@ -119,10 +119,10 @@ def _build_catalog_browse_payload(
     for file_number, abs_s in enumerate(abs_paths_ordered):
         fp = Path(abs_s).resolve()
         report_progress("读取作品数据库", completed=file_number, total=len(abs_paths_ordered), unit="文件", detail=fp.name,
-                        context={"stage": "加载收集列表", "action": "读取并解析作品数据库", "source_path": str(fp)})
+                        context={"stage": "加载作品表格", "action": "读取并解析作品数据库", "source_path": str(fp)})
         if not fp.is_file():
             raise OSError(f"数据文件不存在：{fp.name}")
-        with operation_context(stage="加载收集列表", action="读取并解析作品数据库", source_path=str(fp)):
+        with operation_context(stage="加载作品表格", action="读取并解析作品数据库", source_path=str(fp)):
             document = repository.read_document(fp)
         works = document.entries
         yrel = document.relative_path
@@ -221,85 +221,42 @@ def _get_config_api(query: dict[str, str]) -> JSONResponse:
     )
 
 
-@query_endpoint
-def _get_browse_default_api(query: dict[str, str]) -> JSONResponse:
-    try:
-        st, _cfg_used = get_resolved_browse_settings()
-    except ValueError as e:
-        return error_response(str(e), status_code=500)
-    if not st.default_load_enabled():
-        return error_response(
-            "未配置可用的数据：请在配置中设置 paths.filesystem_root（数据 DB 目录），"
-            "且该目录下需存在至少一个 ``*.yaml``。",
-            status_code=400,
-        )
-    abs_paths = [Path(abs_s) for abs_s in st.resolved_catalog_yaml_paths]
-    try:
-        payload, _ann = _build_catalog_browse_payload(st, abs_paths)
-    except ValueError as e:
-        return error_response(str(e), status_code=400)
-    except OSError as e:
-        return error_response(f"无法读取数据：{e}", status_code=400)
-    except Exception as e:
-        return error_response(f"解析失败：{e}", status_code=400)
-
-    if not payload.get("ok"):
-        return JSONResponse(payload, status_code=400)
-
-    annotate_save_capabilities(
-        payload,
-        yaml_disk_abs=None,
-        settings=st,
-        catalog_default=True,
-        catalog_disk_abs_paths=None,
-    )
-    return JSONResponse(payload)
-
-
-@json_endpoint
-def _post_browse_catalog_api(body: dict[str, Any]) -> JSONResponse:
-    try:
-        st, _cfg_used = get_resolved_browse_settings()
-    except ValueError as e:
-        return error_response(str(e), status_code=500)
-    if not st.default_load_enabled():
-        return error_response(
-            "未配置可用的数据：请在配置中设置 paths.filesystem_root（数据 DB 目录），"
-            "且该目录下需存在至少一个 ``*.yaml``。",
-            status_code=400,
-        )
-    paths = body.get("paths")
+def _selected_catalog_paths(st: JpTvBrowseSettings, paths: Any) -> list[Path]:
     if not isinstance(paths, list) or len(paths) == 0:
-        return error_response(
-            "paths 须为非空的字符串数组（数据相对路径，与配置中列出的一致）",
-            status_code=400,
-        )
+        raise ValueError("paths 须为非空的字符串数组（数据相对路径，与配置中列出的一致）")
 
     lk = _catalog_relpath_lookup(st)
     chosen: list[Path] = []
     seen_canon: set[str] = set()
     for raw in paths:
         if not isinstance(raw, str) or not raw.strip():
-            return error_response(
-                "paths 每项须为非空字符串",
-                status_code=400,
-            )
+            raise ValueError("paths 每项须为非空字符串")
         fp = _resolve_path_in_catalog_lookup(lk, raw)
         if fp is None:
-            return error_response(
-                f"不在当前 DB 数据列表中：{raw}",
-                status_code=400,
-            )
+            raise ValueError(f"不在当前 DB 数据列表中：{raw}")
         canon = str(fp.resolve())
         if canon in seen_canon:
             continue
         seen_canon.add(canon)
         chosen.append(fp)
 
-    if not chosen:
-        return error_response("未选中任何有效数据文件", status_code=400)
+    return chosen
 
+
+def _db_browse_response(body: dict[str, Any] | None, album_reader) -> JSONResponse:
     try:
+        st, _cfg_used = get_resolved_browse_settings()
+    except ValueError as e:
+        return error_response(str(e), status_code=500)
+    if not st.default_load_enabled():
+        return error_response(
+            "未配置可用的数据：请在配置中设置 paths.filesystem_root（数据 DB 目录），"
+            "且该目录下需存在至少一个 ``*.yaml``。",
+            status_code=400,
+        )
+    try:
+        chosen = ([Path(path) for path in st.resolved_catalog_yaml_paths] if body is None
+                  else _selected_catalog_paths(st, body.get("paths")))
         payload, abs_ann = _build_catalog_browse_payload(st, chosen)
     except ValueError as e:
         return error_response(str(e), status_code=400)
@@ -316,9 +273,32 @@ def _post_browse_catalog_api(body: dict[str, Any]) -> JSONResponse:
         yaml_disk_abs=None,
         settings=st,
         catalog_default=True,
-        catalog_disk_abs_paths=abs_ann,
+        catalog_disk_abs_paths=None if body is None else abs_ann,
     )
+    # Year-file choices constrain the writable DB only. Albums have their own
+    # IDs and writer, so they never participate in save targets or row indexes.
+    if album_reader is not None:
+        try:
+            payload["album_rows"] = album_reader()
+        except (ValueError, OSError, RuntimeError) as exc:
+            payload.update(album_rows=[], album_error=str(exc) or "图集读取失败，请检查图集库。")
     return JSONResponse(payload)
+
+
+def browse_endpoints(album_reader=None):
+    @query_endpoint
+    def browse_default(query: dict[str, str]) -> JSONResponse:
+        return _db_browse_response(None, album_reader)
+
+    @json_endpoint
+    def browse_catalog(body: dict[str, Any]) -> JSONResponse:
+        return _db_browse_response(body, album_reader)
+
+    return browse_default, browse_catalog
+
+
+# Keep standalone collection callers (including the read-only benchmark) independent.
+_get_browse_default_api, _post_browse_catalog_api = browse_endpoints()
 
 
 @upload_endpoint

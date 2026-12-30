@@ -1,12 +1,15 @@
 # Browser Features
 
-The 0.13.1 development version has three top-level tabs.
+The 0.20.1 development version has four top-level tabs.
 
 | Tab | Feature | Scope |
 | --- | --- | --- |
-| 作品库 (default) | `catalog-library` | Work cards, classifications, playback and source imports |
+| 作品库 (default) | `catalog-library` | Cards, list and editable table, classification filters, album details, playback and source imports |
 | 人物与组织 | `people-catalog` | People, characters, organizations and credits |
-| 作品数据 | `collection-detail` | Collection records (收集列表), shortcut indexes (索引目录) and resource libraries (资源库目录) |
+| [站点收集](site-collection/README.md) | `site-collection` | Independent yande.re Pool and Post progress, review and confirmed sync |
+| 库管理 | `collection-detail` | Resource libraries (资源库目录), shortcut indexes (索引目录), shared configuration and enum settings |
+
+The composition root creates a single library session for the shared configuration and a single editable table. The two library layouts supply a mount point and ordered record identities. Opening 库管理 does not load the editable table. Older workspace settings keep their feature order and custom labels. The former default label 作品数据 maps to 库管理 on read.
 
 The work library includes [image albums](image-manager/README.md) in its combined
 search, sorting and pagination. The album category uses the same navigation,
@@ -18,7 +21,7 @@ entries in existing workspace navigation settings. Historical collection data,
 archive receipts and completion marks remain in the workspace. The shared
 [organizer backend](directory-organizer/README.md) supplies rules for
 [media-intake](../../skills/media-intake/SKILL.md). The directory review panel
-under 作品数据 → 资源库目录 → 目录核对 checks one directory at a time and
+under 库管理 → 资源库目录 → 目录核对 checks one directory at a time and
 allows marking or unmarking completion. It never moves or renames media.
 
 The library reuses the collection catalog and editor rather than introducing a

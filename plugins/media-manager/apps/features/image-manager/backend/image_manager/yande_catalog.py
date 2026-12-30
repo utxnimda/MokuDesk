@@ -9,7 +9,7 @@ import re
 
 from work_catalog_yaml.layout import application_root, workspace_root
 
-from . import model, service
+from . import album_layout, model, service
 from .scan import _IMAGE_TYPES, _skip
 from .yande_local import validate_target
 
@@ -79,7 +79,7 @@ def inspect_collection(body):
         if wanted and wanted.isdisjoint(_registered(row) | _sources(row, "post")):
             continue
         if query and not any(query in field.casefold() for field in (
-                row["id"], row["title"], row["originalTitle"], row["code"], row["artist"])):
+                row["id"], row["title"], row["originalTitle"], row["code"], row.get("legacyCode", ""), row["artist"])):
             continue
         hits.append(row)
     return {
@@ -107,10 +107,59 @@ class Target:
     new_entries: list[str]
     new_source: bool
     new_variant: bool
+    pool_id: int | None = None
 
     @property
     def variant(self):
         return self.row["variants"][self.index]
+
+    @property
+    def shared(self):
+        return album_layout.is_yande_dir(self.path)
+
+
+def loose_title(number):
+    first = int(number) // 1000 * 1000
+    return f"散图 {first:07}–{first+999:07}"
+
+
+def shared_match(version, number):
+    """Match a full Post range, but never extend a mixed legacy membership by guessing."""
+    known = version["yandePostIds"]
+    return str(number) in known or bool(known and {int(n) // 1000 for n in known} == {int(number) // 1000})
+
+
+def _shared_selection(directory, rows, row, ids, title, pool_id, explicit, index):
+    if not ids or pool_id or len({loose_title(n) for n in ids}) != 1:
+        raise ValueError("共享散图目录只接受同一千号段的 Post，Pool 请使用独立图集目录")
+    number = int(next(iter(ids)))
+    expected = loose_title(number)
+    base = album_layout.yande_base(directory)
+    root = base.parent.parent / "Albums"
+    destination = album_layout.yande_folder(root, number)
+    if directory != destination and not (row and directory == base):
+        raise ValueError(f"该 Post 应归入 {destination.name} 万号段目录，旧平铺目录仅允许续收已登记号段")
+    if not base.exists():
+        if not album_layout.uses_groups(root, rows):
+            raise ValueError("首次创建 Singles/Yande 需要已登记的分组图库")
+        check_directory(root)
+        if not root.is_dir():
+            raise ValueError("分组图库离线，请先检查目录")
+    if row:
+        if (not explicit or index is None or "fileNames" not in row["variants"][index]
+                or not all(shared_match(row["variants"][index], n) for n in ids)):
+            raise ValueError("请用 album_id 明确指定同号段的已登记散图")
+        if directory != base and any(loose_title(n) != expected for n in row["variants"][index]["yandePostIds"]):
+            raise ValueError("已登记的散图包含其他千号段，请先核对归属")
+    elif title != expected:
+        raise ValueError(f"新增散图需指定《{expected}》，已有号段请提供 album_id")
+    for other in rows:
+        if other["id"] == explicit:
+            continue
+        for version in other["variants"]:
+            if album_layout.yande_base(Path(version["path"])) == base and (
+                    "fileNames" not in version or any(shared_match(version, n) for n in ids)):
+                raise ValueError("共享目录已有相应号段或独占版本，请核对登记并提供 album_id")
 
 
 def resolve_target(body, rows, pool_id, pool_name, ids):
@@ -122,7 +171,7 @@ def resolve_target(body, rows, pool_id, pool_name, ids):
     if directory:
         check_directory(directory)
     owners = {r["id"] for r in rows if pool_id and str(pool_id) in _sources(r, "pool")}
-    if directory:
+    if directory and not album_layout.is_yande_dir(directory):
         owners.update(r["id"] for r in rows if any(Path(v["path"]) == directory for v in r["variants"]))
     if explicit:
         owners.add(explicit)
@@ -156,6 +205,11 @@ def resolve_target(body, rows, pool_id, pool_name, ids):
                 raise ValueError("同步不能改写已有版本名")
     elif index is not None:
         raise ValueError("请先指定已有图集，再选择版本下标")
+    shared = directory is not None and album_layout.is_yande_dir(directory)
+    if shared:
+        _shared_selection(directory, rows, row, ids, title, pool_id, explicit, index)
+    elif row and any("fileNames" in v for v in row["variants"]):
+        raise ValueError("非站点散图目录不能绑定 yande.re 下载")
     if not directory or (not row and not title and not pool_name):
         return None, {
             "reason": "请指定目标图集和版本，或提供独立目录及新图集名",
@@ -163,11 +217,31 @@ def resolve_target(body, rows, pool_id, pool_name, ids):
             "candidate_count": 1 if row else len(candidates),
         }
     if not row:
-        title = title or text(pool_name, "Pool 名称")
-        row = model.album({"title": title})
+        # A Pool label may be a whole release line, including artist, event and
+        # source annotations. Retain it for lookup without claiming it as a title.
+        draft = {"title": title or f"待核实 · Pool {pool_id:06}", "originalTitle": pool_name}
+        if shared:
+            draft.update(directory=str(directory), archiveState="Loose")
+        if not title:
+            draft["tags"] = ["资料待核实"]
+        row = model.album(draft)
+        title = row["title"]
         new_entries.append(f"图集《{title}》")
     new_variant = index is None
     if new_variant:
+        # A legacy book named "A" may occupy a proposed group's directory.
+        # Check before transferring, even if the registered versions are nested.
+        home = album_layout.album_home(directory, row["title"])
+        if home:
+            root = album_layout.library_root(home)
+            reserved = {home}
+            if home.parent != root:
+                reserved.update((home.parent, root / home.name))
+            for other in rows:
+                if other["id"] != row["id"] and other.get("directory"):
+                    existing = Path(other["directory"])
+                    if existing in reserved or existing.parent == home:
+                        raise ValueError("图集目录或分组已被其他图集占用，请核对归属")
         index = len(row["variants"])
         row["variants"].append({"label": label or "yande.re 原图", "path": str(directory)})
         new_entries.append(f"收集版本 {row['variants'][index]['label']}")
@@ -176,8 +250,11 @@ def resolve_target(body, rows, pool_id, pool_name, ids):
         row["sources"].append({"platform": "yande.re", "kind": "pool", "externalId": str(pool_id)})
         new_entries.append(f"来源 yande.re Pool {pool_id}")
     row = model.album(row)
-    model.validate_unique([r for r in rows if r["id"] != row["id"]] + [row])
-    return Target(row, index, directory, new_entries, new_source, new_variant), {}
+    # A new shared range has no files until successful verification. Validate
+    # again under the write lock with its exact nonempty fileNames below.
+    if not (shared and new_variant):
+        model.validate_unique([r for r in rows if r["id"] != row["id"]] + [row])
+    return Target(row, index, directory, new_entries, new_source, new_variant, pool_id), {}
 
 
 def add_post_sources(target, post_ids):
@@ -185,7 +262,7 @@ def add_post_sources(target, post_ids):
     row = target.row
     known = _sources(row, "post")
     pending = [str(n) for n in post_ids if str(n) not in known]
-    room = 256 - len(row["sources"])
+    room = max(0, 256 - len(row["sources"]))
     for number in pending[:room]:
         row["sources"].append({"platform": "yande.re", "kind": "post", "externalId": number})
     if pending[:room]:
@@ -195,17 +272,23 @@ def add_post_sources(target, post_ids):
     return pending[room:]
 
 
-def snapshot(directory):
+def snapshot(directory, *, members=None):
     """Same one-level scope as the reader. Include identity to catch concurrent edits."""
     check_directory(directory)
     if not directory.exists():
         return None
     files = {}
-    for path in directory.iterdir():
+    paths = directory.iterdir() if members is None else (directory / name for name in members)
+    for path in paths:
         suffix = path.suffix.lower()[1:]
         if suffix not in _IMAGE_TYPES:
             continue
-        info = path.lstat()
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if members is not None:
+                continue  # Caller checks the exact set, including any approved recovery.
+            raise
         if _skip(info) or not path.is_file():
             raise ValueError("目标包含链接、脱机或非常规图片，请先检查目录")
         files[path.name] = (info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino)
@@ -217,14 +300,27 @@ def snapshot(directory):
 def register(target, revision, post_ids, files, *, bind_only):
     variant = target.variant
     variant["yandePostIds"] = list(dict.fromkeys([*variant["yandePostIds"], *map(str, post_ids)]))
+    accepted = set(map(str, post_ids))
+    sources = [s for s in target.row["sources"] if s["platform"] == "yande.re" and (
+        (s["kind"] == "pool" and s["externalId"] == str(target.pool_id))
+        or (s["kind"] == "post" and s["externalId"] in accepted)
+    )]
     if not bind_only:
+        if target.shared:
+            old = variant.get("fileNames", [])
+            if not set(old).issubset(files):
+                raise ValueError("共享散图清单中的旧文件缺失，已保留原登记")
+            variant["fileNames"] = [*old, *sorted(files.keys() - set(old))]
         variant["imageCount"] = len(files)
         variant["sizeBytes"] = sum(values[0] for values in files.values())
         if (not variant["format"] or target.new_variant
                 or set(variant["format"].split(" + ")) <= set(_IMAGE_TYPES.values())):
             formats = {_IMAGE_TYPES[Path(name).suffix.lower()[1:]] for name in files}
             variant["format"] = " + ".join(sorted(formats))
-    result = service.save({"revision": revision, "album": target.row})
-    saved = next(row for row in result["albums"] if any(Path(v["path"]) == target.path for v in row["variants"]))
+    result = service.save({"revision": revision, "album": target.row},
+                          collected_sources=(target.index, sources))
+    saved = next(row for row in result["albums"] if any(
+        Path(v["path"]) == target.path and (not target.shared or v.get("fileNames") == variant["fileNames"])
+        for v in row["variants"]))
     return {"album_id": saved["id"], "variant_index": target.index, "revision": result["revision"],
             "image_count": variant["imageCount"], "size_bytes": variant["sizeBytes"]}

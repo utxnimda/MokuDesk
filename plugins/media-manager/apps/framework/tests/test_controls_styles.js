@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
 
 test("shared control tokens are loaded after all feature styles and opt in on the app body", () => {
   const styles = [...html.matchAll(/href="([^"]+\.css\?v=\d+)"/g)].map(match => match[1]);
-  assert.equal(styles.at(-1), "./styles/controls.css?v=198");
+  assert.equal(styles.at(-1), "./styles/controls.css?v=213");
   assert.match(html, /<body class="nimda-ui">/);
   for (const token of ["--ui-control-height", "--ui-control-padding", "--ui-control-font-size", "--ui-radius", "--ui-action-border", "--ui-active-bg", "--ui-hover-bg", "--ui-active-border"]) assert.ok(css.includes(token));
   assert.match(css, /--ui-control-height:\s*30px/);

@@ -4,4 +4,5 @@ app:
   features:
     - {id: catalog-library, label: 作品库, order: 5}
     - {id: people-catalog, label: 人物与组织, order: 6}
-    - {id: collection-detail, label: 作品数据, order: 10}
+    - {id: site-collection, label: 站点收集, order: 8}
+    - {id: collection-detail, label: 库管理, order: 10}

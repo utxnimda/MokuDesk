@@ -449,7 +449,7 @@ def _preserve_collection_extensions(previous: dict[str, Any], updated: dict[str,
                              for key in ("press_format", "press_group", "press_path"))]
             if original is not None:
                 if type(original) is not int or original < 0 or original >= len(old) or original in used:
-                    raise ValueError("压制记录来源序号已变化或重复，请重新加载收集列表")
+                    raise ValueError("压制记录来源序号已变化或重复，请重新加载作品表格")
                 index = original
             else:
                 index = exact[0] if len(exact) == 1 else position if len(old) == len(new) and position not in used else None

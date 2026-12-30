@@ -6,7 +6,8 @@ import stat
 import tempfile
 import textwrap
 import unittest
-from pathlib import Path
+from contextlib import nullcontext
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -950,6 +951,109 @@ class JpTvLinkIndexTest(unittest.TestCase):
             self.assertEqual(first["work_name"], "Work A")
             self.assertEqual(first["press_info"], "BDRip")
             self.assertEqual(first["relpath"], "Series A/Work A_BDRip")
+
+    def test_protected_names_only_apply_to_windows_volume_roots_by_default(self) -> None:
+        drive = PureWindowsPath("Q:/")
+        media = drive / "Media"
+        for name in ("SYSTEM volume INFORMATION", "$Recycle.Bin"):
+            with self.subTest(name=name):
+                self.assertTrue(link_index_mod.resource_name_excluded(drive, drive / name, []))
+                self.assertFalse(link_index_mod.resource_name_excluded(drive, media / name, []))
+                self.assertFalse(link_index_mod.resource_name_excluded(media, media / name, []))
+                self.assertFalse(link_index_mod.resource_name_excluded(drive, drive / (name + " Archive"), []))
+                self.assertTrue(link_index_mod.resource_name_excluded(media, media / name, [name.lower()]))
+
+    def test_resource_scan_does_not_open_or_count_windows_protected_directories(self) -> None:
+        class DrivePath(PureWindowsPath):
+            def stat(self):
+                return SimpleNamespace(st_mode=stat.S_IFDIR, st_mtime=100)
+
+            def is_dir(self):
+                return True
+
+            def is_symlink(self):
+                return False
+
+        drive = DrivePath("Q:/")
+        def forbidden_probe():
+            self.fail("A protected path must be skipped before probing its attributes")
+
+        entries = [SimpleNamespace(name=name, path=str(drive / name), is_dir=forbidden_probe)
+                   for name in ("System Volume Information", "$recycle.bin")]
+        entries.append(SimpleNamespace(name="Media", path=str(drive / "Media"), is_dir=lambda: True))
+
+        def scandir(path):
+            self.assertIn(path, (drive, drive / "Media"))
+            return nullcontext(entries if path == drive else [])
+
+        with (
+            patch.object(link_index_mod, "resource_roots", return_value=[drive]),
+            patch.object(link_index_mod, "resource_excludes_for_root", return_value=[]),
+            patch.object(link_index_mod, "_path_compare_key", side_effect=str),
+            patch.object(link_index_mod, "Path", DrivePath),
+            patch.object(link_index_mod, "os", SimpleNamespace(scandir=scandir)),
+        ):
+            result = scan_resource_libraries_payload()
+
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["dir_count"], 1)
+        self.assertEqual([s["name"] for s in result["roots"][0]["series"]], ["Media"])
+
+    def test_cached_resource_scan_hides_only_protected_directory_failures_without_rewriting(self) -> None:
+        drive = PureWindowsPath("Q:/")
+        names = ("System Volume Information", "$Recycle.Bin", "Private")
+        folders, series, issues = [], [], []
+        for name in names:
+            path = str(drive / name)
+            error = f"[WinError 5] 拒绝访问。: {path!r}"
+            row = {"name": name, "path": path, "error": error, "children": []}
+            series.append({**row, "relpath": name})
+            folders.append({**row, "type": "folder", "relpath": f"root:0/{name}", "files": [],
+                            "dir_count": 0, "file_count": 0, "size": 0, "total_child_count": 0})
+            issues.append({"code": "resource-scan-incomplete", "action": "读取目录", "stage": "扫描资源库",
+                           "source_path": path, "path": path, "reason": error, "message": error})
+        issues.append({"code": "resource-scan-limit", "source_path": str(drive), "message": "扫描数量达到上限"})
+        issues.append({**issues[0], "path": str(drive / "Media")})
+        issues.append({**issues[0], "code": "resource-scan-limit"})
+        counts = {"dir_count": 3, "file_count": 1, "size": 42, "direct_child_count": 4, "total_child_count": 4}
+        root_node = {**counts, "type": "folder", "name": str(drive), "path": str(drive), "relpath": "root:0",
+                     "children": folders, "files": [{"name": "keep.txt", "size": 42}]}
+        tree = {**link_index_mod._empty_resource_tree(), **counts, "direct_child_count": 1, "children": [root_node]}
+        summary = {**counts, "series_count": 3, "truncated": True}
+        config = {"resource_roots": [str(drive)], "resource_excludes": {str(drive): []}}
+        payload = {"issues": issues, "config": config, "summary": summary, "scanned_at": "2026-01-01T01:02:03",
+                   "roots": [{**summary, "root": str(drive), "series": series, "exists": True}]}
+        manifest = link_index_mod._resource_scan_cache_path()
+        node_dir = link_index_mod._resource_scan_node_dir()
+        saved = link_index_mod.publish_resource_snapshot(manifest, node_dir, payload, tree)
+        root_cache = link_index_mod.node_cache_path(node_dir, "root:0", saved["generation"])
+        before = (manifest.read_bytes(), root_cache.read_bytes())
+
+        with (
+            patch.object(link_index_mod, "collection_link_index_config_json", return_value=config),
+            patch.object(link_index_mod, "_resource_path_for_relpath", return_value=drive),
+        ):
+            result = resource_libraries_cached_payload()
+            node = resource_libraries_node_payload("root:0")["node"]
+
+        self.assertTrue(result["cached"])
+        self.assertEqual(result["generation"], saved["generation"])
+        self.assertEqual(result["scanned_at"], payload["scanned_at"])
+        self.assertEqual(result["issues"], issues[2:])
+        self.assertEqual(result["roots"][0]["series"], series[2:])
+        self.assertTrue(result["summary"]["truncated"])
+        self.assertEqual(result["summary"]["series_count"], 1)
+        self.assertEqual(result["tree"]["direct_child_count"], 1)
+        self.assertEqual(result["tree"]["total_child_count"], 2)
+        self.assertEqual([child["name"] for child in node["children"]], ["Private"])
+        self.assertEqual(node["files"], root_node["files"])
+        for item in (result["summary"], result["roots"][0], result["tree"]["children"][0], node):
+            self.assertEqual(item["dir_count"], 1)
+            self.assertEqual(item["total_child_count"], 2)
+            self.assertEqual(item["direct_child_count"], 2)
+            self.assertEqual(item["file_count"], 1)
+            self.assertEqual(item["size"], 42)
+        self.assertEqual((manifest.read_bytes(), root_cache.read_bytes()), before)
 
     def test_resource_libraries_scan_defers_deep_resource_children(self) -> None:
         with tempfile.TemporaryDirectory() as td:

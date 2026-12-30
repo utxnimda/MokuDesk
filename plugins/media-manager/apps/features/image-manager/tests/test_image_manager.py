@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from catalog_library import assets
-from image_manager import service
+from image_manager import model, service
 
 
 def cover(fmt="PNG", size=(8, 6), *, animated=False):
@@ -38,6 +38,21 @@ class ImageManagerTest(unittest.TestCase):
 
     def save(self, row, state=None, **options):
         return service.save({"revision": (state or self.initial)["revision"], "album": row, **options})
+
+    def test_flat_directory_is_derived_only_from_one_unambiguous_album(self):
+        def save(*paths, directory="", title="Plain"):
+            result = self.save(dict(title=title, directory=directory,
+                                    variants=[dict(path=p) for p in paths]), service.list_albums({}))
+            return result["albums"][-1].get("directory", "")
+        self.assertEqual(save("D:/Albums/Sky/Raw", "D:/Albums/Sky/PNG"), r"D:\Albums\Sky")
+        self.assertEqual(save("D:/Albums/Sun", "E:/Albums/Moon"), "")
+        self.assertEqual(save("D:/Albums/file.png"), "")
+        self.assertEqual(save("D:/Artists/New"), "")
+        self.assertEqual(save("D:/Albums/Book/First", directory="E:/Linked"), "E:/Linked")
+        self.assertEqual(save("D:/Albums/C/Colors/Raw/V2", "D:/Albums/C/Colors/PNG"), r"D:\Albums\C\Colors")
+        self.assertEqual(save("D:/Albums/C/Cloud", "D:/Albums/C/Coffee"), "")
+        self.assertEqual(save("D:/Albums/A/Raw", "D:/Albums/A/page.png", title="A"), r"D:\Albums\A")
+        self.assertEqual(save("D:/Albums/A/A/PNG", title="A"), r"D:\Albums\A\A")
 
     def test_upload_preserve_replace_unlink_and_reuse_local_covers(self):
         image = cover()
@@ -66,12 +81,13 @@ class ImageManagerTest(unittest.TestCase):
         self.assertEqual(service.list_albums({}), removed)
 
     def test_old_records_read_without_cover_and_reject_direct_urls(self):
-        saved = self.save({"title": "之前的图集"})
-        state = json.loads(self.path.read_text("utf-8"))
+        self.root.mkdir()
+        old = model.album({"id": "1" * 32, "title": "之前的图集"})
+        state = {"schema_version": 1, "albums": [dict(old)]}
         state["albums"][0].pop("coverUrl", None)
         self.path.write_text(json.dumps(state), encoding="utf-8")
         loaded = service.list_albums({})
-        self.assertEqual(loaded["albums"], saved["albums"])
+        self.assertEqual(loaded["albums"], [old])
         for url in ("https://example.org/image.jpg", "file:///etc/hosts", "/api/catalog-library/assets/../x.png",
                     "/api/catalog-library/assets/" + "f" * 64 + ".png"):
             with self.subTest(url=url), self.assertRaises(ValueError):
@@ -100,7 +116,7 @@ class ImageManagerTest(unittest.TestCase):
         from work_catalog_yaml.persistence import atomic_write_bytes
 
         def fail_album(path, data):
-            if path == self.path:
+            if path.suffix == ".yaml":
                 raise OSError("simulated failure")
             atomic_write_bytes(path, data)
 
@@ -142,11 +158,16 @@ class ImageManagerTest(unittest.TestCase):
         result = self.save(dict(row, variants=variants), saved)
         updated, = result["albums"]
         self.assertEqual(updated["id"], row["id"])
-        self.assertEqual(updated["variants"][0], dict(variants[0], yandePostIds=["7", "3"]))
-        self.assertEqual(updated["variants"][1], dict(variants[1], yandePostIds=[]))
+        for version, expected, posts in zip(updated["variants"], variants, (["7", "3"], [])):
+            self.assertRegex(version["variantId"], r"^[0-9a-f]{32}$")
+            for field, value in dict(expected, yandePostIds=posts).items():
+                self.assertEqual(version[field], value)
         self.assertEqual(service.list_albums({}), result)
         self.assertEqual(self.save(updated, result), result)
-        self.assertEqual(json.loads(self.path.read_text("utf-8"))["schema_version"], 1)
+        marker = json.loads(self.path.read_text("utf-8"))
+        self.assertRegex(marker.pop("generation"), r"^[0-9a-f]{32}$")
+        self.assertEqual(marker, {"schema_version": 2, "album_ids": [row["id"]]})
+        self.assertTrue((self.root / "albums" / f"{row['id']}.yaml").is_file())
 
     def test_source_and_path_collisions_preserve_previous_records(self):
         first = self.save({

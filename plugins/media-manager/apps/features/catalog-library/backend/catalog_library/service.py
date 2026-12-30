@@ -246,7 +246,7 @@ def browse(body=None, *, settings, data_root=None, album_cards=None) -> dict:
     labels = {item["domain"]: item["domain_label"] for item in items}
     if album_cards is not None:
         domain_counts["image-album"] = len(album_cards)
-        labels["image-album"] = "图集"
+        labels["image-album"] = "Albums"
         year_counts.update(card["year"] for card in album_cards if card["year"])
     facets = {"domains": [{"value": key, "label": labels.get(key, key), "count": count} for key, count in sorted(domain_counts.items())],
               "years": [{"value": key, "count": count} for key, count in sorted(year_counts.items(), reverse=True)],
@@ -281,7 +281,13 @@ def browse(body=None, *, settings, data_root=None, album_cards=None) -> dict:
     if sort not in {"name", "name_asc", "date_desc", "date_asc", "series_order"}:
         raise ValueError("不支持的排序方式")
     if sort in {"name", "name_asc"}:
-        filtered.sort(key=lambda item: (_normal(item["name"]), item["id"]))
+        def by_name(item):
+            # Same-name magazine issues use their own metadata, never random album IDs.
+            issue = item.get("issue", "") if item["domain"] == "image-album" else ""
+            stamp = item.get("begin_date") if item["domain"] == "image-album" else ""
+            return (_normal(item["name"]), stamp or "99999999",
+                    issue.zfill(12) if issue.isdecimal() else issue, item.get("album_post_range", ""), item["id"])
+        filtered.sort(key=by_name)
     elif sort == "series_order":
         filtered.sort(key=lambda item: (next((tag.get("order", float("inf")) for tag in item["classifications"] if tag["value_id"] == classification), float("inf")), _normal(item["name"])))
     else:
@@ -290,14 +296,23 @@ def browse(body=None, *, settings, data_root=None, album_cards=None) -> dict:
         known = [item for item in filtered if item["begin_date"]]
         unknown = [item for item in filtered if not item["begin_date"]]
         known.sort(key=lambda item: (item["begin_date"], _normal(item["name"])), reverse=sort == "date_desc")
-        filtered = known + sorted(unknown, key=lambda item: _normal(item["name"]))
+        filtered = known + sorted(unknown, key=lambda item: (_normal(item["name"]), item.get("album_post_range", "")))
     page_size = _number(body.get("page_size"), 24, 100, "page_size")
     page = _number(body.get("page"), 1, 1000000, "page")
     page = min(page, max(1, (len(filtered) + page_size - 1) // page_size))
     start = (page - 1) * page_size
-    return {"ok": True, "items": filtered[start:start + page_size], "total": len(filtered), "page": page, "page_size": page_size,
+    result = {"ok": True, "items": filtered[start:start + page_size], "total": len(filtered), "page": page, "page_size": page_size,
             "facets": facets, "classification_revision": definitions_payload["revision"],
             "legacy_count": sum(not item["stable_id"] for item in items)}
+    if body.get("table") is True:
+        # The editable sheet owns its drafts and source hashes. Only project
+        # ordered identities here, across all pages of the very same query.
+        result["table_rows"] = [
+            {"id": item["id"], "album_id": item["album_id"]} if item.get("album_id") else
+            {"id": item["id"], "ref": {key: item["ref"][key] for key in ("yaml_source_rel", "index_in_file")}}
+            for item in filtered
+        ]
+    return result
 
 
 def display_settings_payload(body=None, *, settings):

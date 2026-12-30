@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from work_catalog_yaml.layout import workspace_root
 
-from . import service
+from . import album_layout, service
 from .yande_catalog import (
     Target, add_post_sources, check_directory, inspect_collection, integer, post_list, register, require_fields,
     resolve_target, snapshot, text,
@@ -41,6 +41,7 @@ class _Plan:
     bind_only: bool
     references: dict[int, Path]
     anchor: tuple[dict, dict] | None
+    create_groups: tuple[Path, ...]
 
 
 def _request(body, source):
@@ -71,7 +72,8 @@ def _reference_check(target, anchor):
     # Only the chosen file is read as comparison input. Identical references in
     # backup versions are harmless. All actual downloads still check every album.
     local = {"id": target.row["id"], "variants": [target.variant]}
-    return inspect_local([local], target.path, [anchor], verify_quality=True)[anchor["id"]]
+    return inspect_local([local], target.path, [anchor], verify_quality=True,
+                         target_album_id=target.row["id"])[anchor["id"]]
 
 
 def _variants(body, rows, source):
@@ -136,12 +138,30 @@ def _summary(target, pool_id, posts, downloads, size, deferred, existing):
             f"下载 {len(downloads)} 张（{size} 字节），补登记 {adopted} 张，待下批 {deferred} 张，目录 {folder}")
 
 
-def preview(body):
+def _missing_groups(target):
+    """List only the derived parent directories covered by confirmation, in creation order."""
+    parent = target.path.parent
+    if os.path.lexists(parent):
+        return ()
+    if target.shared:
+        base = album_layout.yande_base(target.path)
+        parents = (base.parent, base) if base != target.path else (base.parent,)
+        return tuple(part for part in parents if not os.path.lexists(part))
+    title = target.row["title"]
+    if (album_layout.library_root(target.path) != parent.parent
+            or (parent.name == album_layout.INCOMING and
+                (not target.pool_id or target.path.name != f"Pool {target.pool_id:06}"))
+            or (parent.name != album_layout.INCOMING and parent.name != album_layout.bucket(title))):
+        raise ValueError("缺少目标父目录，请核对 Albums 分组与图集标题或待核实 Pool 编号")
+    return (parent,)
+
+
+def preview(body, *, source=None, member_ids=None):
     require_fields(body, _FIELDS)
     limit = integer(body.get("limit", 50), "limit", high=100)
     listing = service.list_albums({})
     rows = listing["albums"]
-    source = YandeSource()
+    source = source or YandeSource()
     pool_id = body.get("pool_id")
     anchor = None
     if "variant_of" in body:
@@ -149,12 +169,25 @@ def preview(body):
         name, prompt = "", {"variant_of": body["variant_of"]}
     else:
         ids, remote, name = _request(body, source)
+        # The manager queue commits one file at a time. IDs may only narrow a
+        # publicly fetched Pool, never substitute posts or URLs from a client.
+        if member_ids is not None:
+            if not pool_id or not set(member_ids) <= set(ids):
+                raise ValueError("待收录的图片与 Pool 成员不一致")
+            ids = [number for number in ids if number in member_ids]
         target, prompt = resolve_target(body, rows, pool_id, name, set(map(str, ids)))
     directory = target.path if target else None
-    before = snapshot(directory) if directory else None
+    members = set(target.variant.get("fileNames", [])) if target and target.shared else None
+    before = snapshot(directory) if directory and members is None else None
+    create_groups = _missing_groups(target) if target else ()
     skipped = {n: _eligibility(n, remote.get(n)) for n in ids}
+    if anchor and target.shared:
+        for number in ids:
+            if number // 1000 != body["variant_of"] // 1000:
+                skipped[number] = "候选图片属于其他千号段，请在对应散图号段中单独核对"
     usable = [remote[n] for n in ids if not skipped[n]]
-    checks = inspect_local(rows, directory, usable, verify_quality=True)
+    checks = inspect_local(rows, directory, usable, verify_quality=True,
+                           target_album_id=target.row["id"] if target else None)
     references = {}
     owners = {s["externalId"]: r["id"] for r in rows for s in r["sources"]
               if s["platform"] == "yande.re" and s["kind"] == "post"}
@@ -196,8 +229,10 @@ def preview(body):
             references[number] = reference
             item.update(reference_path=str(reference), variant_of=body.get("variant_of", number))
         if need:
-            suffix = f" [{post['width']}x{post['height']}-{post['md5'][:10]}]" if number in references else ""
-            filename = f"yande.re {number}{suffix}.{post['file_ext']}"
+            filename = album_layout.yande_filename(number, post["file_ext"])
+            if number in references and (not target.shared or os.path.lexists(directory / filename)):
+                suffix = f" [{post['width']}x{post['height']}-{post['md5'][:10]}]"
+                filename = f"yande.re {number}{suffix}.{post['file_ext']}"
             if os.path.lexists(directory / filename):
                 raise ValueError("下载文件名已被占用，请检查原件")
             item.update(action="download", path=str(directory / filename))
@@ -205,6 +240,8 @@ def preview(body):
             size += post["file_size"]
         else:
             item["action"] = "register"
+            if members is not None:
+                members.add(Path(check["path"]).name)
 
     counts = Counter(item["status"] for item in items)
     deferred = sum(item["action"] == "defer" for item in items)
@@ -213,6 +250,12 @@ def preview(body):
         "downloads": len(downloads), "download_bytes": size, "register_only": len(selected) - len(downloads),
         "deferred": deferred, "new_entries": [], "summary": "", **prompt,
     }
+    if members is not None:
+        # Capture only the current shard and exact verified recoveries, never
+        # the files of another range living in this same directory.
+        before = snapshot(directory, members=members)
+        if not members.issubset(set(before or {}) | set(downloads.values())):
+            raise ValueError("当前散图号段有登记文件缺失，请先核对或补齐原件")
     if target:
         public.update(album_id=target.row["id"], title=target.row["title"], variant_index=target.index,
                       directory=str(directory), existing_images=len(before or {}), create_directory=before is None)
@@ -232,12 +275,17 @@ def preview(body):
     public.update(status="ready", new_entries=target.new_entries,
                   summary=_summary(target, pool_id, [] if bind_only else selected,
                                    downloads, size, deferred, len(before or {})))
+    if create_groups:
+        public["create_group"] = str(directory.parent)
+        public["create_groups"] = list(map(str, create_groups))
+        public["summary"] += "，新建分组 " + "/".join(part.name for part in create_groups)
     if references:
         label = f"参照 Post {body['variant_of']}" if anchor else "同编号"
         public["summary"] += f"，{label}核对 {len(references)} 张，仅保留同图版本"
     text(public["summary"], "summary", 320)
     private = _Plan(workspace_root(), listing["revision"], target, before, selected,
-                    {p["id"]: checks[p["id"]] for p in selected}, downloads, size, bind_only, references, anchor)
+                    {p["id"]: checks[p["id"]] for p in selected}, downloads, size, bind_only, references, anchor,
+                    create_groups)
     return public, private
 
 
@@ -245,9 +293,13 @@ def _unchanged(plan):
     if workspace_root() != plan.workspace:
         raise ValueError("工作区已切换，请重新预览")
     state = service.list_albums({})
-    if state["revision"] != plan.revision or snapshot(plan.target.path) != plan.files:
+    members = set(plan.files or {}) if plan.target.shared else None
+    if (state["revision"] != plan.revision or snapshot(plan.target.path, members=members) != plan.files
+            or any(os.path.lexists(plan.target.path / name) for name in plan.downloads.values())
+            or _missing_groups(plan.target) != plan.create_groups):
         raise ValueError("图集或目录已变更，请重新预览")
-    checks = inspect_local(state["albums"], plan.target.path, plan.posts, verify_quality=True)
+    checks = inspect_local(state["albums"], plan.target.path, plan.posts, verify_quality=True,
+                           target_album_id=plan.target.row["id"])
     if plan.anchor:
         anchor, previous = plan.anchor
         if _reference_check(plan.target, anchor) != previous:
@@ -265,7 +317,7 @@ def _publish(source, destination):
         os.link(source, destination)
 
 
-def apply(plan):
+def apply(plan, *, source=None):
     if not isinstance(plan, _Plan):
         raise ValueError("需要当前会话中已核对的预览计划")
     rows = _unchanged(plan)
@@ -275,9 +327,11 @@ def apply(plan):
     rejected, verified = [], []
     if downloads or plan.references:
         staging_root = path if plan.files is not None else path.parent
+        if plan.create_groups:
+            staging_root = plan.create_groups[0].parent
         if shutil.disk_usage(staging_root).free < plan.size:
             raise ValueError("目标磁盘可用空间不足")
-        source = YandeSource()
+        source = source or YandeSource()
         with TemporaryDirectory(dir=staging_root, prefix=".yande-sync-") as temp:
             for post in plan.posts:
                 filename = downloads.get(post["id"])
@@ -298,6 +352,10 @@ def apply(plan):
                 return {"status": "no_matches", "directory": str(path), "downloaded_ids": [], "verified_ids": [],
                         "download_bytes": 0, "transfer_bytes": plan.size, "rejected": rejected}
             if plan.files is None:
+                for group in plan.create_groups:
+                    check_directory(group)
+                    group.mkdir()
+                check_directory(path)
                 path.mkdir()
             try:
                 for number, filename in downloads.items():
@@ -310,14 +368,20 @@ def apply(plan):
         verified = plan.posts
 
     try:
-        files = snapshot(path)
-        if not files or set(files) != set(plan.files or {}) | set(downloads.values()) or any(
+        expected = set(plan.files or {}) | set(downloads.values())
+        files = snapshot(path, members=expected if target.shared else None)
+        if not files or set(files) != expected or any(
                 files.get(k) != v for k, v in (plan.files or {}).items()):
             raise ValueError("目标目录已变动")
-        checks = inspect_local(rows, path, verified, verify_quality=True)
+        checks = inspect_local(rows, path, verified, verify_quality=True, target_album_id=target.row["id"])
         if any(item["status"] not in {"present", "unregistered"} for item in checks.values()):
             raise ValueError("落地原图复核失败，或其他目录有相同内容")
         ids = [post["id"] for post in verified]
+        if target.shared:
+            # Never adopt rejected visual comparisons or unrelated files.
+            accepted = set(target.variant.get("fileNames", []))
+            accepted.update(Path(checks[n]["path"]).name for n in ids)
+            files = {k: v for k, v in files.items() if k in accepted}
         if rejected and not plan.anchor:
             # Only individual Post previews can add these links. Preserve old ones.
             old = next((r for r in rows if r["id"] == target.row["id"]), None)

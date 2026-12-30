@@ -1377,6 +1377,17 @@ html[data-theme="sakura"] .db-catalog-load-select {
   max-width: 100%;
 }
 
+#collection-detail-list-panel[data-scope="albums"] #collection-detail-table-tools,
+#catalog-library-view.is-sheet-detail .library-browse > :not(.library-browse-layout),
+#catalog-library-view.is-sheet-detail .library-browse-main > :not(.library-table-host),
+#catalog-library-view.is-sheet-detail .library-browse-sidebar {
+  display: none;
+}
+
+#catalog-library-view.is-sheet-detail .library-browse-layout {
+  display: block;
+}
+
 #viewport {
   padding: 0;
   margin: 0 auto;
@@ -1818,11 +1829,6 @@ table.sheet.sheet-cols-managed tbody td.cell-press-aggregate {
   text-overflow: clip;
 }
 
-.cell-tags-press:not(.cell-press-aggregate) {
-  max-width: 8rem;
-  overflow-x: hidden;
-}
-
 .tag-row.tag-row-press-agg {
   display: inline-flex;
   flex-wrap: nowrap;
@@ -1835,11 +1841,6 @@ table.sheet.sheet-cols-managed tbody td.cell-press-aggregate {
   padding: 0.05rem 0.28rem;
   font-size: 0.6rem;
   font-weight: 600;
-}
-
-.tag-row.tag-row-press-agg .pill-press-agg .sheet-pair-plain {
-  font-size: inherit;
-  line-height: inherit;
 }
 
 .pill-pair[data-action="edit-press-item"] {
@@ -1868,68 +1869,11 @@ table.sheet.sheet-cols-managed tbody td.cell-press-aggregate {
   border-color: var(--accent);
 }
 
-/* 同色标签行：尾随空格拉齐占位（分列 / 汇总 pill 共用） */
-.tag-row .pill-equal-pre {
-  white-space: pre;
-}
-
-.tag-row.tag-row-press-agg .pill-agg-fmt-gp {
-  white-space: nowrap;
-}
-
-.tag-row.tag-row-press-agg .pill-agg-slash {
-  white-space: nowrap;
-}
-
+/* 收集汇总按压制格式着色，保留尾随空格以对齐同一行的标签。 */
 .tag-row.tag-row-press-agg .pill-agg-fmt-gp.pill-equal-pre {
   white-space: pre;
 }
 
-.tag-row:not(.tag-row-press-agg) .pill-fmt-plain-pad.pill-equal-pre {
-  white-space: pre;
-}
-
-.tag-row:not(.tag-row-press-agg) .pill-fmt-plain-pad {
-  white-space: nowrap;
-}
-
-/* 编辑下拉：幽灵层对齐格宽（压制分列 / 压制汇总共用） */
-.tag-row .pill-equal-stack {
-  display: inline-grid;
-  vertical-align: middle;
-  line-height: inherit;
-}
-
-.tag-row .pill-equal-ghost {
-  visibility: hidden;
-  white-space: pre;
-  grid-area: 1 / 1 / 2 / 2;
-  pointer-events: none;
-  user-select: none;
-}
-
-.tag-row .pill-equal-overlay {
-  grid-area: 1 / 1 / 2 / 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 0.16rem;
-}
-
-.tag-row.tag-row-press-agg .pill-agg-slash-gap {
-  margin: 0 0.1rem;
-  opacity: 0.78;
-}
-
-.tag-row.tag-row-press-agg .pill-press-agg select.sheet-select-pair.pill-agg-select-inner {
-  max-width: 7.25rem;
-  min-height: auto;
-  padding: 0.04rem 0.16rem;
-  font-size: 0.57rem;
-  border-radius: 4px;
-}
-
-/* 压制分列与压制汇总：同一格式 slug 共用 fmt-agg-s00–s11 色槽（pressFmtAggHueSlot） */
 table.sheet td.cell-tags-press .pill-pair.fmt-agg-s00 {
   background: color-mix(in srgb, hsl(210deg 72% 52%) 34%, var(--panel));
   border-color: color-mix(in srgb, hsl(210deg 74% 58%) 48%, var(--border));
@@ -1991,57 +1935,6 @@ table.sheet td.cell-tags-press .pill-pair.fmt-agg-s11 {
   color: var(--text);
 }
 
-.press-fmt-split-bar {
-  margin: 0.35rem 0 0.55rem;
-  padding: 0.4rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--thead-bg);
-  font-size: 0.76rem;
-  line-height: 1.42;
-}
-
-.sheet-press-split-popover .press-fmt-split-cbs-head {
-  max-height: min(22rem, 70vh);
-  overflow-y: auto;
-  padding-right: 0.12rem;
-}
-
-.press-fmt-split-title {
-  display: inline-block;
-  margin-right: 0.45rem;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.press-fmt-split-hint {
-  display: block;
-  margin: 0.14rem 0 0.3rem;
-  font-size: 0.698rem;
-  color: var(--muted);
-}
-
-.press-fmt-split-cbs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.38rem 0.92rem;
-}
-
-.press-fmt-split-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.26rem;
-  cursor: pointer;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.press-fmt-split-item input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .cell-empty {
   color: var(--muted);
   font-size: 0.82rem;
@@ -2067,7 +1960,6 @@ table.sheet td.cell-tags-press .pill-pair.fmt-agg-s11 {
 }
 
 .row-delete-btn,
-.press-item-delete-btn,
 .enum-row-delete-btn,
 .enum-add-btn {
   min-height: 1.7rem;
@@ -2080,8 +1972,7 @@ table.sheet td.cell-tags-press .pill-pair.fmt-agg-s11 {
   cursor: pointer;
 }
 
-.sheet-editing .row-delete-btn,
-.sheet-editing .press-item-delete-btn {
+.sheet-editing .row-delete-btn {
   min-height: 1.28rem;
   padding: 0.06rem 0.32rem;
   font-size: 0.68rem;
@@ -2089,7 +1980,6 @@ table.sheet td.cell-tags-press .pill-pair.fmt-agg-s11 {
 }
 
 .row-delete-btn,
-.press-item-delete-btn,
 .enum-row-delete-btn {
   background: #b91c1c;
   color: #fff;
@@ -2220,13 +2110,6 @@ table.sheet td.cell-tags-press .pill-pair.fmt-agg-s11 {
   text-underline-offset: 0.12em;
 }
 
-.press-item-delete-btn {
-  min-width: 1.35rem;
-  padding: 0.08rem 0.3rem;
-  border-radius: 999px;
-  line-height: 1;
-}
-
 table.sheet.sheet-editing .col-name {
   position: relative;
   padding-right: 3.5rem;
@@ -2244,38 +2127,6 @@ table.sheet.sheet-editing .row-delete-inline-btn {
 
 table.sheet.sheet-editing tr:hover .row-delete-inline-btn,
 table.sheet.sheet-editing .row-delete-inline-btn:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-table.sheet.sheet-editing .press-item-delete-btn {
-  position: absolute;
-  right: -0.22rem;
-  top: -0.3rem;
-  width: 0;
-  min-width: 0;
-  height: 0;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border-width: 0;
-  font-size: 0;
-  line-height: 0;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-table.sheet.sheet-editing .pill:hover .press-item-delete-btn,
-table.sheet.sheet-editing .press-item-delete-btn:focus-visible {
-  width: auto;
-  min-width: 1.25rem;
-  height: auto;
-  min-height: 1.25rem;
-  padding: 0.06rem 0.28rem;
-  border-width: 1px;
-  font-size: 0.68rem;
-  line-height: 1.12;
   opacity: 1;
   pointer-events: auto;
 }
@@ -2543,29 +2394,12 @@ table.sheet.sheet-editing .pill-pair select.sheet-select {
   width: 100%;
 }
 
-.sheet-select-pair {
-  max-width: 6.75rem;
-  min-width: 3.25rem;
-  font-weight: 600;
-}
-
-.pill-pair .sheet-select-pair {
-  background: transparent;
-  color: inherit;
-  border-color: transparent;
-}
-
 .sheet-plain-val {
   display: inline;
   font: inherit;
   font-size: inherit;
   line-height: inherit;
   color: inherit;
-}
-
-.sheet-pair-plain {
-  font-weight: 600;
-  font-size: 0.78rem;
 }
 
 .enum-plain {

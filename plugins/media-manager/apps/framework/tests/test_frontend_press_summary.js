@@ -22,12 +22,12 @@ test("shared press summary preserves case, configured enum labels and unknown fo
 test("table aggregate keeps source rows and indices while cards compact equivalent versions", () => {
   const items = [{ press_format: "BDRip", press_group: "----", extra: "untouched" },
     { press_format: "BDRip", press_group: "VCB" }, { press_format: "BDRip", press_group: "" }];
-  const before = JSON.stringify(items), options = { splitVisible: { BDRip: true } };
-  const aggregate = formatter.aggregate(items, options);
+  const before = JSON.stringify(items);
+  const aggregate = formatter.aggregate(items);
   assert.deepEqual(plain(aggregate).map(item => item._sourceOrd), [1, 0, 2]);
   assert.equal(aggregate[1].itCellAg, items[0]);
-  assert.equal(aggregate[0].splitOn, true);
-  const compact = plain(formatter.compact(items, options));
+  assert.deepEqual(plain(aggregate).map(item => item.plainLine), ["BDRip / VCB", "BDRip / —", "BDRip / —"]);
+  const compact = plain(formatter.compact(items));
   assert.deepEqual(compact.map(item => [item.label, item.count]), [["BDRip / VCB", 1], ["BDRip / —", 2]]);
   assert.equal(JSON.stringify(items), before);
 });

@@ -28,15 +28,9 @@
   var yamlPickFiles = [];
   const $view = document.getElementById("viewport");
   const $btnDefault = document.getElementById("btn-load-default");
-  const $btnCfg = document.getElementById("btn-reload-cfg");
   const $chkEdit = document.getElementById("chk-sheet-edit");
   const $btnSaveYaml = document.getElementById("btn-sheet-save");
   const $btnAddRow = document.getElementById("btn-sheet-add-row");
-  const $btnEnumEditor = document.getElementById("btn-enum-editor");
-  const $enumEditorPanel = document.getElementById("enum-editor-panel");
-  const $enumEditorBody = document.getElementById("enum-editor-body");
-  const $btnEnumSave = document.getElementById("btn-enum-save");
-  const $btnEnumClose = document.getElementById("btn-enum-close");
   const $dbCatalogAnchor = document.querySelector(".db-catalog-anchor");
   const $dbCatalogPopover = document.getElementById("db-catalog-popover");
   const $dbCatalogList = document.getElementById("db-catalog-list");
@@ -53,17 +47,17 @@
   /** 最近一次成功 POST /api/browse/catalog 的路径列表；本地上传或 GET 整库后为 null · 保存后据此刷新同一子集或整库 */
   var lastDbCatalogLoadedPaths = null;
   const LS_KEY_LAST_DB_CATALOG_LOAD = "nimda.collectionDetail.lastDbCatalogLoad.v2";
-  var dbCatalogAutoRestoreAttempted = false;
+  let scope = null;
+  let scopeOrder = null;
+  let stale = false;
+  let localPreview = false;
+  let visible = false;
+  let lastQuerySort = "";
+  const dirtyRows = new Set();
+  let columnObserver;
+  let currentLoad = null;
 
   let dbCatalogPopoverDismissBound = false;
-
-  function relocateConfigPanelToCollectionDetailTab() {
-    var slot = document.getElementById("collection-detail-config-slot");
-    var panel = document.getElementById("config-panel");
-    if (!slot || !panel || slot.contains(panel)) return;
-    slot.appendChild(panel);
-    panel.classList.add("cfg-panel--in-feature");
-  }
 
   function syncDbCatalogLoadBtnAria(open) {
     if ($btnDefault)
@@ -85,7 +79,7 @@
 
   /** 「加载DB数据」按钮：切换打开/收起数据浮层；打开前先刷新配置列表 */
   async function toggleDbYearbookPopoverFromPrimaryBtn() {
-    await loadServerConfig().catch(function () {});
+    await context.library.reload();
     if (!$btnDefault || $btnDefault.disabled) {
       setStatus("无法加载数据列表。", true);
       return;
@@ -122,15 +116,71 @@
 
   /** 便于切换编辑模式后重绘表格而不必重新上传 */
   let lastBrowsePayload = null;
+  let albumRowsDirty = false;
+  // Album filter values stay independent of the language and the editable video enums.
+  const albumLabels = {
+    "album:Album": ["Album", "图集"], "album:Singles": ["Singles", "散图"],
+    "album:Archived": ["Archived", "已归档"], "album:Unidentified": ["Pending review", "待核实"],
+    "album:Conflict": ["Conflict", "有冲突"], "album:Incomplete": ["Incomplete", "不完整"],
+    "album:External": ["External", "外部同步"], "album:Collected": ["Collected", "已收集"],
+    "album:Missing": ["Missing", "待收集"],
+  };
+  let albumChinese = false;
+
+  function albumType(row) {
+    return row.archive_state === "Loose" ? "album:Singles" : "album:Album";
+  }
+
+  function albumState(row) {
+    const key = "album:" + row.archive_state;
+    return albumLabels[key] ? key : (row.variant_count ? "album:Collected" : "album:Missing");
+  }
+
+  function albumDescription(row) {
+    return (albumChinese && row.album_collection_summary_zh) || row.album_collection_summary ||
+      (row.album_formats || []).join(" + ") || row.album_format || "—";
+  }
+
+  function albumIssue(row) {
+    return /^\d+$/.test(row.issue) ? "#" + row.issue : row.issue;
+  }
+
+  function compareAlbumDates(a, b) {
+    var first = collectionDateSortKey(a.date && a.date.start) || "99999999";
+    var second = collectionDateSortKey(b.date && b.date.start) || "99999999";
+    return first.localeCompare(second) || (a.issue || "").localeCompare(b.issue || "", "zh-CN", { numeric: true }) ||
+      (a.album_post_range || "").localeCompare(b.album_post_range || "", undefined, { numeric: true });
+  }
+
+  // The DB sheet contains album projections alongside editable work records.
+  // Never put a projection in profile_groups: that is the video YAML write set.
+  function onAlbumsChanged(rows) {
+    if (disposed) return;
+    if (!Array.isArray(rows)) throw new Error("缺少更新后的图集摘要，请重新加载 DB 数据。");
+    if (isAlbumScope()) {
+      scope.rows = rows;
+      albumRowsDirty = true;
+    }
+    if (!lastBrowsePayload || !Array.isArray(lastBrowsePayload.album_rows)) return;
+    lastBrowsePayload.album_rows = rows;
+    delete lastBrowsePayload.album_error;
+    albumRowsDirty = true;
+    // A changed title or release date can move the album across search
+    // results. Recompute the same query without reloading editable drafts.
+    if (visible && !isAlbumScope() && !localPreview) scope?.onSaved?.();
+  }
+
+  function syncAlbumRows() {
+    const languageChanged = albumChinese !== (context.albumLanguage?.() === "zh");
+    if ((albumRowsDirty || languageChanged) && (lastBrowsePayload || isAlbumScope()) && !browseLoading && !browseSaving) {
+      renderCurrentSheet();
+    }
+  }
 
   const FMT = "press_format";
   const GRP = "press_group";
-  /** ``data-sort`` 前缀；值段为 encodeURIComponent(format slug) */
-  const FMT_SORT_PREFIX = "fmt:";
-  /** 压制「汇总」列：sort/filter 专用键（与单列 fmt: 区分） */
+  // Keep the existing key for column widths and filters across upgrades.
   const SHEET_PRESS_AGG_SORT_KEY = "press_fmt_agg";
-  /** localStorage：逐项压制分列是否勾选显示 */
-  const LS_KEY_PRESS_SPLIT_VISIBLE = "jp-tv-browse-press-split-visible";
   const LS_KEY_SHEET_COL_WIDTHS = "nimda.collectionDetail.sheetColWidths.v3";
   var sheetManualColWidths = loadSheetManualColWidths();
   var sheetColumnResizeBound = false;
@@ -152,14 +202,11 @@
   /** 各列筛选框当前文本（仅本次打开页面；不写入 localStorage） */
   let persistedSheetFilters = Object.create(null);
   let sheetFilterListenersBound = false;
-  let pressFmtVisBound = false;
-  /** 当前表渲染时的压制格式列序（供「压制汇总」列排序比较） */
+  /** 视频汇总保留原有压制格式的排序。 */
   let sheetRenderFmColsRef = [];
   let sheetEditActionsBound = false;
   let sheetInlineEditBound = false;
   let sheetAddRowBound = false;
-  let enumEditorBound = false;
-  let enumEditorDraft = null;
   let deletedSheetRows = Object.create(null);
 
   function nzForSort(s) {
@@ -187,7 +234,13 @@
   }
 
   function collectionDateFilterHaystack(value) {
-    return filterHaystackPiece(displayCollectionDate(value) + " " + compactCollectionDate(value));
+    return filterHaystackPiece(displayCollectionDate(value) + " " + compactCollectionDate(value).replace(/[-./]/g, ""));
+  }
+
+  function collectionDateSortKey(value) {
+    const raw = nzForSort(compactCollectionDate(value));
+    const date = /^(\d{4})(?:[-./]?(\d{2})(?:[-./]?(\d{2}))?)?$/.exec(raw);
+    return date ? date[1] + (date[2] || "00") + (date[3] || "00") : raw;
   }
 
   /** 配置里 enum[] 每项 → slug 字符串 */
@@ -208,6 +261,16 @@
    */
   function enumFilterTuples(enumKey) {
     var opts = browseEnumOptions[enumKey];
+    var albums = lastBrowsePayload && lastBrowsePayload.album_rows;
+    if (Array.isArray(albums) && albums.length) {
+      // Supplement filter choices only. Do not change editable YAML enums.
+      if (enumKey === "domain" || enumKey === "release_type" || enumKey === "markers") {
+        const rows = (lastBrowsePayload.profile_groups || []).flatMap(group => group.rows || []);
+        const found = rows.flatMap(row => row[enumKey] || []);
+        const added = enumKey === "domain" ? ["image"] : albums.map(enumKey === "markers" ? albumState : albumType);
+        opts = (opts || []).concat(Array.from(new Set(found.concat(added))));
+      }
+    }
     if (!opts || !Array.isArray(opts) || !opts.length) return null;
     var tuples = [];
     var seen = Object.create(null);
@@ -221,32 +284,6 @@
       tuples.push({ value: vv, label: disp });
     }
     return tuples.length ? tuples : null;
-  }
-
-  /** 某格式列下行内出现的压制组 slug（小写可比） */
-  function collectGroupsForFmSlug(row, fmWant) {
-    var want = fmWant == null ? "" : String(fmWant).trim();
-    if (!want) return [];
-    var out = [];
-    var seen = Object.create(null);
-    const ordered = getOrderedTags(row);
-    var idxLoop;
-    for (idxLoop = 0; idxLoop < ordered.length; idxLoop++) {
-      var rawIt = ordered[idxLoop];
-      const itObj = rawIt != null && typeof rawIt === "object" ? rawIt : {};
-      const pc = pressPairCells(itObj);
-      const fmc = pc.fm ? String(pc.fm).trim() : "";
-      var gpRi = pc.gp;
-      var gpTrim =
-        gpRi == null || String(gpRi).trim() === "" ? "" : String(gpRi).trim();
-      if (fmc !== want) continue;
-      if (!gpTrim) continue;
-      var k = filterHaystackPiece(gpTrim);
-      if (!k || seen[k]) continue;
-      seen[k] = true;
-      out.push(k);
-    }
-    return out;
   }
 
   function rowSlugSetIntersects(selectedSlugs, rowSlugList) {
@@ -278,9 +315,9 @@
           nzForSort(r.release_type)
         ).toLowerCase();
       case "date_start":
-        return nzForSort(compactCollectionDate(d.start));
+        return collectionDateSortKey(d.start);
       case "date_end":
-        return nzForSort(compactCollectionDate(d.end));
+        return collectionDateSortKey(d.end);
       case "country":
         return (
           nzForSort(browseEnumDisplay("country", r.country)) ||
@@ -300,18 +337,9 @@
         return bits.join("\u0001");
       }
       case SHEET_PRESS_AGG_SORT_KEY:
+        if (pack.album) return albumDescription(r);
         return sortComparableAllPressFormats(r, sheetRenderFmColsRef);
       default:
-        if (
-          typeof key === "string" &&
-          key.indexOf(FMT_SORT_PREFIX) === 0 &&
-          key.length > FMT_SORT_PREFIX.length
-        ) {
-          var fmKey = decodeURIComponent(
-            key.slice(FMT_SORT_PREFIX.length),
-          );
-          return sortComparablePressFormatGroups(r, fmKey);
-        }
         return "";
     }
   }
@@ -327,6 +355,9 @@
     if (aDraft !== bDraft) return aDraft ? -1 : 1;
     if (aDraft) return (Number(b.row._newRowOrder) || 0) - (Number(a.row._newRowOrder) || 0);
     if (!sheetSortKey) {
+      if (a.libraryRank != null && b.libraryRank != null) return a.libraryRank - b.libraryRank;
+      if (!!a.album !== !!b.album) return a.album ? 1 : -1;
+      if (a.album) return a.row.name.localeCompare(b.row.name, "zh-CN", { numeric: true }) || compareAlbumDates(a.row, b.row);
       var rya = nzForSort(String(a.row.yaml_source_rel || "")).toLowerCase();
       var ryb = nzForSort(String(b.row.yaml_source_rel || "")).toLowerCase();
       var lrRel = rya.localeCompare(ryb, undefined, {
@@ -348,6 +379,7 @@
     if (ea && eb) return 0;
     if (ea) return 1 * sheetSortDir;
     if (eb) return -1 * sheetSortDir;
+    if (key === "name" && sa === sb && a.album && b.album) return compareAlbumDates(a.row, b.row) * sheetSortDir;
     return (
       String(sa).localeCompare(String(sb), undefined, {
         numeric: true,
@@ -408,27 +440,16 @@
     } catch (e) {}
   }
 
-  function sheetColumnKeysForVisiblePress(fmColsVisible) {
-    var keys = [
-      "domain",
-      "release_type",
-      "date_start",
-      "date_end",
-      "country",
-      "name",
-      "markers",
-      SHEET_PRESS_AGG_SORT_KEY,
-    ];
-    var cols = fmColsVisible || [];
-    var i;
-    for (i = 0; i < cols.length; i++) {
-      keys.push(FMT_SORT_PREFIX + encodeURIComponent(String(cols[i] == null ? "" : cols[i])));
-    }
-    return keys;
+  const SHEET_COLUMN_KEYS = [
+    "domain", "release_type", "date_start", "date_end", "country", "name", "markers", SHEET_PRESS_AGG_SORT_KEY,
+  ];
+
+  function sheetColumns() {
+    return isAlbumScope() ? SHEET_COLUMN_KEYS.filter(key => key !== "date_end" && key !== "country") : SHEET_COLUMN_KEYS;
   }
 
-  function renderSheetColGroup(fmColsVisible) {
-    var keys = sheetColumnKeysForVisiblePress(fmColsVisible);
+  function renderSheetColGroup() {
+    var keys = sheetColumns();
     var h = "<colgroup>";
     var i;
     for (i = 0; i < keys.length; i++) {
@@ -438,22 +459,20 @@
   }
 
   function sheetColumnHardMin(key) {
-    if (key === SHEET_PRESS_AGG_SORT_KEY) return 118;
-    if (key === "name") return 84;
-    if (key === "markers") return 54;
+    if (key === SHEET_PRESS_AGG_SORT_KEY) return 150;
+    if (key === "name") return 146;
+    if (key === "markers" || key === "release_type") return 104;
     if (key === "date_start" || key === "date_end") return 100;
-    if (key === "domain" || key === "release_type" || key === "country") return 54;
-    if (typeof key === "string" && key.indexOf(FMT_SORT_PREFIX) === 0) return 62;
+    if (key === "domain" || key === "country") return 80;
     return 48;
   }
 
   function sheetHeaderNeedCap(key) {
-    if (key === "release_type" || key === "markers") return 92;
+    if (key === "release_type" || key === "markers") return 110;
     if (key === "date_start" || key === "date_end") return 108;
-    if (key === "domain" || key === "country") return 70;
+    if (key === "domain" || key === "country") return 84;
     if (key === "name") return 92;
     if (key === SHEET_PRESS_AGG_SORT_KEY) return 150;
-    if (typeof key === "string" && key.indexOf(FMT_SORT_PREFIX) === 0) return 96;
     return 92;
   }
 
@@ -463,7 +482,7 @@
     var rect = wrap ? wrap.getBoundingClientRect() : table.getBoundingClientRect();
     var left = rect && Number.isFinite(rect.left) ? Math.max(0, rect.left) : 0;
     var viewport = Math.max(320, document.documentElement.clientWidth || window.innerWidth || 0);
-    return Math.max(320, Math.floor(viewport - left - 12));
+    return Math.max(320, Math.min(wrap?.clientWidth || viewport, Math.floor(viewport - left - 12)));
   }
 
   function sheetVisibleRows(table) {
@@ -472,14 +491,13 @@
     });
   }
 
-  function sheetCellsForColumn(table, key) {
+  function sheetCellsForColumn(table, key, rows) {
     var out = [];
     var ths = arrSlice.call(table.querySelectorAll('thead th[data-col-key]'));
     var i;
     for (i = 0; i < ths.length; i++) {
       if (ths[i].getAttribute("data-col-key") === key) out.push(ths[i]);
     }
-    var rows = sheetVisibleRows(table);
     for (i = 0; i < rows.length; i++) {
       var cells = rows[i].cells || [];
       var j;
@@ -585,7 +603,7 @@
   function sheetTagChildLabel(child) {
     if (!child) return "";
     var label = child.querySelector(
-      ".pill-agg-fmt-gp, .pill-fmt-plain-pad, .enum-plain, .sheet-pair-plain, .sheet-plain-val",
+      ".pill-agg-fmt-gp, .enum-plain, .sheet-plain-val",
     );
     return label ? label.textContent || "" : child.innerText || child.textContent || "";
   }
@@ -621,6 +639,8 @@
   }
 
   function sheetPressAggregateContentNeed(cell) {
+    var album = cell && cell.querySelector(".sheet-album-summary");
+    if (album) return Math.min(320, sheetMeasureTextNeed(cell, album.textContent));
     var row = cell ? cell.querySelector(".tag-row-press-agg") : null;
     if (!row) return 0;
     var gap = sheetCssGap(row);
@@ -653,8 +673,8 @@
     return Math.ceil(total + 2);
   }
 
-  function sheetColumnContentNeed(table, key) {
-    var cells = sheetCellsForColumn(table, key);
+  function sheetColumnContentNeed(table, key, rows) {
+    var cells = sheetCellsForColumn(table, key, rows);
     var maxNeed = sheetColumnHardMin(key);
     var i;
     for (i = 0; i < cells.length; i++) {
@@ -681,6 +701,11 @@
           key === "name",
         );
         if (textNeed) need = textNeed;
+        // The shared folder name alone is often shorter than the source and post range.
+        if (key === "name" && cell.parentElement?.classList.contains("sheet-album-row")) {
+          const credit = cell.querySelector(".sheet-album-credit");
+          if (credit) need = Math.max(need, Math.min(280, sheetMeasureTextNeed(cell, credit.textContent)));
+        }
       }
       maxNeed = Math.max(maxNeed, need + 2);
     }
@@ -714,7 +739,7 @@
       guard++;
       var candidates = cols
         .filter(function (c) {
-          if (c.key === SHEET_PRESS_AGG_SORT_KEY) return false;
+          if (c.key === SHEET_PRESS_AGG_SORT_KEY && !useHardMin) return false;
           if (!allowManual && c.manual) return false;
           var floor = useHardMin ? c.hardMin : Math.min(c.fitNeed, c.width);
           return c.width - floor > 0.5;
@@ -747,11 +772,16 @@
     for (clearI = 0; clearI < colNodes.length; clearI++) {
       colNodes[clearI].style.width = "";
     }
+    // Measuring text forces layout. Sample across large catalogs; longer
+    // values outside the sample can still wrap or be expanded manually.
+    const visibleRows = sheetVisibleRows(table);
+    const sample = visibleRows.length <= 96 ? visibleRows :
+      Array.from({ length: 96 }, (_, i) => visibleRows[Math.floor(i * (visibleRows.length - 1) / 95)]);
     var cols = colNodes.map(function (col) {
       var key = col.getAttribute("data-col-key") || "";
       var th = table.querySelector('thead th[data-col-key="' + key.replace(/"/g, '\\"') + '"]');
       var measured = th ? sheetHeaderContentNeed(th) : 0;
-      var fitNeed = sheetColumnContentNeed(table, key);
+      var fitNeed = sheetColumnContentNeed(table, key, sample);
       var hardMin = sheetColumnHardMin(key);
       var manual = Object.prototype.hasOwnProperty.call(sheetManualColWidths, key);
       var width = manual ? Number(sheetManualColWidths[key]) : Math.max(measured, fitNeed, hardMin);
@@ -767,6 +797,11 @@
     var available = sheetTableAvailableWidth(table);
     var overflow = Math.max(0, total - available);
     overflow = shrinkSheetColumns(cols, overflow, false, false);
+    if (overflow > 0) shrinkSheetColumns(cols, overflow, false, true);
+    if (available > total) {
+      const name = cols.find(col => col.key === "name");
+      if (name && !name.manual) name.width += available - total;
+    }
     applySheetColumnWidths(table, cols);
   }
 
@@ -775,6 +810,7 @@
     sheetColumnFitRaf = requestAnimationFrame(function () {
       sheetColumnFitRaf = 0;
       fitSheetColumnsNow();
+      repositionOpenSheetFilterPopover();
     });
   }
 
@@ -782,6 +818,15 @@
     if (sheetColumnResizeBound || !$view) return;
     sheetColumnResizeBound = true;
     listen(window, "resize", scheduleSheetColumnFit);
+    if (typeof ResizeObserver === "function") {
+      let width = 0;
+      columnObserver = new ResizeObserver(([entry]) => {
+        if (entry.contentRect.width === width) return;
+        width = entry.contentRect.width;
+        if (width > 0 && !disposed) scheduleSheetColumnFit();
+      });
+      columnObserver.observe($view);
+    }
     listen($view, "dblclick", function (ev) {
       var handle = ev.target && ev.target.closest ? ev.target.closest(".sheet-col-resizer") : null;
       if (!handle || !$view.contains(handle)) return;
@@ -885,19 +930,14 @@
     return bi;
   }
 
-  /**
-   * 排序表头 + 可选「分列▼」（压制汇总列） + 「▼」筛选（枚举为复选，文本列为搜索框）
-   * @param {null|{fmCols: Array<string>, visMap: Record<string,true>}} pressSplitPack
-   */
+  /** 排序表头和筛选菜单，枚举为复选，文本列为搜索框。 */
   function sortThWithFilter(
     sortKey,
     sectionEnumKeyOrNull,
     fallbackText,
     filterEnumKeyOrNull,
     filterTextPlaceholder,
-    pressSplitPack,
   ) {
-    pressSplitPack = pressSplitPack != null ? pressSplitPack : null;
     var labelHead =
       sectionEnumKeyOrNull == null
         ? fallbackText
@@ -919,51 +959,10 @@
           sortKey,
           filterTextPlaceholder ? String(filterTextPlaceholder) : "…",
         );
-    var hintTxtSw = "";
     var trigClsSw = "sheet-filter-trigger";
     if (persistedFilterLooksActive(sortKey, !!hasEnumSw)) {
       trigClsSw += " sheet-filter-trigger-active";
     }
-
-    var splitBtnHtml = "";
-    var splitPopHtml = "";
-    if (
-      pressSplitPack &&
-      pressSplitPack.fmCols &&
-      pressSplitPack.fmCols.length &&
-      pressSplitPack.visMap
-    ) {
-      var splitPopIdRaw = filterPopoverIdForSortKey(sortKey) + "_split";
-      var splitTrigCls = "sheet-filter-trigger sheet-press-split-trigger";
-      if (pressSplitAnyVisibleForCols(pressSplitPack.fmCols, pressSplitPack.visMap))
-        splitTrigCls += " sheet-filter-trigger-active";
-      splitBtnHtml =
-        '<button type="button" class="' +
-        splitTrigCls +
-        '" aria-expanded="false" aria-haspopup="true" aria-controls="' +
-        esc(splitPopIdRaw) +
-        '" aria-label="' +
-        esc("分列") +
-        '">' +
-        esc("分列▼") +
-        "</button>";
-      splitPopHtml =
-        '<div id="' +
-        esc(splitPopIdRaw) +
-        '" class="sheet-filter-popover sheet-press-split-popover" hidden role="dialog" aria-label="' +
-        esc("分列") +
-        '">' +
-        pressFmtSplitChecksInnerHtml(
-          pressSplitPack.fmCols,
-          pressSplitPack.visMap,
-        ) +
-        "</div>";
-    }
-
-    var filtHintBlk =
-      String(hintTxtSw || "").trim() === ""
-        ? ""
-        : '<p class="sheet-filter-popover-hint">' + esc(hintTxtSw) + "</p>";
 
     return (
       '<th scope="col" class="sheet-sort-col sheet-th-combo" data-col-key="' +
@@ -977,7 +976,6 @@
       '" tabindex="0">' +
       esc(labelHead + sufSw) +
       "</span>" +
-      splitBtnHtml +
       '<button type="button" class="' +
       esc(trigClsSw) +
       '" aria-expanded="false" aria-haspopup="true" aria-controls="' +
@@ -988,13 +986,11 @@
       esc("▼") +
       "</button>" +
       "</div>" +
-      splitPopHtml +
       '<div id="' +
       esc(popIdSw) +
       '" class="sheet-filter-popover" hidden role="dialog" aria-label="' +
       esc(labelHead) +
       '">' +
-      filtHintBlk +
       innerSw +
       "</div>" +
       '<span class="sheet-col-resizer" role="separator" aria-hidden="true" title="拖动调整列宽，双击恢复自动宽度"></span>' +
@@ -1191,9 +1187,7 @@
         sheetSortKey = skSort;
         sheetSortDir = 1;
       }
-      if (lastBrowsePayload && lastBrowsePayload.ok) {
-        renderPayload(lastBrowsePayload, true);
-      }
+      renderCurrentSheet();
     });
     listen($view, "keydown", function (ev) {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -1370,6 +1364,9 @@
     if (!v) {
       return "—";
     }
+    if ((enumKey === "release_type" || enumKey === "markers") && Object.hasOwn(albumLabels, v)) {
+      return albumLabels[v][albumChinese ? 1 : 0];
+    }
     var row = browseEnumLabels[enumKey];
     if (
       row &&
@@ -1381,32 +1378,22 @@
         return String(t).trim();
       }
     }
-    return v;
+    return enumKey === "domain" && v === "image" ? "图片" : v;
   }
 
   /** 非编辑模式：纯文本；编辑模式：下拉（表格内普通下拉见 browse.css 与各主题 ``--select-*``） */
-  function renderEnumSelect(enumKey, cur, clsFragment, extraAttrs) {
+  function renderEnumSelect(enumKey, cur, extraAttrs) {
     extraAttrs = extraAttrs || "";
-    var opts = browseEnumOptions[enumKey];
     cur = cur == null ? "" : String(cur).trim();
-    var clsCombined = clsFragment ? "sheet-select " + clsFragment : "sheet-select";
 
     if (!sheetEditMode) {
       if (!cur) {
         return '<span class="cell-empty">—</span>';
       }
-      var plainCls = "sheet-plain-val";
-      if (clsFragment && clsFragment.indexOf("sheet-select-pair") !== -1) {
-        plainCls += " sheet-pair-plain";
-      }
-      var show = browseEnumDisplay(enumKey, cur);
-      return '<span class="' + plainCls + '">' + esc(show) + "</span>";
+      return '<span class="sheet-plain-val">' + esc(browseEnumDisplay(enumKey, cur)) + "</span>";
     }
 
     var editPlainCls = "sheet-plain-val sheet-edit-trigger";
-    if (clsFragment && clsFragment.indexOf("sheet-select-pair") !== -1) {
-      editPlainCls += " sheet-pair-plain";
-    }
     if (!cur) editPlainCls += " cell-empty";
     var editShow = browseEnumDisplay(enumKey, cur);
     return (
@@ -1422,42 +1409,6 @@
       esc(editShow) +
       "</span>"
     );
-
-    if (!opts || !Array.isArray(opts) || opts.length === 0) {
-      return (
-        '<span class="enum-plain' +
-        (clsFragment ? " " + clsFragment : "") +
-        '">' +
-        esc(browseEnumDisplay(enumKey, cur)) +
-        "</span>"
-      );
-    }
-    var vals = opts.slice();
-    var seen = {};
-    var qi;
-    for (qi = 0; qi < vals.length; qi++) seen[String(vals[qi])] = true;
-    if (cur && !seen[cur]) vals.unshift(cur);
-    var bh =
-      '<select class="' +
-      esc(clsCombined) +
-      '" data-enum-key="' +
-      esc(enumKey) +
-      '" ' +
-      extraAttrs +
-      ">";
-    for (qi = 0; qi < vals.length; qi++) {
-      var v = String(vals[qi]);
-      bh +=
-        '<option value="' +
-        esc(v) +
-        '"' +
-        (v === cur ? " selected" : "") +
-        ">" +
-        esc(browseEnumDisplay(enumKey, v)) +
-        "</option>";
-    }
-    bh += "</select>";
-    return bh;
   }
 
   function sheetRowKey(yamlRel, indexInFile) {
@@ -1545,9 +1496,11 @@
     }
     if (!hasWritableDbConfigForNewRow()) return false;
     var rel = currentYearCatalogRelForNewRow(patch);
+    var existingAlbums = lastBrowsePayload && lastBrowsePayload.album_rows;
     lastBrowsePayload = {
       ok: true,
       filename: "新增行",
+      album_rows: existingAlbums || [],
       profile_groups: [],
       counts_by_profile: {},
       sources_loaded: [{ relpath: rel, count: 0 }],
@@ -1615,19 +1568,6 @@
     return null;
   }
 
-  function renderPressItemDeleteButton(rowIndexNum, yamlRelEsc, sourceOrd) {
-    if (!sheetEditMode) return "";
-    return (
-      '<button type="button" class="press-item-delete-btn" title="删除此压制项" aria-label="删除此压制项" data-action="delete-press-item" data-sheet-iif="' +
-      esc(String(Number(rowIndexNum))) +
-      '" data-yaml-rel="' +
-      yamlRelEsc +
-      '" data-source-ord="' +
-      esc(String(sourceOrd)) +
-      '">×</button>'
-    );
-  }
-
   function trimPathValue(v) {
     return v == null ? "" : String(v).trim();
   }
@@ -1685,19 +1625,16 @@
     );
   }
 
-  function pressItemEditAttrs(rowIndexNum, yamlRelEsc, sourceOrd, mode, lockedFmt) {
+  function pressItemEditAttrs(rowIndexNum, yamlRelEsc, sourceOrd) {
     if (!sheetEditMode) return "";
     return (
-      ' data-action="edit-press-item" data-edit-mode="' +
-      esc(mode || "full") +
-      '" data-sheet-iif="' +
+      ' data-action="edit-press-item" data-sheet-iif="' +
       esc(String(Number(rowIndexNum))) +
       '" data-yaml-rel="' +
       yamlRelEsc +
       '" data-source-ord="' +
       esc(String(sourceOrd)) +
-      '"' +
-      (lockedFmt ? ' data-press-fmt="' + esc(lockedFmt) + '"' : "")
+      '"'
     );
   }
 
@@ -1746,16 +1683,14 @@
     return out;
   }
 
-  function enumSelectForPressEditor(enumKey, currentValue, id, disabled) {
+  function enumSelectForPressEditor(enumKey, currentValue, id) {
     var cur = enumValueForUi(enumKey, currentValue);
     var vals = enumValueTuplesForEditor(enumKey, cur);
     if (enumKey !== GRP && !cur && vals.length) cur = vals[0].value;
     var h =
       '<select id="' +
       esc(id) +
-      '" class="press-editor-select"' +
-      (disabled ? " disabled" : "") +
-      ">";
+      '" class="press-editor-select">';
     var i;
     for (i = 0; i < vals.length; i++) {
       h +=
@@ -1779,12 +1714,11 @@
     if (old && old.parentNode) old.parentNode.removeChild(old);
   }
 
-  function openPressItemEditor(yamlRel, indexInFile, sourceOrd, mode, lockedFmt) {
+  function openPressItemEditor(yamlRel, indexInFile, sourceOrd, mode) {
     if (!sheetEditMode) return false;
     var hit = findPayloadRow(yamlRel, indexInFile);
     if (!hit) return false;
     var isAdd = mode === "add";
-    var isSplit = mode === "split";
     var ord = Number(sourceOrd);
     var ordered;
     try {
@@ -1794,7 +1728,7 @@
     }
     if (!isAdd && (!Number.isFinite(ord) || ord < 0 || !ordered[ord])) return false;
     var item = isAdd ? {} : ordered[ord];
-    var curFmt = lockedFmt || item[FMT] || defaultEnumValue(FMT, "");
+    var curFmt = item[FMT] || defaultEnumValue(FMT, "");
     var curGrp = enumValueForUi(GRP, item[GRP]);
     var curWorkPath = typeof hit.row.path === "string" ? hit.row.path : "";
     var curPressPath = typeof item.press_path === "string" ? item.press_path : "";
@@ -1813,10 +1747,10 @@
       "</div>" +
       '<div class="press-editor-grid">' +
       '<label><span>压制格式</span>' +
-      enumSelectForPressEditor(FMT, curFmt, "press-editor-fmt", isSplit) +
+      enumSelectForPressEditor(FMT, curFmt, "press-editor-fmt") +
       "</label>" +
       '<label><span>压制组</span>' +
-      enumSelectForPressEditor(GRP, curGrp, "press-editor-grp", false) +
+      enumSelectForPressEditor(GRP, curGrp, "press-editor-grp") +
       "</label>" +
       '<label class="press-editor-wide"><span>作品父路径</span><input id="press-editor-work-path" type="text" value="' +
       esc(curWorkPath) +
@@ -1842,7 +1776,7 @@
       var grpNode = modal.querySelector("#press-editor-grp");
       var workNode = modal.querySelector("#press-editor-work-path");
       var pressNode = modal.querySelector("#press-editor-press-path");
-      var nextFmt = normalizePressRelPathForUi(isSplit ? lockedFmt : fmtNode && fmtNode.value);
+      var nextFmt = normalizePressRelPathForUi(fmtNode && fmtNode.value);
       var nextGrp = normalizePressRelPathForUi(grpNode && grpNode.value);
       if (!nextFmt) {
         setStatus("压制格式不能为空。", true);
@@ -1863,6 +1797,7 @@
       } else {
         ordered[ord] = nextItem;
       }
+      dirtyRows.add(hit.row);
       hit.row.collectioned_ordered = ordered;
       closePressEditor();
       renderPayload(lastBrowsePayload, true);
@@ -1906,7 +1841,7 @@
         savePressEditor();
       }
     });
-    var focusTarget = modal.querySelector(isSplit ? "#press-editor-grp" : "#press-editor-fmt");
+    var focusTarget = modal.querySelector("#press-editor-fmt");
     if (focusTarget) focusTarget.focus();
     if (panel) panel.scrollTop = 0;
     return true;
@@ -1916,6 +1851,7 @@
     var hit = findPayloadRow(yamlRel, indexInFile);
     if (!hit) return false;
     var isNew = !!hit.row._isNew;
+    dirtyRows.delete(hit.row);
     hit.rows.splice(hit.rowIndex, 1);
     if (typeof lastBrowsePayload.total === "number" && lastBrowsePayload.total > 0) {
       lastBrowsePayload.total -= 1;
@@ -1942,6 +1878,7 @@
     }
     if (!ordered[ord]) return false;
     ordered.splice(ord, 1);
+    dirtyRows.add(hit.row);
     hit.row.collectioned_ordered = ordered;
     return true;
   }
@@ -1952,15 +1889,18 @@
     var next = value == null ? "" : String(value);
     if (fieldKey === "date_start") {
       if (!hit.row.date || typeof hit.row.date !== "object") hit.row.date = {};
+      dirtyRows.add(hit.row);
       hit.row.date.start = next.trim();
       return true;
     }
     if (fieldKey === "date_end") {
       if (!hit.row.date || typeof hit.row.date !== "object") hit.row.date = {};
+      dirtyRows.add(hit.row);
       hit.row.date.end = next.trim();
       return true;
     }
     if (fieldKey === "name") {
+      dirtyRows.add(hit.row);
       hit.row.name = next;
       return true;
     }
@@ -1978,6 +1918,7 @@
     var hit = findPayloadRow(yrel, iif);
     if (!hit) return false;
     if (fieldKey && (fieldKey === "domain" || fieldKey === "release_type" || fieldKey === "country")) {
+      dirtyRows.add(hit.row);
       hit.row[fieldKey] = next;
       return true;
     }
@@ -1986,25 +1927,10 @@
       if (!Number.isFinite(markerI) || markerI < 0) return false;
       var markers = Array.isArray(hit.row.markers) ? hit.row.markers.slice() : [];
       markers[markerI] = next;
+      dirtyRows.add(hit.row);
       hit.row.markers = markers.filter(function (x) {
         return x != null && String(x).trim();
       });
-      return true;
-    }
-    if (enumKey === GRP) {
-      var ord = parseInt(el.getAttribute("data-source-ord"), 10);
-      if (!Number.isFinite(ord) || ord < 0) return false;
-      var ordered;
-      try {
-        ordered = JSON.parse(JSON.stringify(getOrderedTags(hit.row)));
-      } catch (_unused) {
-        ordered = [];
-      }
-      if (!ordered[ord] || typeof ordered[ord] !== "object") return false;
-      var fmCol = el.getAttribute("data-press-fmt") || "";
-      ordered[ord][FMT] = fmCol;
-      ordered[ord][GRP] = next;
-      hit.row.collectioned_ordered = ordered;
       return true;
     }
     return false;
@@ -2022,22 +1948,14 @@
       "data-sheet-iif",
       "data-yaml-rel",
       "data-field",
-      "data-source-ord",
-      "data-press-fmt",
       "data-marker-i",
     ];
     for (i = 0; i < attrNames.length; i++) {
       var av = trigger.getAttribute(attrNames[i]);
       if (av != null) attrs += " " + attrNames[i] + '="' + esc(av) + '"';
     }
-    var cls = "sheet-select sheet-inline-select";
-    if (trigger.classList && trigger.classList.contains("sheet-pair-plain")) {
-      cls += " sheet-select-pair";
-    }
     var h =
-      '<select class="' +
-      esc(cls) +
-      '" data-enum-key="' +
+      '<select class="sheet-select sheet-inline-select" data-enum-key="' +
       esc(enumKey) +
       '"' +
       attrs +
@@ -2230,7 +2148,6 @@
       var action = btn.getAttribute("data-action");
       if (
         action !== "delete-row" &&
-        action !== "delete-press-item" &&
         action !== "edit-press-item" &&
         action !== "add-press-item" &&
         action !== "open-press-folder"
@@ -2253,24 +2170,10 @@
         }
         return;
       }
-      var ord = parseInt(btn.getAttribute("data-source-ord"), 10);
       if (action === "add-press-item") {
-        openPressItemEditor(yrel, iif, null, "add", "");
-        return;
-      }
-      if (action === "edit-press-item") {
-        openPressItemEditor(
-          yrel,
-          iif,
-          ord,
-          btn.getAttribute("data-edit-mode") || "full",
-          btn.getAttribute("data-press-fmt") || "",
-        );
-        return;
-      }
-      if (removePayloadPressItem(yrel, iif, ord)) {
-        renderPayload(lastBrowsePayload, true);
-        setStatus("已删除 1 个压制项，保存后写入 YAML。", false);
+        openPressItemEditor(yrel, iif, null, "add");
+      } else if (action === "edit-press-item") {
+        openPressItemEditor(yrel, iif, parseInt(btn.getAttribute("data-source-ord"), 10), "full");
       }
     });
   }
@@ -2281,9 +2184,13 @@
     listen($btnAddRow, "click", openNewWorkDialog);
   }
 
+  function isTableActive() {
+    return context.featureHost.getActiveId() === "catalog-library" && !isAlbumScope() && (!mounted || visible);
+  }
+
   function canAddNewWork() {
-    if (browseSaving || browseLoading || context.featureHost.getActiveId() !== "collection-detail") return false;
-    if (lastBrowsePayload && lastBrowsePayload.ok) {
+    if (browseSaving || browseLoading || localPreview || !isTableActive()) return false;
+    if (lastBrowsePayload && lastBrowsePayload.ok && !lastBrowsePayload.albumsOnly) {
       return !!(lastBrowsePayload.save && lastBrowsePayload.save.enabled);
     }
     return hasWritableDbConfigForNewRow();
@@ -2325,241 +2232,6 @@
         setStatus("已加入待保存列表：" + patch.name + " · 点击「保存到 YAML」写入 " + rel + "。", false);
       },
     });
-  }
-
-  function enumDraftFromCurrent() {
-    var keys = [FMT, GRP];
-    var draft = {};
-    var ki;
-    for (ki = 0; ki < keys.length; ki++) {
-      var key = keys[ki];
-      var vals = Array.isArray(browseEnumOptions[key])
-        ? browseEnumOptions[key].slice()
-        : [];
-      draft[key] = vals.map(function (v) {
-        var s = String(v == null ? "" : v).trim();
-        return { old: s, value: s, deleted: false };
-      });
-    }
-    return draft;
-  }
-
-  function ensureEnumDraft() {
-    if (!enumEditorDraft) enumEditorDraft = enumDraftFromCurrent();
-    return enumEditorDraft;
-  }
-
-  function enumEditorLabel(key) {
-    return key === FMT ? "压制格式" : "压制组";
-  }
-
-  function renderEnumEditor() {
-    if (!$enumEditorPanel || !$enumEditorBody || $enumEditorPanel.hidden) return;
-    var draft = ensureEnumDraft();
-    var keys = [FMT, GRP];
-    var h = "";
-    var ki;
-    for (ki = 0; ki < keys.length; ki++) {
-      var key = keys[ki];
-      var rows = draft[key] || [];
-      h +=
-        '<section class="enum-editor-section" data-enum-key="' +
-        esc(key) +
-        '"><div class="enum-editor-head"><span>' +
-        esc(enumEditorLabel(key)) +
-        '</span><button type="button" class="enum-add-btn" data-action="enum-add" data-enum-key="' +
-        esc(key) +
-        '">＋</button></div><div class="enum-editor-list">';
-      var ri;
-      for (ri = 0; ri < rows.length; ri++) {
-        var row = rows[ri];
-        var deletedCls = row.deleted ? " is-deleted" : "";
-        h +=
-          '<div class="enum-editor-row' +
-          deletedCls +
-          '" data-enum-key="' +
-          esc(key) +
-          '" data-enum-row-index="' +
-          esc(String(ri)) +
-          '"><input class="enum-editor-input" type="text" autocomplete="off" spellcheck="false" value="' +
-          esc(row.value || "") +
-          '" data-action="enum-input" data-enum-key="' +
-          esc(key) +
-          '" data-enum-row-index="' +
-          esc(String(ri)) +
-          '"' +
-          (row.deleted ? " disabled" : "") +
-          '/><button type="button" class="enum-row-delete-btn' +
-          (row.deleted ? " is-undo" : "") +
-          '" data-action="enum-delete" data-enum-key="' +
-          esc(key) +
-          '" data-enum-row-index="' +
-          esc(String(ri)) +
-          '">' +
-          (row.deleted ? "撤销" : "删除") +
-          "</button></div>";
-      }
-      h += "</div></section>";
-    }
-    $enumEditorBody.innerHTML = h;
-  }
-
-  function enumEditorEditsFromDraft() {
-    var draft = ensureEnumDraft();
-    var keys = [FMT, GRP];
-    var edits = [];
-    var finalSeenByKey = {};
-    var ki;
-    for (ki = 0; ki < keys.length; ki++) {
-      finalSeenByKey[keys[ki]] = Object.create(null);
-    }
-    for (ki = 0; ki < keys.length; ki++) {
-      var key = keys[ki];
-      var rows = draft[key] || [];
-      var ri;
-      for (ri = 0; ri < rows.length; ri++) {
-        var row = rows[ri];
-        var oldVal = String(row.old || "").trim();
-        var newVal = String(row.value || "").trim();
-        if (!row.deleted && newVal) {
-          if (finalSeenByKey[key][newVal]) {
-            throw new Error(enumEditorLabel(key) + " 重复：" + newVal);
-          }
-          finalSeenByKey[key][newVal] = true;
-        }
-        if (!oldVal) {
-          if (!row.deleted && newVal) {
-            edits.push({ enum_key: key, action: "add", new_value: newVal });
-          }
-          continue;
-        }
-        if (row.deleted || !newVal) {
-          edits.push({ enum_key: key, action: "delete", value: oldVal });
-        } else if (newVal !== oldVal) {
-          edits.push({
-            enum_key: key,
-            action: "rename",
-            value: oldVal,
-            new_value: newVal,
-          });
-        }
-      }
-    }
-    return edits;
-  }
-
-  function bindEnumEditorOnce() {
-    if (enumEditorBound) return;
-    enumEditorBound = true;
-    if ($btnEnumEditor) {
-      listen($btnEnumEditor, "click", function () {
-        if (!sheetEditMode) {
-          setStatus("请先勾选「编辑模式」。", true);
-          return;
-        }
-        enumEditorDraft = enumDraftFromCurrent();
-        if ($enumEditorPanel) $enumEditorPanel.hidden = false;
-        renderEnumEditor();
-      });
-    }
-    if ($btnEnumClose) {
-      listen($btnEnumClose, "click", function () {
-        if ($enumEditorPanel) $enumEditorPanel.hidden = true;
-      });
-    }
-    if ($enumEditorPanel) {
-      listen($enumEditorPanel, "input", function (ev) {
-        var t = ev.target;
-        if (!t || !t.getAttribute || t.getAttribute("data-action") !== "enum-input") {
-          return;
-        }
-        var key = t.getAttribute("data-enum-key");
-        var ix = parseInt(t.getAttribute("data-enum-row-index"), 10);
-        var draft = ensureEnumDraft();
-        if (!draft[key] || !draft[key][ix]) return;
-        draft[key][ix].value = String(t.value || "");
-      });
-      listen($enumEditorPanel, "click", function (ev) {
-        var t = ev.target;
-        if (!t || !t.closest) return;
-        var btn = t.closest("[data-action]");
-        if (!btn || !$enumEditorPanel.contains(btn)) return;
-        var action = btn.getAttribute("data-action");
-        var key = btn.getAttribute("data-enum-key");
-        var draft = ensureEnumDraft();
-        if (action === "enum-add") {
-          if (!draft[key]) draft[key] = [];
-          draft[key].push({ old: "", value: "", deleted: false });
-          renderEnumEditor();
-          var inputs = $enumEditorPanel.querySelectorAll(
-            '.enum-editor-input[data-enum-key="' + esc(key || "") + '"]',
-          );
-          if (inputs.length) inputs[inputs.length - 1].focus();
-          return;
-        }
-        if (action === "enum-delete") {
-          var ix = parseInt(btn.getAttribute("data-enum-row-index"), 10);
-          if (!draft[key] || !draft[key][ix]) return;
-          if (!draft[key][ix].old) {
-            draft[key].splice(ix, 1);
-          } else {
-            draft[key][ix].deleted = !draft[key][ix].deleted;
-          }
-          renderEnumEditor();
-        }
-      });
-    }
-    if ($btnEnumSave) {
-      listen($btnEnumSave, "click", function () {
-        void doSaveEnumEdits();
-      });
-    }
-  }
-
-  async function doSaveEnumEdits() {
-    var edits;
-    try {
-      edits = enumEditorEditsFromDraft();
-    } catch (e) {
-      setStatus(e.message || String(e), true);
-      return;
-    }
-    if (!edits.length) {
-      setStatus("枚举没有变化。", false);
-      return;
-    }
-    setStatus("保存枚举中…", false);
-    try {
-      var out = await fetchJson("/api/config/enum-edits", {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ edits: edits }),
-      });
-      if (!out.res.ok || !out.data.ok) {
-        setStatus(out.data.error || "枚举保存失败", true);
-        return;
-      }
-      enumEditorDraft = null;
-      await loadServerConfig().catch(function () {});
-      if ($enumEditorPanel && !$enumEditorPanel.hidden) {
-        enumEditorDraft = enumDraftFromCurrent();
-        renderEnumEditor();
-      }
-      var dw = out.data.data_writes || [];
-      setStatus(
-        "枚举已保存" + (dw.length ? "，同步更新 " + dw.length + " 个 YAML。" : "。"),
-        false,
-      );
-      if (lastBrowsePayload && lastBrowsePayload.ok) {
-        if (lastBrowsePayload.save && lastBrowsePayload.save.enabled) {
-          await reloadBrowseAfterSave().catch(function () {});
-        } else {
-          renderPayload(lastBrowsePayload, true);
-        }
-      }
-    } catch (err) {
-      setStatus("枚举保存异常：" + (err.message || String(err)), true);
-    }
   }
 
   /**
@@ -2655,93 +2327,12 @@
     return flatOut;
   }
 
-  function loadPressSplitVisibleMap() {
-    var o = Object.create(null);
-    try {
-      var s = window.NimdaCommon.readPreference(LS_KEY_PRESS_SPLIT_VISIBLE);
-      if (!s) return o;
-      var j = JSON.parse(s);
-      if (j && typeof j === "object" && !Array.isArray(j)) {
-        var mk;
-        for (mk in j) {
-          if (Object.prototype.hasOwnProperty.call(j, mk) && j[mk] === true) {
-            o[String(mk)] = true;
-          }
-        }
-      }
-    } catch (eLm) {}
-    return o;
-  }
-
-  function savePressSplitVisibleMap(map) {
-    try {
-      window.NimdaCommon.writePreference(
-        LS_KEY_PRESS_SPLIT_VISIBLE,
-        JSON.stringify(map && typeof map === "object" ? map : {}),
-      );
-    } catch (eSm) {}
-  }
-
-  function sanitizePressSplitVisForCols(fmCols, rawMap) {
-    var out = Object.create(null);
-    if (!fmCols || !fmCols.length || !rawMap) return out;
-    var si;
-    for (si = 0; si < fmCols.length; si++) {
-      var fk = fmCols[si];
-      if (rawMap[fk] === true) out[fk] = true;
-    }
-    return out;
-  }
-
-  /** 是否有任一压制格式分列被勾选（表头「分列▼」高亮） */
-  function pressSplitAnyVisibleForCols(fmCols, visMap) {
-    if (!fmCols || !fmCols.length || !visMap) return false;
-    var hi;
-    for (hi = 0; hi < fmCols.length; hi++) {
-      if (visMap[fmCols[hi]] === true) return true;
-    }
-    return false;
-  }
-
-  /** 压制分列复选列表（默认不勾，仅「压制汇总」列；与表头下拉 / change 共用） */
-  function pressFmtSplitChecksInnerHtml(fmCols, visMap) {
-    if (!fmCols || !fmCols.length) return "";
-    var chi;
-    var items = "";
-    for (chi = 0; chi < fmCols.length; chi++) {
-      var fm = fmCols[chi];
-      var labFm = browseEnumDisplay(FMT, fm);
-      if (labFm === "—") labFm = String(fm);
-      var ck = visMap[fm] === true ? " checked" : "";
-      items +=
-        '<label class="press-fmt-split-item">' +
-        '<input type="checkbox" class="press-fmt-vis-cb" data-press-fmt-slug="' +
-        esc(String(fm)) +
-        '"' +
-        ck +
-        '/>' +
-        "<span>" +
-        esc(labFm) +
-        "</span></label>";
-    }
-    return (
-      '<div class="press-fmt-split-cbs press-fmt-split-cbs-head" role="group" aria-label="压制分列">' +
-      items +
-      "</div>"
-    );
-  }
-
   /** 压制组展示名／slug（用于同人列多 pill 的字母序） */
   function pressGroupSortKey(gpTrim) {
     if (!gpTrim) return "";
     var d = browseEnumDisplay(GRP, gpTrim);
     if (d === "—") d = gpTrim;
     return String(d).trim();
-  }
-
-  /** 与作品卡片共用格式/组映射和排序；保留来源序号供表格编辑。 */
-  function collectPressFmtEntriesForWant(row, want) {
-    return window.NimdaPressSummary.entries(getOrderedTags(row), want, browseEnumDisplay);
   }
 
   /** 汇总 pill：按格式 slug 稳定映射到 12 个色槽，减少不同 slug 撞色 */
@@ -2791,14 +2382,14 @@
     return out;
   }
 
-  /** 压制汇总本条所有 pill（顺序与渲染一致） */
-  function gatherPressAggSpecs(row, fmCols, splitVisMap) {
+  /** 与作品卡片共用压制信息的格式和次序。 */
+  function gatherPressAggSpecs(row, fmCols) {
     return window.NimdaPressSummary.aggregate(getOrderedTags(row), {
-      formatOrder: fmCols, splitVisible: splitVisMap, display: browseEnumDisplay,
+      formatOrder: fmCols, display: browseEnumDisplay,
     });
   }
 
-  /** 某格式列排序：与各 cell 展示的压制组顺序一致（多组字母序；分隔 \\u0001）。 */
+  /** 同格式的压制组按展示顺序排序（多组字母序；分隔 \\u0001）。 */
   function sortComparablePressFormatGroups(r, fm) {
     const want =
       fm == null ? "" : String(fm).trim();
@@ -2840,7 +2431,7 @@
     return outParts.join("\u0001");
   }
 
-  /** 行内出现、但未列入当前分列顺序的压制格式（按在行内标签序中首次出现排序） */
+  /** 行内出现、但未列入配置的压制格式（按在行内标签序中首次出现排序） */
   function orphanPressFormatsForRow(row, fmColOrder) {
     var inCols = Object.create(null);
     var ci;
@@ -2862,7 +2453,7 @@
     return out;
   }
 
-  /** 「压制汇总」列排序：按当前格式列序拼接各格式可比串，未分列的格式按 orphan 序接在末尾 */
+  /** 视频收集汇总按配置中的格式顺序排序，未配置格式排在末尾 */
   function sortComparableAllPressFormats(row, fmColOrder) {
     if (!fmColOrder || !fmColOrder.length) return "";
     var acc = [];
@@ -2879,38 +2470,17 @@
     return acc.join("\u0002");
   }
 
-  /** 单列压制筛选用：枚举展示名 + slug + 各组展示名／原文 + 续行标题 */
-  function pressFormatFilterHaystack(row, fm) {
-    var want = fm == null ? "" : String(fm).trim();
-    if (!want) return "";
-    const parts = [];
-    var dispF = browseEnumDisplay(FMT, want);
-    if (dispF !== "—") parts.push(dispF);
-    parts.push(want);
-
-    const ordered = getOrderedTags(row);
-    var idxLoop;
-    for (idxLoop = 0; idxLoop < ordered.length; idxLoop++) {
-      var rawIt = ordered[idxLoop];
-      const itObj = rawIt != null && typeof rawIt === "object" ? rawIt : {};
-      const pcLoop = pressPairCells(itObj);
-      const fmcLoop = pcLoop.fm ? String(pcLoop.fm).trim() : "";
-      var gpRi = pcLoop.gp;
-      var gpTrim =
-        gpRi == null || String(gpRi).trim() === ""
-          ? ""
-          : String(gpRi).trim();
-      if (fmcLoop !== want) continue;
-      if (!gpTrim && !fmcLoop) continue;
-      parts.push(browseEnumDisplay(GRP, gpTrim));
-      parts.push(gpTrim);
-      if (itObj.segment === "continuation" && itObj.continuation_title)
-        parts.push(String(itObj.continuation_title));
-    }
-    return parts.join(" ");
+  /** 只检索本行实际收集的格式、组和续行标题，避免匹配其他行的格式。 */
+  function pressFilterHaystack(row) {
+    return getOrderedTags(row).map(function (item) {
+      const { fm, gp } = pressPairCells(item);
+      if (!fm) return "";
+      return [fm, browseEnumDisplay(FMT, fm), gp, gp && browseEnumDisplay(GRP, gp),
+        item.segment === "continuation" && item.continuation_title].filter(Boolean).join(" ");
+    }).join(" ");
   }
 
-  function buildRowFilterBlob(pack, fmCols) {
+  function buildRowFilterBlob(pack) {
     const r = pack.row;
     const d = r.date || {};
     const blob = {};
@@ -2954,31 +2524,19 @@
     blob.markers = mkParts.join(" ");
     blob.__markersSlugs = mkSlugs;
 
-    var fmtGrpBag = {};
-    var fq;
-    for (fq = 0; fq < fmCols.length; fq++) {
-      var slug2 =
-        fmCols[fq] == null ? "" : String(fmCols[fq]).trim();
-      var fk2 = FMT_SORT_PREFIX + encodeURIComponent(slug2 || "");
-      blob[fk2] = filterHaystackPiece(pressFormatFilterHaystack(r, slug2));
-      fmtGrpBag[fk2] = collectGroupsForFmSlug(r, slug2);
+    if (pack.album) {
+      blob.name += " " + filterHaystackPiece([
+        r.catalog_title, r.original_title, r.album_code, r.artist, r.credit, r.circle, r.publisher, albumIssue(r),
+        r.album_source_label, r.album_post_range, ...albumLabels[r.release_type],
+      ].join(" "));
+      blob[SHEET_PRESS_AGG_SORT_KEY] = filterHaystackPiece([
+        r.album_collection_summary, r.album_collection_summary_zh, r.album_resolution, r.album_source_label,
+        r.album_post_range, ...(r.album_formats || []), r.album_format,
+      ].join(" "));
+      return blob;
     }
-    blob.__fmtGroupSlugs = fmtGrpBag;
 
-    var aggHayParts = [];
-    for (fq = 0; fq < fmCols.length; fq++) {
-      var slugAgg =
-        fmCols[fq] == null ? "" : String(fmCols[fq]).trim();
-      if (!slugAgg) continue;
-      aggHayParts.push(pressFormatFilterHaystack(r, slugAgg));
-    }
-    var orphanAgg = orphanPressFormatsForRow(r, fmCols);
-    for (fq = 0; fq < orphanAgg.length; fq++) {
-      aggHayParts.push(pressFormatFilterHaystack(r, orphanAgg[fq]));
-    }
-    blob[SHEET_PRESS_AGG_SORT_KEY] = filterHaystackPiece(
-      aggHayParts.join(" "),
-    );
+    blob[SHEET_PRESS_AGG_SORT_KEY] = filterHaystackPiece(pressFilterHaystack(r));
     return blob;
   }
 
@@ -3117,24 +2675,6 @@
             }
             continue;
           }
-          if (
-            typeof fk === "string" &&
-            fk.indexOf(FMT_SORT_PREFIX) === 0
-          ) {
-            var grpMap =
-              blob.__fmtGroupSlugs && typeof blob.__fmtGroupSlugs === "object"
-                ? blob.__fmtGroupSlugs
-                : null;
-            var rowGrps =
-              grpMap && Object.prototype.hasOwnProperty.call(grpMap, fk)
-                ? grpMap[fk]
-                : [];
-            if (!rowSlugSetIntersects(spec.vals, rowGrps)) {
-              ok = false;
-              break;
-            }
-            continue;
-          }
           ok = false;
           break;
         }
@@ -3142,10 +2682,19 @@
       tr.style.display = ok ? "" : "none";
       if (ok) vis++;
     }
+    var onlyImages = active.domain && active.domain.vals && active.domain.vals.length === 1 && active.domain.vals[0] === "image";
+    if (isAlbumScope() || (lastBrowsePayload && lastBrowsePayload.albumsOnly) || onlyImages) {
+      updateSheetHeader("date_start", "发行日期");
+    } else {
+      updateSheetHeader("date_start", enumSectionTh("date_start", "开播"));
+    }
     var hint = document.getElementById("sheet-filter-hint");
     scheduleSheetColumnFit();
     if (!hint) return;
     var pinnedHint = pinned ? "待保存新增 " + pinned + " 行已置顶（不受筛选影响）" : "";
+    if (!isAlbumScope() && dirtyRows.size) {
+      pinnedHint += (pinnedHint ? " · " : "") + "已编辑 " + dirtyRows.size + " 行，保存包括被筛选隐藏的修改";
+    }
     if (!hasFilter || !total) {
       hint.textContent = pinnedHint;
       return;
@@ -3157,6 +2706,16 @@
       total +
       " 行（列标题右侧 ▼：枚举勾选任一；文本为包含；清空该列即取消条件）" +
       (pinnedHint ? "；" + pinnedHint : "");
+  }
+
+  function updateSheetHeader(key, label) {
+    var th = $view.querySelector('th[data-col-key="' + key + '"]');
+    if (!th) return;
+    var sort = th.querySelector(".sheet-th-sort");
+    var filter = th.querySelector(".sheet-filter-trigger");
+    var text = label + (sheetSortKey === key ? (sheetSortDir > 0 ? " ▲" : " ▼") : "");
+    if (sort && sort.textContent !== text) sort.textContent = text;
+    if (filter) filter.setAttribute("aria-label", label);
   }
 
   function syncFilterPersistedFromEnumKey(k) {
@@ -3209,160 +2768,21 @@
     listen($view, "change", onFilter);
   }
 
-  function bindPressFmtVisibilityOnce() {
-    if (pressFmtVisBound) return;
-    pressFmtVisBound = true;
-    listen($view, "change", function (evPv) {
-      var tPv = evPv.target;
-      if (
-        !tPv ||
-        !tPv.classList ||
-        !tPv.classList.contains("press-fmt-vis-cb")
-      ) {
-        return;
-      }
-      if (!$view.contains(tPv)) return;
-      var nextMap = Object.create(null);
-      arrSlice.call($view.querySelectorAll(".press-fmt-vis-cb")).forEach(
-        function (cbPv) {
-          var slPv = cbPv.getAttribute("data-press-fmt-slug");
-          if (cbPv.checked && slPv != null && String(slPv).trim())
-            nextMap[String(slPv).trim()] = true;
-        },
-      );
-      savePressSplitVisibleMap(nextMap);
-      if (lastBrowsePayload && lastBrowsePayload.ok) {
-        renderPayload(lastBrowsePayload, true);
-      }
-    });
-  }
-
-  function renderFormatColumnCell(
-    row,
-    fm,
-    rowIndexNum,
-    yamlRelEsc,
-    readOnlyWhenSplitVisible,
-  ) {
-    yamlRelEsc = yamlRelEsc == null ? "" : String(yamlRelEsc);
-    readOnlyWhenSplitVisible = !!readOnlyWhenSplitVisible;
-    var want = fm == null ? "" : String(fm).trim();
-    if (!want) return '<span class="cell-empty">—</span>';
-
-    var thLabFmt = browseEnumDisplay(FMT, want);
-    if (thLabFmt === "—") thLabFmt = want;
-
-    var entries = collectPressFmtEntriesForWant(row, want);
-
-    function gpDispPlainFmtCell(gpTr) {
-      if (!gpTr) return "—";
-      var bare = browseEnumDisplay(GRP, gpTr);
-      return bare === "—" ? String(gpTr).trim() : bare;
-    }
-
-    var maxGpSlots = 0;
-    var mi;
-    for (mi = 0; mi < entries.length; mi++) {
-      maxGpSlots = Math.max(
-        maxGpSlots,
-        aggDispSlots(gpDispPlainFmtCell(entries[mi].gpTrim)),
-      );
-    }
-
-    let h =
-      '<div class="tag-row" aria-label="' +
-      esc(thLabFmt) +
-      '">';
-    const tint = pressFormatTintKey(want);
-    var slotFmt = pressFmtAggHueSlot(want);
-    var baseCls = "pill pill-pair fmt-agg-s" + slotFmt;
-    var lastContBi = null;
-    var ki;
-    for (ki = 0; ki < entries.length; ki++) {
-      var itCell = entries[ki].itObj;
-      var gpTrim = entries[ki].gpTrim;
-      var gpPlainFm = gpDispPlainFmtCell(gpTrim);
-      var gpPlainPadFm = aggPadTrailingToSlots(gpPlainFm, maxGpSlots);
-
-      const isContin = itCell.segment === "continuation";
-      var tipStr = "";
-      if (isContin) {
-        var partsCt = ["续行"];
-        if (itCell.continuation_title)
-          partsCt.push(String(itCell.continuation_title));
-        partsCt.push(String(want) + " / " + (gpTrim || "—"));
-        partsCt.push(pressConnectionTooltipText(row, itCell));
-        tipStr = esc(partsCt.join(" · "));
-        var biIx =
-          typeof itCell.continuation_index === "number"
-            ? itCell.continuation_index
-            : 0;
-        if (lastContBi !== null && biIx !== lastContBi) {
-          h += '<span class="pill-gap" aria-hidden="true"></span>';
-        }
-        lastContBi = biIx;
-      } else {
-        lastContBi = null;
-        tipStr = esc(
-          "主行 · " +
-            String(want) +
-            " / " +
-            (gpTrim || "—") +
-            " · " +
-            pressConnectionTooltipText(row, itCell),
-        );
-      }
-
-      h +=
-        '<span class="' +
-        baseCls +
-        pressConnectionClass(row, itCell) +
-        '" data-fmt-tint="' +
-        esc(tint) +
-        '" title="' +
-        tipStr +
-        '"' +
-        (sheetEditMode && !readOnlyWhenSplitVisible
-          ? pressItemEditAttrs(rowIndexNum, yamlRelEsc, entries[ki]._sourceOrd, "split", want)
-          : "") +
-        '">';
-      if (sheetEditMode && !readOnlyWhenSplitVisible) {
-        h +=
-          '<span class="pill-fmt-plain-pad pill-equal-pre">' +
-          esc(gpPlainPadFm) +
-          "</span>";
-        h += renderPressItemDeleteButton(rowIndexNum, yamlRelEsc, entries[ki]._sourceOrd);
-      } else {
-        h +=
-          '<span class="pill-fmt-plain-pad pill-equal-pre">' +
-          esc(gpPlainPadFm) +
-          "</span>";
-      }
-      h += renderPressOpenFolderButton(row, itCell);
-      h += "</span>";
-    }
-
-    if (!entries.length) return '<span class="cell-empty">—</span>';
-    return h + "</div>";
-  }
-
-  /** 压制汇总：分列顺序与各「压制类型」列一致；同格式内压制组顺序与分列 cell 一致；色槽按格式 slug 区分；同行 pill 用空格拉齐等效宽度 */
+  /** 视频收集汇总按格式着色，同一行的压制信息等宽对齐。 */
   function renderPressAggregateColumnCell(
     row,
     fmCols,
-    splitVisMap,
     rowIndexNum,
     yamlRelEsc,
   ) {
     yamlRelEsc = yamlRelEsc == null ? "" : String(yamlRelEsc);
-    splitVisMap = splitVisMap || {};
     fmCols = fmCols || [];
 
-    var specs = gatherPressAggSpecs(row, fmCols, splitVisMap);
+    var specs = gatherPressAggSpecs(row, fmCols);
     if (!specs.length) {
       if (sheetEditMode) {
         return (
-          '<div class="tag-row tag-row-press-agg" aria-label="压制汇总">' +
+          '<div class="tag-row tag-row-press-agg" aria-label="收集汇总">' +
           '<span class="cell-empty">—</span>' +
           renderPressAddButton(rowIndexNum, yamlRelEsc) +
           "</div>"
@@ -3377,7 +2797,7 @@
       maxSlots = Math.max(maxSlots, aggDispSlots(specs[si].plainLine));
     }
 
-    var rowOpen = '<div class="tag-row tag-row-press-agg" aria-label="压制汇总">';
+    var rowOpen = '<div class="tag-row tag-row-press-agg" aria-label="收集汇总">';
     var hInner = "";
 
     var lastContBiAg = null;
@@ -3387,7 +2807,6 @@
       var itCellAg = sp.itCellAg;
       var fmSlugP = sp.fmSlugP;
       var gpTrimP = sp.gpTrimP;
-      var dispFm = sp.dispFm;
       var plainLinePad = aggPadTrailingToSlots(sp.plainLine, maxSlots);
 
       const isContinAg = itCellAg.segment === "continuation";
@@ -3421,7 +2840,6 @@
 
       var tintAg = pressFormatTintKey(fmSlugP);
       var slotAg = pressFmtAggHueSlot(fmSlugP);
-      var splitOn = sp.splitOn;
       var aggKindCls = sheetEditMode ? " pill-press-agg-ed" : " pill-press-agg-plain";
       var baseClsAg =
         "pill pill-pair pill-press-agg fmt-agg-s" +
@@ -3437,10 +2855,8 @@
         '" title="' +
         tipStrAg +
         '"' +
-        (sheetEditMode
-          ? pressItemEditAttrs(rowIndexNum, yamlRelEsc, sp._sourceOrd, "full", "")
-          : "") +
-        '">';
+        pressItemEditAttrs(rowIndexNum, yamlRelEsc, sp._sourceOrd) +
+        ">";
       hInner +=
         '<span class="pill-agg-fmt-gp pill-equal-pre">' +
         esc(plainLinePad) +
@@ -3481,7 +2897,7 @@
         '<span class="pill pill-marker" title="' +
         esc(mv) +
         '">' +
-        renderEnumSelect("markers", mv, "sheet-select-marker", mkExtras) +
+        renderEnumSelect("markers", mv, mkExtras) +
         "</span>" +
         "</div>";
     });
@@ -3489,53 +2905,62 @@
     return h;
   }
 
-  /** 每条作品表格一行；「压制汇总」+ 可按勾选拆分为各格式分列（默认只有汇总） */
-  function renderFlatTable(groups) {
+  function renderAlbumRow(pack) {
+    const row = pack.row;
+    const id = esc(row.album_id);
+    const name = esc(row.name);
+    const credit = esc([albumIssue(row), row.credit || row.artist || row.circle || row.publisher,
+      row.album_source_label, row.album_post_range].filter(Boolean).join(" · "));
+    const facts = esc(encodeURIComponent(JSON.stringify(buildRowFilterBlob(pack))));
+    const summary = albumDescription(row).split(" · ").map(part => "<span>" + esc(part) + "</span>").join(" · ");
+    return '<tr class="sheet-row sheet-album-row" data-album-id="' + id + '" data-sheet-fblob="' + facts + '">' +
+      '<td class="col-tax" data-col-key="domain">' + esc(browseEnumDisplay("domain", row.domain)) + '</td>' +
+      '<td class="col-tax" data-col-key="release_type">' + esc(browseEnumDisplay("release_type", row.release_type)) + '</td>' +
+      '<td class="col-date" data-col-key="date_start">' + esc(displayCollectionDate(row.date && row.date.start) || "—") + '</td>' +
+      (isAlbumScope() ? "" : '<td class="col-date" data-col-key="date_end">—</td><td class="col-tax" data-col-key="country">—</td>') +
+      '<td class="col-name" data-col-key="name" title="' + name + '">' +
+        '<button type="button" class="sheet-work-name-link" data-action="album-details" data-album-id="' + id + '">' + name + '</button>' +
+        (credit ? '<span class="sheet-album-credit">' + credit + '</span>' : "") + '</td>' +
+      '<td class="cell-tags" data-col-key="markers">' + esc(browseEnumDisplay("markers", row.markers[0])) + '</td>' +
+      '<td class="cell-tags cell-tags-press cell-press-aggregate" data-col-key="' + SHEET_PRESS_AGG_SORT_KEY + '">' +
+        '<button type="button" data-action="album-versions" data-album-id="' + id + '" ' +
+          'class="sheet-work-name-link sheet-album-summary" title="查看收集版本和来源">' + summary +
+          '</button></td></tr>';
+  }
+
+  function renderFlatTable(groups, albums) {
     bindSheetSortingOnce();
     bindSheetFilterPopoversOnce();
-    bindPressFmtVisibilityOnce();
     bindSheetInlineEditOnce();
     if (sheetSortKey === "idx") {
       sheetSortKey = null;
     }
-    if ($chkEdit) sheetEditMode = !!$chkEdit.checked;
+    if ($chkEdit) sheetEditMode = !isAlbumScope() && !!$chkEdit.checked;
 
-    const flat = buildBrowseFlatPacks(groups);
+    let flat = buildBrowseFlatPacks(groups);
+    albumChinese = context.albumLanguage?.() === "zh";
     const fmCols = derivePressFormatColumns(flat);
+    (albums || []).forEach(function (album) {
+      flat.push({ album: true, row: Object.assign({}, album, {
+        domain: "image", release_type: albumType(album), markers: [albumState(album)],
+      }) });
+    });
     sheetRenderFmColsRef = fmCols;
-    var rawVisPick = loadPressSplitVisibleMap();
-    var visMap = sanitizePressSplitVisForCols(fmCols, rawVisPick);
-    savePressSplitVisibleMap(visMap);
-
-    if (
-      sheetSortKey &&
-      typeof sheetSortKey === "string" &&
-      sheetSortKey.indexOf(FMT_SORT_PREFIX) === 0 &&
-      sheetSortKey.length > FMT_SORT_PREFIX.length
-    ) {
-      var encPeek = sheetSortKey.slice(FMT_SORT_PREFIX.length);
-      var decSlugPeek = "";
-      try {
-        decSlugPeek = decodeURIComponent(encPeek);
-      } catch (ePkPeek) {
-        decSlugPeek = "";
-      }
-      if (!decSlugPeek || !visMap[decSlugPeek]) {
-        sheetSortKey = null;
-      }
+    if (scopeOrder && (!localPreview || isAlbumScope())) {
+      flat = flat.filter(pack => {
+        const row = pack.row;
+        const key = pack.album ? "album:" + row.album_id : sheetRowKey(row.yaml_source_rel, row.index_in_file);
+        pack.libraryRank = scopeOrder.get(key);
+        return pack.libraryRank != null || row._isNew;
+      });
     }
-
     flat.sort(compareFlatPack);
 
-    var fmColsVisible = fmCols.filter(function (fmVc) {
-      return visMap[fmVc] === true;
-    });
-    const colCount = 8 + fmColsVisible.length;
     let h =
       '<div class="sheet-wrap"><table class="sheet' +
       (sheetEditMode ? " sheet-editing" : "") +
       '" role="table">' +
-      renderSheetColGroup(fmColsVisible) +
+      renderSheetColGroup() +
       "<thead><tr>" +
       sortThWithFilter(
         "domain",
@@ -3551,15 +2976,15 @@
         "release_type",
         "发行形态…",
       ) +
-      sortThWithFilter("date_start", "date_start", "开播", null, "开播…") +
-      sortThWithFilter("date_end", "date_end", "完结", null, "完结…") +
-      sortThWithFilter("country", "country", "国家", "country", "国家…") +
+      sortThWithFilter("date_start", "date_start", "开播", null, "开播 / 发行日期…") +
+      (isAlbumScope() ? "" : sortThWithFilter("date_end", "date_end", "完结", null, "完结…") +
+        sortThWithFilter("country", "country", "国家", "country", "国家…")) +
       sortThWithFilter(
         "name",
         "name",
         "作品",
         null,
-        "作品 / profile / 数据文件名…",
+        "作品 / 作者 / 社团 / 番号 / 来源 / 号段 / 数据文件名…",
       ) +
       sortThWithFilter(
         "markers",
@@ -3571,31 +2996,20 @@
       sortThWithFilter(
         SHEET_PRESS_AGG_SORT_KEY,
         null,
-        "压制汇总",
+        "收集汇总",
         null,
-        "压制格式 / 组 / 续行…",
-        fmCols.length
-          ? { fmCols: fmCols, visMap: visMap }
-          : null,
+        "压制组 / 格式 / 图片数量 / 版本…",
       );
 
-    var fchi;
-    for (fchi = 0; fchi < fmColsVisible.length; fchi++) {
-      const fmSlugRt = fmColsVisible[fchi];
-      var skFmt =
-        FMT_SORT_PREFIX +
-        encodeURIComponent(fmSlugRt == null ? "" : String(fmSlugRt));
-      var fmHeadLblRt = browseEnumDisplay(FMT, fmSlugRt);
-      if (fmHeadLblRt === "—") fmHeadLblRt = String(fmSlugRt);
-      var phFmRt = browseEnumDisplay(FMT, fmSlugRt);
-      if (phFmRt === "—") phFmRt = String(fmSlugRt);
-      h += sortThWithFilter(skFmt, null, fmHeadLblRt, GRP, phFmRt + " 压制组…");
-    }
     h += '</tr></thead><tbody>';
 
     let i;
     for (i = 0; i < flat.length; i++) {
       const pack = flat[i];
+      if (pack.album) {
+        h += renderAlbumRow(pack);
+        continue;
+      }
       const r = pack.row;
       const d = r.date || {};
       const iifStr = String(Number(r.index_in_file));
@@ -3603,7 +3017,7 @@
       const enumRowAttr =
         'data-sheet-iif="' + esc(iifStr) + '" data-yaml-rel="' + yrAttr + '"';
       var fbAttr = encodeURIComponent(
-        JSON.stringify(buildRowFilterBlob(pack, fmCols)),
+        JSON.stringify(buildRowFilterBlob(pack)),
       );
 
       h +=
@@ -3624,7 +3038,6 @@
         renderEnumSelect(
           "domain",
           r.domain,
-          "",
           enumRowAttr + ' data-field="domain"',
         ) +
         "</td>";
@@ -3633,7 +3046,6 @@
         renderEnumSelect(
           "release_type",
           r.release_type,
-          "",
           enumRowAttr + ' data-field="release_type"',
         ) +
         "</td>";
@@ -3664,7 +3076,6 @@
         renderEnumSelect(
           "country",
           r.country,
-          "",
           enumRowAttr + ' data-field="country"',
         ) +
         '</td><td class="col-name" data-col-key="name" title="' +
@@ -3685,33 +3096,17 @@
         renderPressAggregateColumnCell(
           r,
           fmCols,
-          visMap,
           r.index_in_file,
           yrAttr,
         ) +
         "</td>";
-      for (fchi = 0; fchi < fmColsVisible.length; fchi++) {
-        var fmCellKey = FMT_SORT_PREFIX + encodeURIComponent(String(fmColsVisible[fchi] == null ? "" : fmColsVisible[fchi]));
-        h +=
-          '<td class="cell-tags cell-tags-press" data-col-key="' +
-          esc(fmCellKey) +
-          '">' +
-          renderFormatColumnCell(
-            r,
-            fmColsVisible[fchi],
-            r.index_in_file,
-            yrAttr,
-            false,
-          ) +
-          "</td>";
-      }
       h += "</tr>";
     }
 
     if (!flat.length) {
       h +=
         '<tr><td colspan="' +
-        String(colCount) +
+        String(sheetColumns().length) +
         "\" class=\"cell-empty\">—</td></tr>";
     }
 
@@ -3729,43 +3124,33 @@
       setStatus("正在保存或载入数据，请完成后再切换数据源。", true);
       return false;
     }
+    if (!canChangeCatalog() && !window.confirm("表格有未保存的修改。载入成功后将丢弃这些草稿，确定继续？")) return false;
     browseLoading = true;
+    $view.inert = true;
     syncSaveToolbar();
     return true;
   }
 
   function finishBrowseLoad() {
     browseLoading = false;
+    $view.inert = false;
     syncSaveToolbar();
   }
 
   function syncSaveToolbar() {
     if (!$btnSaveYaml) return;
-    sheetEditMode = $chkEdit ? !!$chkEdit.checked : false;
-    if ($chkEdit) $chkEdit.disabled = browseSaving || browseLoading;
+    sheetEditMode = !isAlbumScope() && !!$chkEdit?.checked;
+    if ($chkEdit) $chkEdit.disabled = browseSaving || browseLoading || localPreview;
     if (browseSaving || browseLoading) {
       $btnSaveYaml.disabled = true;
       $btnSaveYaml.title = browseSaving ? "正在保存，请勿重复提交" : "正在载入数据";
       if ($btnAddRow) $btnAddRow.disabled = true;
-      if ($btnEnumEditor) $btnEnumEditor.disabled = true;
       return;
     }
-    if (context.featureHost.getActiveId() !== "collection-detail") {
+    if (!isTableActive() || localPreview) {
       $btnSaveYaml.disabled = true;
-      $btnSaveYaml.title = "";
-      if ($btnAddRow) {
-        $btnAddRow.disabled = true;
-        $btnAddRow.title = "";
-      }
-      if ($btnEnumEditor) {
-        $btnEnumEditor.disabled = true;
-        $btnEnumEditor.title = "";
-      }
+      if ($btnAddRow) $btnAddRow.disabled = true;
       return;
-    }
-    if ($btnEnumEditor) {
-      $btnEnumEditor.disabled = !sheetEditMode;
-      $btnEnumEditor.title = sheetEditMode ? "编辑压制格式 / 压制组枚举" : "请先勾选编辑模式";
     }
     if ($btnAddRow) {
       var addAllowedWithoutPayload = hasWritableDbConfigForNewRow();
@@ -3774,7 +3159,7 @@
         ? "打开新增作品表单，确认后加入待保存列表"
         : "请先读取包含 paths.filesystem_root 的配置";
     }
-    if (!lastBrowsePayload || !lastBrowsePayload.ok) {
+    if (!lastBrowsePayload || !lastBrowsePayload.ok || lastBrowsePayload.albumsOnly) {
       $btnSaveYaml.disabled = true;
       $btnSaveYaml.title = "";
       return;
@@ -3826,7 +3211,9 @@
             esc(ysr) +
             '"]',
         );
-        if (!tr && !r._isNew) continue;
+        // An edited row can leave the global search while its draft is
+        // pending. Its payload remains writable with the original source hash.
+        if (!tr && !r._isNew && !dirtyRows.has(r)) continue;
         // New drafts remain part of the save even if a view/filter did not
         // materialize their row. The payload is their source of truth.
         if (!tr) tr = { querySelector: function () { return null; }, querySelectorAll: function () { return []; } };
@@ -3844,18 +3231,6 @@
         } catch (_unused) {
           ordered = [];
         }
-
-        arrSlice
-          .call(tr.querySelectorAll("select.sheet-select-pair[data-source-ord][data-press-fmt]"))
-          .forEach(function (sel) {
-            var ordStr = sel.getAttribute("data-source-ord");
-            var fmCol = sel.getAttribute("data-press-fmt") || "";
-            var ord = parseInt(ordStr, 10);
-            if (Number.isNaN(ord) || ord < 0) return;
-            if (!ordered[ord] || typeof ordered[ord] !== "object") return;
-            ordered[ord][FMT] = fmCol;
-            ordered[ord][GRP] = sel.value == null ? "" : String(sel.value).trim();
-          });
 
         var markersOut;
         var markerNodes = arrSlice.call(tr.querySelectorAll("select[data-marker-i]"));
@@ -3911,7 +3286,7 @@
   }
 
   async function doSaveBrowseYaml() {
-    if (browseSaving || browseLoading) return;
+    if (browseSaving || browseLoading || !isTableActive() || localPreview) return;
     bindBrowseSaveOnce();
     if (!lastBrowsePayload || !lastBrowsePayload.save || !lastBrowsePayload.save.enabled) {
       var r0 =
@@ -3946,6 +3321,7 @@
     }
     /* path 不写进 body：始终以服务端配置的 resolved YAML 为准，避免 Windows 盘符大小写等与 JSON 比对失败 */
     var body = { rows: collected, new_rows: newRows, deleted_rows: deletedRows };
+    const onSaved = scope?.onSaved;
     browseSaving = true;
     syncSaveToolbar();
     var previousInert = $view.inert;
@@ -3973,6 +3349,7 @@
           : w.length + " 个备份文件（History）";
       // A confirmed save must never leave its old new_rows executable when
       // the following reload fails; retrying them would append duplicates.
+      dirtyRows.clear();
       lastBrowsePayload.save.enabled = false;
       lastBrowsePayload.save.reason = "本次数据已写入。请重新加载 DB 数据后再编辑，避免重复新增。";
       (lastBrowsePayload.profile_groups || []).forEach(function (group) {
@@ -3982,8 +3359,11 @@
       });
       if (newRows.length) {
         lastDbCatalogLoadedPaths = null;
+        if ($meta) $meta.textContent = "";
       }
-      if (await reloadBrowseAfterSave()) {
+      const refreshed = await reloadBrowseAfterSave();
+      if (!disposed) onSaved?.();
+      if (refreshed) {
         setStatus("已保存 · " + msgHist + " · 已刷新列表。", false);
       } else {
         renderPayload(lastBrowsePayload, true);
@@ -3999,35 +3379,37 @@
   }
 
   /** @param preserveSheetSort 为 true 时保留当前排序列与升降序（表头排序、勾选编辑模式重绘时使用） */
-  function renderPayload(data, preserveSheetSort) {
+  function renderPayload(data, preserveSheetSort, projectionOnly = false) {
     if (disposed) return;
+    albumRowsDirty = false;
     if (!data.ok) {
       lastBrowsePayload = null;
       sheetSortKey = null;
       sheetSortDir = 1;
       persistedSheetFilters = Object.create(null);
       deletedSheetRows = Object.create(null);
-      enumEditorDraft = null;
-      if ($enumEditorPanel) $enumEditorPanel.hidden = true;
       setStatus(data.error || "未知错误", true);
       $view.innerHTML = "";
       syncSaveToolbar();
       return;
     }
-    lastBrowsePayload = data;
+    if (!projectionOnly) {
+      if (lastBrowsePayload !== data) dirtyRows.clear();
+      lastBrowsePayload = data;
+    }
     if (!preserveSheetSort) {
       sheetSortKey = null;
       sheetSortDir = 1;
       persistedSheetFilters = Object.create(null);
       deletedSheetRows = Object.create(null);
-      enumEditorDraft = null;
-      if ($enumEditorPanel) $enumEditorPanel.hidden = true;
     }
+    if (isAlbumScope() && !projectionOnly) return renderCurrentSheet();
     setStatus("", false);
     const groups = data.profile_groups || [];
-    if (!groups.length) {
-      setStatus("无数据分组", false);
-      $view.innerHTML = "";
+    const albums = data.album_rows || [];
+    if (!groups.length && !albums.length) {
+      $view.innerHTML = data.album_error ? '<p class="status err" role="alert">' + esc(data.album_error) + '</p>' :
+        '<p class="muted" role="status">没有符合条件的作品。</p>';
       syncSaveToolbar();
       return;
     }
@@ -4039,6 +3421,7 @@
         "</p>";
     }
     const hdr =
+      (data.album_error ? '<p class="save-blocked-banner" role="alert">' + esc(data.album_error) + '</p>' : "") +
       saveNote +
       '<span id="sheet-filter-hint" class="sheet-filter-hint" aria-live="polite"></span>';
     const blk = "profile-block profile-wrap animation-tv";
@@ -4047,12 +3430,11 @@
       blk +
       '">' +
       hdr +
-      renderFlatTable(groups) +
+      renderFlatTable(groups, albums) +
       "</section>";
     bindBrowseSaveOnce();
     bindSheetAddRowOnce();
     bindSheetEditActionsOnce();
-    bindEnumEditorOnce();
     bindSheetFiltersOnce();
     bindSheetColumnResizeOnce();
     applySheetFilters();
@@ -4131,89 +3513,60 @@
     if (!fileArr || !fileArr.length) return;
     if (!beginBrowseLoad()) return;
     try {
-      await loadServerConfig().catch(function () {});
+      await context.library.reload();
       var sumB = 0;
       var ni;
       for (ni = 0; ni < fileArr.length; ni++) sumB += fileArr[ni].size || 0;
-      $meta.textContent =
+      const sourceLabel =
         fileArr.length === 1
           ? fileArr[0].name + "（" + fileArr[0].size + " B）"
           : fileArr.length + " 个文件 · 共 " + sumB + " B";
       setStatus("解析中…", false);
-      $view.innerHTML = "";
       var fd = new FormData();
       var fi;
       for (fi = 0; fi < fileArr.length; fi++) {
         fd.append("file", fileArr[fi], fileArr[fi].name);
       }
       const out = await fetchJson("/api/browse", { method: "POST", body: fd });
-      if (!out.res.ok && !out.data.error) {
-        setStatus("HTTP " + out.res.status, true);
+      if (disposed) return;
+      if (!out.res.ok || !out.data?.ok) {
+        setStatus(out.data?.error || browseHttpFailHint(out.res.status, "解析"), true);
         return;
       }
+      localPreview = true;
+      if ($chkEdit) $chkEdit.checked = false;
+      $meta.textContent = "文件预览 · " + sourceLabel + "（不应用作品库筛选）";
       renderPayload(out.data);
-      if (out.data && out.data.ok) {
-        lastDbCatalogLoadedPaths = null;
-        clearRememberedDbCatalogLoad();
-        clearYamlPickUi();
-        if ($file) $file.value = "";
-        closeDbCatalogPopover();
-      }
+      lastDbCatalogLoadedPaths = null;
+      clearRememberedDbCatalogLoad();
+      clearYamlPickUi();
+      if ($file) $file.value = "";
+      closeDbCatalogPopover();
     } finally {
       finishBrowseLoad();
     }
   }
 
-  async function loadServerConfig() {
-    const out = await fetchJson("/api/config");
-    if (disposed) return;
-    const c = out.data;
+  function applyServerConfig(c) {
+    if (lastServerConfig && currentDbCatalogScope() !== String(c.paths?.filesystem_root || "")) {
+      invalidate();
+      if (lastBrowsePayload?.save) {
+        lastBrowsePayload.save.enabled = false;
+        lastBrowsePayload.save.reason = "数据库目录已更改。请核对草稿并重新载入，避免写入其他数据库。";
+      }
+    }
     lastServerConfig = c && typeof c === "object" ? c : null;
     setBrowseEnumOptions(c.enum_options || {});
     setBrowseEnumLabels(c.enum_labels || {});
     setBrowseEnumSectionLabels(c.enum_section_labels || {});
-    document.getElementById("cfg-used-path").value = c.config_used || "";
-    document.getElementById("cfg-fs-root").value = (c.paths && c.paths.filesystem_root) || "";
     var crls = (c.paths && c.paths.catalog_yaml_relpaths) || [];
     lastCatalogYamlRels = Array.isArray(crls) ? crls.slice() : [];
-    document.getElementById("cfg-history-root").value =
-      (c.paths && c.paths.history_root) || "";
-    var linkCfg = c.link_index || {};
-    var linkShortcut = document.getElementById("cfg-link-shortcut-root");
-    var linkLayout = document.getElementById("cfg-link-layout");
-    var linkName = document.getElementById("cfg-link-name");
-    if (linkShortcut) {
-      var linkRoots = Array.isArray(linkCfg.shortcut_roots)
-        ? linkCfg.shortcut_roots
-        : [linkCfg.shortcut_root];
-      linkShortcut.value = linkRoots
-        .map(function (root) { return String(root || "").trim(); })
-        .filter(Boolean)
-        .join(" / ");
-      linkShortcut.title = linkShortcut.value;
-    }
-    if (linkLayout) {
-      linkLayout.value = Array.isArray(linkCfg.layout_levels)
-        ? linkCfg.layout_levels.join(" / ")
-        : "";
-    }
-    if (linkName) linkName.value = linkCfg.shortcut_name || "";
-
-    var cfgHelpEl = document.getElementById("cfg-help");
-    if (cfgHelpEl) {
-      cfgHelpEl.textContent = c.help || (c.error ? String(c.error) : "") || "";
-    }
     const en = !!(c.default_load && c.default_load.enabled);
     $btnDefault.disabled = !en;
     if ($btnDbCatalogRun) $btnDbCatalogRun.disabled = !en;
     if ($selDbCatalogLoadMode) $selDbCatalogLoadMode.disabled = !en;
     if (!en) closeDbCatalogPopover();
-    if (out.res.status >= 400 && c.error) {
-      setStatus("配置解析失败：" + String(c.error), true);
-    }
-    context.featureHost.configure(c.app || {});
     syncSaveToolbar();
-    context.featureHost.refresh();
   }
 
   function renderDbCatalogList() {
@@ -4347,21 +3700,95 @@
   }
 
   /** 主区尚无表格时的说明 */
-  function paintDbCatalogWelcomeViewport() {
-    if (!$view) return;
-    $view.innerHTML =
-      '<p class="muted browse-db-hint browse-db-hint-placeholder" aria-hidden="true">&nbsp;</p>';
+  // Catalog filters apply to the complete ordered result, never just the card
+  // page. Column filters and draft edits are a second, in-memory layer.
+  function isAlbumScope() { return scope?.kind === "albums"; }
+
+  function canChangeCatalog() {
+    return !browseLoading && !browseSaving && dirtyRows.size === 0 &&
+      !Object.keys(deletedSheetRows).length &&
+      !lastBrowsePayload?.profile_groups?.some(group => group.rows?.some(isUnsavedNewRow));
   }
 
-  async function autoRestoreLastDbCatalogLoad() {
-    dbCatalogAutoRestoreAttempted = true;
-    if (!$btnDefault || $btnDefault.disabled) return;
-    var rec = readRememberedDbCatalogLoad();
-    if (!rec) return;
-    if (rec.mode === "all") {
-      return loadAllDbCatalogFromDefault({ autoRestore: true });
+  function invalidate() {
+    stale = true;
+    localPreview = false;
+  }
+
+  function hide() {
+    closeDbCatalogPopover();
+    closeAllSheetFilterPopovers();
+    visible = false;
+  }
+
+  function show(next) {
+    if (disposed) return;
+    visible = true;
+    const previous = scope;
+    scope = next;
+    const sort = next.kind + ":" + next.sort;
+    if (lastQuerySort !== sort) sheetSortKey = null;
+    lastQuerySort = sort;
+    if (previous && previous.kind !== next.kind) persistedSheetFilters = Object.create(null);
+    scopeOrder = new Map();
+    if (isAlbumScope()) {
+      next.ids.forEach((id, index) => scopeOrder.set("album:" + id, index));
+      if (lastBrowsePayload && !localPreview && Array.isArray(next.rows)) onAlbumsChanged(next.rows);
+    } else {
+      next.items.forEach((item, index) => scopeOrder.set(item.album_id
+        ? "album:" + item.album_id : sheetRowKey(item.ref.yaml_source_rel, item.ref.index_in_file), index));
     }
-    return loadDbCatalogPathsFromApi(rec.paths, { autoRestore: true });
+    if (!isAlbumScope() && !localPreview && (!lastBrowsePayload || stale)) {
+      if (currentLoad || browseSaving || browseLoading) return;
+      if (canChangeCatalog()) {
+        currentLoad = loadLibrarySheet().finally(() => {
+          currentLoad = null;
+          if (visible && !disposed && !isAlbumScope() && lastBrowsePayload && stale) show(scope);
+        });
+        return;
+      }
+      setStatus("已保留表格草稿。请先保存或重新载入数据，再刷新作品。", true);
+    }
+    renderCurrentSheet();
+  }
+
+  function renderCurrentSheet() {
+    if (isAlbumScope()) {
+      // The Albums view already has the projection. Do not load the entire
+      // video catalog or replace its editable payload for this read-only view.
+      renderPayload({ ok: true, albumsOnly: true, album_rows: scope.rows }, true, true);
+    } else if (lastBrowsePayload) renderPayload(lastBrowsePayload, true);
+  }
+
+  async function loadLibrarySheet() {
+    if (!beginBrowseLoad()) return;
+    stale = false;
+    $view.innerHTML = '<p class="muted" role="status">正在读取作品表格…</p>';
+    try {
+      const albumOnly = $btnDefault.disabled;
+      const out = albumOnly
+        ? await fetchJson("/api/image-manager/list", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        : await fetchJson("/api/browse/default", { method: "GET" });
+      if (disposed) return;
+      if (!out.res.ok || !out.data?.ok || (albumOnly && !Array.isArray(out.data.album_rows))) {
+        throw new Error(out.data?.error || browseHttpFailHint(out.res.status, "加载表格"));
+      }
+      lastDbCatalogLoadedPaths = null;
+      lastBrowsePayload = albumOnly
+        ? { ok: true, albumsOnly: true, profile_groups: [], album_rows: out.data.album_rows }
+        : out.data;
+      if ($meta) $meta.textContent = "";
+      if (!isAlbumScope()) renderCurrentSheet();
+    } catch (error) {
+      if (disposed) return;
+      stale = true;
+      lastBrowsePayload = null;
+      const message = "加载作品表格失败：" + error.message + "。请刷新本地列表重试。";
+      if (!isAlbumScope()) $view.innerHTML = '<p class="status err" role="alert">' + esc(message) + '</p>';
+      setStatus(message, true);
+    } finally {
+      if (!disposed) finishBrowseLoad();
+    }
   }
 
   /** 浮层内：下拉载入范围 +「载入」—— POST catalog 子集或 GET default 整库 */
@@ -4382,20 +3809,17 @@
       setStatus("请至少勾选一个 DB 数据文件。", true);
       return;
     }
-    return loadDbCatalogPathsFromApi(paths, {});
+    return loadDbCatalogPathsFromApi(paths);
   }
 
-  async function loadDbCatalogPathsFromApi(paths, opts) {
-    opts = opts || {};
+  async function loadDbCatalogPathsFromApi(paths) {
     paths = filterAvailableDbCatalogRels(paths);
     if (!paths.length) {
-      setStatus(opts.autoRestore ? "上次 DB 数据文件不在当前配置中，已跳过自动加载。" : "请至少勾选一个 DB 数据文件。", !!opts.autoRestore);
-      if (opts.autoRestore) clearRememberedDbCatalogLoad();
+      setStatus("请至少勾选一个 DB 数据文件。", true);
       return;
     }
     if (!beginBrowseLoad()) return;
-    setStatus(opts.autoRestore ? "自动加载上次 DB 数据…" : "从 DB 读取所选数据…", false);
-    $view.innerHTML = "";
+    setStatus("从 DB 读取所选数据…", false);
     try {
       var out = await fetchJson("/api/browse/catalog", {
         method: "POST",
@@ -4407,6 +3831,8 @@
         setStatus(out.data.error || browseHttpFailHint(out.res.status, "加载"), true);
         return;
       }
+      localPreview = stale = false;
+      $meta.textContent = "已限定 " + paths.length + " 个作品文件 · 图集仍取自图集库";
       lastDbCatalogLoadedPaths = paths.slice();
       rememberDbCatalogLoad("paths", paths);
       clearYamlPickUi();
@@ -4421,11 +3847,9 @@
   }
 
   function renderSavedBrowsePayload(data) {
-    // Keep the user's sort/filter choices, but never carry old record indexes
-    // in deletion or enum drafts across a successful catalog reload.
+    // Preserve filters but discard deleted record indexes on successful reload.
     deletedSheetRows = Object.create(null);
-    enumEditorDraft = null;
-    if ($enumEditorPanel) $enumEditorPanel.hidden = true;
+    stale = false;
     renderPayload(data, true);
   }
 
@@ -4460,8 +3884,7 @@
   }
 
   /** 与服务端 GET /api/browse/default 对齐：整库载入，保存刷新走整库 */
-  async function loadAllDbCatalogFromDefault(opts) {
-    opts = opts || {};
+  async function loadAllDbCatalogFromDefault() {
     if (!$btnDefault || $btnDefault.disabled) {
       setStatus("当前配置无法从 DB 载入数据。", true);
       return;
@@ -4469,8 +3892,7 @@
     if (!beginBrowseLoad()) return;
     clearYamlPickUi();
     if ($file) $file.value = "";
-    setStatus(opts.autoRestore ? "自动加载上次 DB 数据（全部）…" : "从 DB 读取全部数据…", false);
-    $view.innerHTML = "";
+    setStatus("从 DB 读取全部数据…", false);
     try {
       var outAllDb = await fetchJson("/api/browse/default", { method: "GET" });
       if (disposed) return;
@@ -4482,6 +3904,8 @@
         return;
       }
       lastDbCatalogLoadedPaths = null;
+      localPreview = stale = false;
+      $meta.textContent = "";
       rememberDbCatalogLoad("all", []);
       renderPayload(outAllDb.data);
       closeDbCatalogPopover();
@@ -4528,21 +3952,8 @@
     });
   }
 
-  listen($btnCfg, "click", function () {
-    loadServerConfig()
-      .then(function () {
-        renderDbCatalogList();
-      })
-      .catch(function (e) {
-        setStatus("读取配置失败：" + e, true);
-      });
-  });
-
   if ($chkEdit) {
     listen($chkEdit, "change", function () {
-      if (!$chkEdit.checked && $enumEditorPanel) {
-        $enumEditorPanel.hidden = true;
-      }
       if (lastBrowsePayload && lastBrowsePayload.ok) {
         renderPayload(lastBrowsePayload, true);
       } else {
@@ -4576,7 +3987,7 @@
     });
   }
 
-  relocateConfigPanelToCollectionDetailTab();
+  persistentListeners.push(context.library.subscribe(applyServerConfig));
   bindDbCatalogPopoverDismissOnce();
   bindSheetAddRowOnce();
 
@@ -4589,56 +4000,26 @@
     }
   });
 
-  return loadServerConfig().catch(function (e) {
-    if (!disposed) setStatus("读取配置失败：" + e, true);
-  });
-  }
-
-  function handleActiveChange(id) {
-    syncSaveToolbar();
-    if (id !== "collection-detail" || !lastServerConfig || dbCatalogAutoRestoreAttempted) return;
-    if ($view && !String($view.innerHTML || "").trim()) paintDbCatalogWelcomeViewport();
-    autoRestoreLastDbCatalogLoad().catch(function (e) {
-      if (!disposed) setStatus("自动加载上次 DB 数据失败：" + e, true);
-    });
   }
 
   function handleAppearanceChange() {
-    persistedSheetFilters = Object.create(null);
-    if (lastBrowsePayload && lastBrowsePayload.ok) renderPayload(lastBrowsePayload, true);
-  }
-
-  function getFeatureContext() {
-    return {
-      config: { enum_options: browseEnumOptions, enum_labels: browseEnumLabels },
-      arrSlice: arrSlice,
-      browseEnumDisplay: browseEnumDisplay,
-      browseEnumOptions: function () { return browseEnumOptions; },
-      browseHttpFailHint: browseHttpFailHint,
-      defaultEnumValue: defaultEnumValue,
-      enumSectionTh: enumSectionTh,
-      esc: esc,
-      fetchJson: fetchJson,
-      loadServerConfig: loadServerConfig,
-      setStatus: setStatus,
-      syncSaveToolbar: syncSaveToolbar,
-    };
+    if (visible && !browseLoading && !browseSaving) renderCurrentSheet();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    columnObserver?.disconnect();
     persistentListeners.splice(0).forEach(function (remove) { remove(); });
+    sheetMeasureEl?.remove();
     if (sheetColumnFitRaf) cancelAnimationFrame(sheetColumnFitRaf);
     if (sheetFilterReposRaf) cancelAnimationFrame(sheetFilterReposRaf);
     closePressEditor();
     closeDbCatalogPopover();
   }
 
-  return { mount: mount, dispose: dispose, getFeatureContext: getFeatureContext,
-    handleActiveChange: handleActiveChange, handleAppearanceChange: handleAppearanceChange,
-    closeDbCatalogPopover: closeDbCatalogPopover,
-    syncSaveToolbar: syncSaveToolbar };
+  return { mount, dispose, show, hide, invalidate, canChangeCatalog,
+    onAlbumsChanged, syncAlbumRows, handleAppearanceChange, closeDbCatalogPopover };
   }
 
   window.NimdaCollectionTableController = { create: createTableController };

@@ -14,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 RESOURCE = re.compile(
     r"^/api/(?:catalog-library/(?:people/)?assets/[^/]+|operations/[^/]+/log/file"
+    r"|site-collection/thumbnail/(?:pool|post)/[1-9][0-9]{0,9}"
     r"|image-manager/page/[0-9a-f]{64}/(?:thumb|original))$"
 )
 PREFERENCE = re.compile(r"^(?:nimda\.|jp-tv-browse-)[A-Za-z0-9_.-]{1,120}$")

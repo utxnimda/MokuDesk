@@ -89,7 +89,8 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         mounts = {route.path for route in app.routes if isinstance(route, Mount)}
         self.assertEqual(
             {path for path in mounts if path.startswith("/features/")},
-            {"/features/catalog-library", "/features/people-catalog", "/features/collection-detail", "/features/image-manager"},
+            {"/features/catalog-library", "/features/people-catalog", "/features/collection-detail",
+             "/features/image-manager", "/features/site-collection"},
         )
 
     def test_retired_organizer_has_no_code_config_or_script_entry(self):
@@ -103,7 +104,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 self.assertFalse((REPOSITORY / relative).exists())
         framework_config = load_yaml(REPOSITORY / "defaults" / "config" / "framework" / "app.yaml")
         feature_ids = [feature["id"] for feature in framework_config["app"]["features"]]
-        self.assertEqual(feature_ids, ["catalog-library", "people-catalog", "collection-detail"])
+        self.assertEqual(feature_ids, ["catalog-library", "people-catalog", "site-collection", "collection-detail"])
         parser = build_parser()
         self.assertNotIn("media-directory-organizer", parser.format_help())
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as rejected:
@@ -119,7 +120,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         for path in shared:
             with self.subTest(module=path.relative_to(FRAMEWORK_PACKAGE)):
                 forbidden = [name for name in imported_modules(path) if name.split(".", 1)[0] in {
-                    "collection_detail", "collection_info", "media_directory_organizer", "directory_organizer", "catalog_library", "image_manager",
+                    "collection_detail", "collection_info", "media_directory_organizer", "directory_organizer", "catalog_library", "image_manager", "site_collection",
                 }]
                 self.assertEqual(forbidden, [])
 

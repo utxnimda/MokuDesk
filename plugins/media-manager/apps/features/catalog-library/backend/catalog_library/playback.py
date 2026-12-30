@@ -205,7 +205,7 @@ def _context(body, *, settings, data_root=None):
     identity = resource_identity(resource)
     resource_key = _hash(identity)
     if sum(all(other.get(field) == value for field, value in identity.items()) for other in resources) != 1:
-        raise ValueError("当前作品存在重复压制绑定，请先在作品数据中合并或区分记录")
+        raise ValueError("当前作品存在重复压制绑定，请先在作品库中合并或区分记录")
     return detail, root, identity, resource_key
 
 

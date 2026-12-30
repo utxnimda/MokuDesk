@@ -61,6 +61,131 @@ class SyncTest(unittest.TestCase):
             record["sources"] = [{"platform": "yande.re", "kind": "pool", "externalId": str(pool)}]
         return service.save({"revision": service.list_albums({})["revision"], "album": record})["albums"][-1]
 
+    def grouped_root(self):
+        folder = self.path.parent / "Albums" / "A" / "Alpha"
+        folder.parent.mkdir(parents=True)
+        self.seed(folder, title="Alpha")
+        return self.path.parent / "Singles" / "Yande" / "0000000-0009999"
+
+    def test_singles_first_download_is_explicit_and_handles_interrupted_publication(self):
+        station = self.grouped_root()
+        args = dict(directory=str(station), title="散图 0000000–0000999", post_ids=[11])
+        preview, plan = yande_sync.preview(args)
+        self.assertEqual(preview["create_group"], str(station.parent))
+        self.assertEqual(preview["create_groups"], [str(station.parent.parent), str(station.parent)])
+        self.assertFalse(station.parent.parent.exists())
+        self.assertFalse(station.parent.exists())
+        with patch.object(YandeSource, "download", side_effect=OSError):
+            with self.assertRaises(OSError):
+                yande_sync.apply(plan)
+        self.assertFalse(station.parent.parent.exists())
+        self.assertFalse(station.parent.exists())
+        station.mkdir(parents=True)
+        (station / "yande.re 11.png").write_bytes(image(11))
+        (station / "yande.re 12.png").write_bytes(image(12))
+        (station / "unrelated.png").write_bytes(b"not requested")
+        view, recovery = yande_sync.preview(args)
+        self.assertEqual((view["downloads"], view["register_only"], view["existing_images"]), (0, 1, 1))
+        result = yande_sync.apply(recovery)
+        self.assertEqual(result["image_count"], 1)
+        self.assertEqual(self.sent, [])
+        version = service.list_albums({})["albums"][-1]["variants"][0]
+        self.assertEqual(version["fileNames"], ["yande.re 11.png"])
+        self.assertEqual(version["sizeBytes"], len(image(11)))
+        with self.assertRaises(ValueError):
+            yande_sync.preview(dict(args, post_ids=[12]))
+        view, plan = yande_sync.preview(dict(album_id=result["album_id"], post_ids=[12]))
+        self.assertEqual(view["register_only"], 1)
+        self.assertEqual(yande_sync.apply(plan)["image_count"], 2)
+
+    def test_singles_shared_scope_requires_exact_album_and_preserves_other_range(self):
+        station = self.grouped_root()
+        self.ids.append(1011)
+        def add(title, n):
+            return yande_sync.apply(yande_sync.preview(
+                dict(directory=str(station), title=title, post_ids=[n]))[1])["album_id"]
+        a = add("散图 0000000–0000999", 11)
+        b = add("散图 0001000–0001999", 1011)
+        self.assertNotEqual(a, b)
+        for bad in (dict(pool_id=1, album_id=a), dict(post_ids=[11], album_id=b),
+                    dict(post_ids=[11, 1011], album_id=a), dict(post_ids=[11], directory=str(station))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                yande_sync.preview(bad)
+        with patch("image_manager.yande_local._MAX_FILES", 1):
+            view, plan = yande_sync.preview(dict(album_id=a, post_ids=[11, 12]))
+            self.assertEqual(view["counts"], {"present": 1, "missing": 1})
+            self.assertEqual(view["existing_images"], 1)
+            result = yande_sync.apply(plan)
+        self.assertEqual((result["album_id"], result["image_count"]), (a, 2))
+        first, second = service.list_albums({})["albums"][-2:]
+        self.assertEqual(first["variants"][0]["fileNames"], ["yande.re 11.png", "yande.re 12.png"])
+        self.assertEqual(second["variants"][0]["fileNames"], ["yande.re 1011.png"])
+        self.assertEqual(self.sent, [11, 1011, 12])
+
+    def test_station_range_boundary_and_new_folder_guard(self):
+        lower = self.grouped_root()
+        upper = lower.parent / "0010000-0019999"
+        self.ids.extend((9999, 10000))
+        args = dict(title="散图 0009000–0009999", post_ids=[9999])
+        for wrong in (upper, lower.parent, lower / "Extra", lower.parent / "0009000-0009999",
+                      lower.parent / "000000-009999", lower.parent / "arbitrary"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                yande_sync.preview(dict(args, directory=str(wrong)))
+        self.assertFalse(lower.parent.parent.exists())
+        view, plan = yande_sync.preview(dict(args, directory=str(lower)))
+        self.assertIn("Singles/Yande", view["summary"])
+        lower.parent.parent.mkdir()
+        with self.assertRaisesRegex(ValueError, "重新预览"):
+            yande_sync.apply(plan)
+        self.assertFalse(self.sent)
+        view, plan = yande_sync.preview(dict(args, directory=str(lower)))
+        self.assertEqual(view["create_groups"], [str(lower.parent)])
+        yande_sync.apply(plan)
+        args = dict(directory=str(upper), title="散图 0010000–0010999", post_ids=[10000])
+        view, plan = yande_sync.preview(args)
+        self.assertNotIn("create_groups", view)
+        self.assertTrue(view["create_directory"])
+        yande_sync.apply(plan)
+        self.assertEqual(list(lower.iterdir()), [lower / "yande.re 9999.png"])
+        self.assertEqual(list(upper.iterdir()), [upper / "yande.re 10000.png"])
+
+    def test_legacy_station_only_continues_existing_ranges(self):
+        grouped = self.grouped_root()
+        flat = grouped.parent
+        flat.mkdir(parents=True)
+        first = flat / "yande.re 11.png"
+        first.write_bytes(image(11))
+        existing = dict(title="散图 0000000–0000999", directory=str(flat), archiveState="Loose",
+                        variants=[dict(path=str(flat), fileNames=[first.name], imageCount=1, yandePostIds=["11"])])
+        album = service.save(dict(revision=service.list_albums({})["revision"], album=existing),
+                             collected_sources=(0, []))["albums"][-1]
+        self.ids.append(1011)
+        with self.assertRaises(ValueError):
+            yande_sync.preview(dict(directory=str(grouped), title=existing["title"], post_ids=[12]))
+        with self.assertRaises(ValueError):
+            yande_sync.preview(dict(directory=str(flat), title="散图 0001000–0001999", post_ids=[1011]))
+        view, plan = yande_sync.preview(dict(album_id=album["id"], post_ids=[12]))
+        self.assertEqual(view["directory"], str(flat))
+        self.assertEqual(yande_sync.apply(plan)["album_id"], album["id"])
+        self.assertTrue((flat / "yande.re 12.png").is_file())
+        view, plan = yande_sync.preview(dict(directory=str(grouped), title="散图 0001000–0001999", post_ids=[1011]))
+        self.assertNotEqual(yande_sync.apply(plan)["album_id"], album["id"])
+        self.assertTrue((grouped / "yande.re 1011.png").is_file())
+
+    def test_related_post_cannot_cross_shared_ranges(self):
+        station = self.grouped_root()
+        _, seed = yande_sync.preview(dict(directory=str(station), title="散图 0000000–0000999", post_ids=[11]))
+        album_id = yande_sync.apply(seed)["album_id"]
+        self.ids.extend((1011, 10011))
+        view, plan = yande_sync.preview(dict(album_id=album_id, variant_of=11, post_ids=[1011, 10011]))
+        self.assertIsNone(plan)
+        self.assertTrue(all("千号段" in row["reason"] for row in view["items"]))
+        self.assertEqual(self.sent, [11])
+        view, plan = yande_sync.preview(dict(album_id=album_id, variant_of=11, post_ids=[12]))
+        self.assertEqual(Path(view["items"][0]["path"]), station / "yande.re 12.png")
+        with patch("image_manager.yande_compare.compare_images", return_value=(True, "ok")):
+            self.assertEqual(yande_sync.apply(plan)["downloaded_ids"], [12])
+
     def test_reference_only_publishes_same_image_and_preserves_pool(self):
         row = self.seed(self.path, [11], 42)
         original = self.path / "yande.re 11.png"
@@ -107,6 +232,7 @@ class SyncTest(unittest.TestCase):
             (path / "yande.re 11.png").write_bytes(image(11))
         (backup / "yande.re 13.png").write_bytes(image(13))
         row["variants"].append(dict(row["variants"][0], path=str(backup), label="Backup"))
+        del row["variants"][-1]["variantId"]  # A separate registered version needs its own identity.
         service.save({"revision": service.list_albums({})["revision"], "album": row})
         args = {"album_id": row["id"], "variant_of": 11, "post_ids": [12, 13]}
         with self.assertRaises(ValueError):
@@ -144,6 +270,57 @@ class SyncTest(unittest.TestCase):
                 yande_sync.preview(args)
         self.assertFalse(self.sent)
 
+    def test_missing_group_only_created_after_confirmation_and_successful_download(self):
+        root = self.path.with_name("Albums")
+        root.mkdir()
+        target = root / "C" / "Colors"
+        args = dict(pool_id=42, title="Colors", directory=str(target))
+        session = ToolSession(None)
+        plan = session.call("preview_yande_sync", args)
+        self.assertEqual(plan["create_group"], str(target.parent))
+        self.assertIn("新建分组 C", plan["summary"])
+        self.assertFalse(target.parent.exists())
+        confirm = {k: plan[k] for k in ("plan_id", "summary")}
+        with self.assertRaises(ValueError):
+            session.call("apply_yande_sync", dict(confirm, summary="different"))
+        self.assertFalse(target.parent.exists())
+        self.assertFalse(self.sent)
+        session.call("apply_yande_sync", confirm)
+        stored, = service.list_albums({})["albums"]
+        self.assertEqual(stored["directory"], str(target))
+        self.assertEqual(len(list(target.iterdir())), 3)
+        self.assertEqual(session.call("preview_yande_sync", args)["status"], "no_changes")
+
+    def test_existing_single_letter_album_is_not_a_writable_group(self):
+        root = self.path.with_name("Albums")
+        root.mkdir()
+        book = self.seed(root / "A", title="A")
+        with self.assertRaisesRegex(ValueError, "其他图集占用"):
+            yande_sync.preview(dict(pool_id=42, directory=str(root / "A" / "Apple"), title="Apple"))
+        public, _ = yande_sync.preview(dict(album_id=book["id"], directory=str(root / "A" / "PNG"),
+                                            post_ids=[11]))
+        self.assertEqual(public["status"], "ready")
+        self.assertFalse(self.sent)
+
+    def test_pending_pool_group_is_checked_again_before_apply(self):
+        root = self.path.with_name("Albums")
+        root.mkdir()
+        for folder in ("!/Pool 000043", "!/Book", "Invalid/Book", "C/Book", "A/Book/PNG"):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                yande_sync.preview(dict(pool_id=42, directory=str(root / folder)))
+        target = root / "!" / "Pool 000042"
+        args = dict(pool_id=42, directory=str(target))
+        _, plan = yande_sync.preview(args)
+        self.assertFalse(list(root.iterdir()))
+        with patch.object(YandeSource, "download", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            yande_sync.apply(plan)
+        self.assertFalse(list(root.iterdir()))
+        target.parent.mkdir()
+        with self.assertRaisesRegex(ValueError, "重新预览"):
+            yande_sync.apply(plan)
+        self.assertFalse(self.sent)
+        self.assertFalse(target.exists())
+
     def test_pool_from_preview_to_idempotent_readback(self):
         session = ToolSession(None)
         args = {"pool_id": 42}
@@ -165,6 +342,8 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(session.call("apply_yande_sync", confirm), done)
         self.assertEqual(self.sent, self.ids)
         stored, = service.list_albums({})["albums"]
+        self.assertEqual((stored["title"], stored["originalTitle"]), ("待核实 · Pool 000042", "Test Pool"))
+        self.assertIn("资料待核实", stored["tags"])
         self.assertEqual(stored["sources"][0]["url"], "https://yande.re/pool/show/42")
         self.assertEqual(stored["variants"][0]["yandePostIds"], ["11", "12", "13"])
         self.assertEqual(stored["variants"][0]["sizeBytes"], sum(len(image(n)) for n in self.ids))
@@ -223,7 +402,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(public["downloads"], 0)
         yande_sync.apply(plan)
         saved = service.list_albums({})["albums"][0]
-        self.assertEqual(row["variants"], saved["variants"])
+        self.assertEqual([dict(row["variants"][0], sources=saved["sources"])], saved["variants"])
         self.assertEqual(saved["sources"][0]["externalId"], "1")
 
     def test_unavailable_and_conflicts_never_create_records(self):

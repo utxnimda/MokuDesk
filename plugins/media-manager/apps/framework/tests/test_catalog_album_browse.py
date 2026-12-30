@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import AsyncExitStack
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from catalog_library import assets, web
+from collection_detail import web as sheet
 from image_manager import service as albums
 from work_catalog_yaml.jp_tv.browse_app import build_jp_tv_browse_app
 from work_catalog_yaml.yaml_io import dump_yaml_string
@@ -61,6 +63,130 @@ class CatalogAlbumBrowseTest(unittest.IsolatedAsyncioTestCase):
             result = await self.post("image-manager/save", {"revision": result["revision"], "album": row})
         return result
 
+    def sheet_settings(self, *files):
+        settings = replace(self.settings, resolved_catalog_yaml_paths=tuple(map(str, files)))
+        return patch.object(sheet, "get_resolved_browse_settings", return_value=(settings, None))
+
+    async def test_table_scope_follows_entire_filtered_library_not_the_current_page(self):
+        await self.register({"title": "Atlas Album"}, {"title": "Rain"})
+        cards = await self.browse(sort="name", query="Atlas")
+        self.assertNotIn("table_rows", cards)
+        result = await self.browse(sort="name", query="Atlas", page_size=1, page=2, table=True)
+        self.assertEqual(len(result["items"]), 1)
+        album, movie = cards["items"]
+        self.assertEqual(result["table_rows"], [
+            {"id": album["id"], "album_id": album["album_id"]},
+            {"id": movie["id"], "ref": {k: movie["ref"][k] for k in ("yaml_source_rel", "index_in_file")}},
+        ])
+        self.assertEqual((await self.browse(table=True, query="absent"))["table_rows"], [])
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    async def test_album_year_index_routes_accept_no_paths(self):
+        source = self.root / "Atlas"
+        source.mkdir()
+        result = await self.register({"title": "Atlas", "directory": str(source)})
+        links = self.root / "LinkImage"
+        route = "image-manager/year-index/"
+        with patch("image_manager.year_index._root", return_value=links):
+            plan = await self.post(route + "preview", {})
+            self.assertEqual(plan["revision"], result["revision"])
+            self.assertEqual(plan["pending"], 1)
+            self.assertEqual(plan["items"][0]["target"], str(source))
+            for action in ("preview", "generate"):
+                status, payload = await request(self.app, "/api/" + route + action, method="POST",
+                    body=json.dumps({"root": str(source), "revision": plan["revision"]}).encode())
+                self.assertEqual(status, 400, payload)
+        self.assertFalse(links.exists())
+
+    async def test_multi_view_index_routes_validate_mode_scope_and_paths(self):
+        source = self.root / "Atlas"
+        source.mkdir()
+        await self.register({"title": "Atlas", "directory": str(source), "tags": ["自定义 · 书架"]})
+        links = self.root / "LinkImage"
+        route = "image-manager/index/"
+        with patch("image_manager.year_index._root", return_value=links):
+            args = {"kinds": ["Date", "Custom"]}
+            plan = await self.post(route + "preview", args)
+            self.assertEqual(plan["kinds"], args["kinds"])
+            self.assertEqual(plan["pending"], 2)
+            self.assertEqual(plan["stale"], 0)
+            self.assertEqual(plan["removed"], 0)
+            self.assertEqual({row["target"] for row in plan["items"]}, {str(source)})
+            for action, body in (("preview", {**args, "root": str(source)}),
+                                 ("generate", {**args, "mode": "update", "revision": plan["revision"]})):
+                status, payload = await request(self.app, "/api/" + route + action, method="POST",
+                                                body=json.dumps(body).encode())
+                self.assertEqual(status, 400, payload)
+        self.assertFalse(links.exists())
+
+    async def test_sheet_includes_one_image_row_per_album_outside_writable_video_data(self):
+        other = self.source.with_name("2015.yaml")
+        other.write_bytes(self.original.replace(b"Atlas Movie", b"Other Movie"))
+        saved = await self.register({
+            "title": "Art Zine", "originalTitle": "彩页", "artist": "Ink", "circle": "Studio",
+            "credit": "Pen", "code": "0017", "issue": "017", "releaseDate": "2014-12", "archiveState": "Archived",
+            "sources": [{"platform": "yande.re", "kind": "pool", "externalId": "11122"}],
+            "variants": [
+                {"path": r"Z:\HiddenFolder\A", "format": "JPEG"},
+                {"path": r"Z:\HiddenFolder\B", "format": "PNG", "resolution": "最大 1234x5678"},
+            ],
+        }, {"title": "No editions"})
+        with self.sheet_settings(self.source, other):
+            status, full = await request(self.app, "/api/browse/default")
+            self.assertEqual(status, 200, full)
+            partial = await self.post("browse/catalog", {"paths": ["2099.yaml", "2099.yaml"]})
+        self.assertEqual(full["album_rows"], partial["album_rows"])
+        self.assertEqual(saved["album_rows"], full["album_rows"])
+        first, second = full["album_rows"]
+        self.assertEqual(first, {
+            "album_id": saved["albums"][0]["id"], "name": "Art Zine", "domain": "image",
+            "artist": "Ink", "circle": "Studio", "credit": "Pen", "publisher": "",
+            "original_title": "彩页", "album_code": "0017", "issue": "017", "date": {"start": "2014-12"},
+            "album_resolution": "1234×5678", "album_format": "PNG", "album_formats": ["JPEG", "PNG"],
+            "variant_count": 2, "source_count": 1, "archive_state": "Archived",
+            "album_source_label": "yande.re", "album_post_range": "",
+            "album_collection_summary": "2 versions · JPEG + PNG",
+            "album_collection_summary_zh": "2 版 · JPEG + PNG",
+        })
+        self.assertEqual(second["variant_count"], 0)
+        self.assertNotIn("HiddenFolder", json.dumps(full))
+        self.assertEqual(full["total"], 2)
+        self.assertEqual(partial["total"], 1)
+        self.assertEqual([row["name"] for group in partial["profile_groups"] for row in group["rows"]],
+                         ["Atlas Movie"])
+        self.assertEqual(partial["save"]["target_paths"], [str(self.source)])
+        self.assertEqual([s["relpath"] for s in partial["sources_loaded"]], ["2099.yaml"])
+        revised = await self.post("image-manager/save", {
+            "revision": saved["revision"], "album": dict(saved["albums"][0], title="Revised"),
+        })
+        self.assertEqual(revised["album_rows"][0], dict(first, name="Revised"))
+        self.assertEqual(revised["album_rows"], (await self.post("image-manager/list", {}))["album_rows"])
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    async def test_sheet_album_errors_do_not_hide_videos_and_uploads_do_not_load_albums(self):
+        await self.register({"title": "Art Zine"})
+        self.album_file.write_bytes(b"{")
+        with self.sheet_settings(self.source):
+            status, full = await request(self.app, "/api/browse/default")
+            self.assertEqual(status, 200, full)
+            self.assertEqual(full["album_rows"], [])
+            self.assertIn("albums.json", full["album_error"])
+            self.assertEqual(full["profile_groups"][0]["rows"][0]["name"], "Atlas Movie")
+            self.assertTrue(full["save"]["enabled"])
+            with patch.object(albums, "list_albums", side_effect=AssertionError("must not read albums")):
+                status, invalid = await request(self.app, "/api/browse/catalog", method="POST",
+                                                body=b'{"paths": ["../unknown.yaml"]}')
+                self.assertEqual(status, 400, invalid)
+                data = (b'--boundary\r\nContent-Disposition: form-data; name="file"; filename="test.yaml"'
+                        b'\r\nContent-Type: application/yaml\r\n\r\n' + self.original + b"\r\n--boundary--\r\n")
+                status, upload = await request(self.app, "/api/browse", method="POST", body=data,
+                                               content_type="multipart/form-data; boundary=boundary")
+            self.assertEqual(status, 200, upload)
+            self.assertNotIn("album_rows", upload)
+            self.assertNotIn("album_error", upload)
+            self.assertFalse(upload["save"]["enabled"])
+        self.assertEqual(self.album_file.read_bytes(), b"{")
+
     async def test_projection_searches_metadata_without_exposing_file_or_download_locations(self):
         await self.browse()  # Warm the original work cache before a separate album write.
         result = await self.register({
@@ -96,8 +222,18 @@ class CatalogAlbumBrowseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.post("image-manager/list", {}), result)
         self.assertEqual(self.album_file.read_bytes(), album_bytes)
         self.assertEqual(self.source.read_bytes(), self.original)
-        self.assertEqual(list(self.root.rglob("*.yaml")), [self.source])
+        self.assertCountEqual(self.root.rglob("*.yaml"), [
+            self.source, self.album_file.parent / "albums" / f"{saved['id']}.yaml",
+        ])
         self.assertFalse((self.root / "catalog-library").exists())
+
+    async def test_same_title_magazines_use_separate_dates_and_numbers(self):
+        await self.register(*[{"title": "Journal", "issue": number, "releaseDate": stamp}
+                              for number, stamp in [("11", "2024-05"), ("9", "2024-04"), ("10", "2024-05")]])
+        rows = (await self.browse(sort="name", domain="image-album"))["items"]
+        self.assertEqual([(row["name"], row["issue"]) for row in rows],
+                         [("Journal", "9"), ("Journal", "10"), ("Journal", "11")])
+        self.assertEqual(await self.names(query="#11"), ["Journal"])
 
     async def test_shared_pagination_sort_order_and_year_counts(self):
         await self.register({"title": "Atlas Zine", "releaseDate": "2099/08"},
@@ -110,7 +246,7 @@ class CatalogAlbumBrowseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.names(sort="date_asc"), ["Beginning", "Atlas Movie", "Atlas Zine", "A mystery"])
         self.assertEqual(await self.names(sort="name"), ["A mystery", "Atlas Movie", "Atlas Zine", "Beginning"])
         self.assertEqual(first["facets"]["years"], [{"value": "2099", "count": 2}, {"value": "1987", "count": 1}])
-        self.assertIn({"value": "image-album", "label": "图集", "count": 3}, first["facets"]["domains"])
+        self.assertIn({"value": "image-album", "label": "Albums", "count": 3}, first["facets"]["domains"])
         self.assertEqual(await self.names(year=2099), ["Atlas Zine", "Atlas Movie"])
         self.assertEqual(await self.names(year=2099, domain=None), ["Atlas Zine", "Atlas Movie"])
         self.assertEqual(await self.names(domain="image-album", year="2099"), ["Atlas Zine"])

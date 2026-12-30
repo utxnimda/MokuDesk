@@ -1,4 +1,4 @@
-"""Bound each DSH RPC wait while the workspace's existing disk queue owns the work."""
+"""Bound each DSH RPC wait while the workspace queues own the work."""
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +16,8 @@ FIRST_WAIT = 1.0
 POLL_WAIT = 2.0
 RESULT_TTL = 15 * 60
 MAX_TASKS = 64
+_SITE_VIEW = "site_"
+_SITE_PREVIEW = "preview_site_"
 
 GET_TASK = {
     "contractVersion": 2, "name": "get_task", "method": "nimda.get.task",
@@ -52,13 +54,64 @@ def dsh_tools():
         # The original and image variants have separate required fields.
         # Both calls are checked against the exact operation in ToolSession.
         schema["required"] = []
-    tools["get_work_inventory"]["inputSchema"]["properties"]["operation"] = {
-        "type": "string", "enum": ["inspect_yande_collection"], "description": "只查本地 yande.re 收集时指定"}
-    tools["get_work_inventory"]["description"] += "作品必填 work_key。查图集指定 operation=inspect_yande_collection，可按 pool_id、post_ids 或 query 筛选。"
+    # Keep the host's existing read/write methods. One scope contains either
+    # a Pool or Post selector, never an arbitrary URL, path or JSON payload.
+    inventory = tools["get_work_inventory"]
+    views = tools.pop("inspect_site_collection")["inputSchema"]["properties"]
+    preview = tools.pop("preview_site_change")["inputSchema"]["properties"]
+    tools.pop("preview_album_layout")
+    operations = ["inspect_yande_collection", "preview_album_layout", *(_SITE_VIEW + view for view in views["view"]["enum"]),
+                  *(_SITE_PREVIEW + action for action in preview["action"]["enum"])]
+    inventory["inputSchema"]["properties"].update({
+        "operation": {"type": "string", "enum": operations, "description": "查图集、查询站点或预览站点变更"},
+        "scope": {"type": "string", "minLength": 4, "maxLength": 26,
+                  "description": "站点编号范围，如 pool、pool:42、post:101-120。进度视图的单个编号指定显示起点"},
+        "state": views["state"], "decision": views["decision"],
+        "query": {"type": "string", "minLength": 1, "maxLength": 200,
+                  "description": "标题或编号，最多 120 字。preview_site_decision 时用作备注，最多 200 字"},
+    })
+    inventory["title"] = "核对作品、图集及站点收集"
+    inventory["description"] += (
+        "作品必填 work_key。查图集指定 operation=inspect_yande_collection，可按 pool_id、post_ids 或 query 筛选。"
+        "预览图集分组目录用 operation=preview_album_layout，query 填已核实的主标题。"
+        "站点操作先读 media-site-collection。site_ 查询本地记录，preview_site_ 只预览变更，"
+        "其中 preview_site_scan 会联网核对一个 Pool 或最多 100 个 Post，不下载图片。")
     tools["get_plan"]["description"] += "有 plan_id 时仅看计划。预览 yande.re 补图时指定 pool_id、post_ids 或编号区间。查同图用 post_ids=variants:参照编号，可用逗号追加候选。"
     tools.pop("apply_yande_sync")
-    tools["apply_collection"]["description"] += "也用于按已确认的 yande.re 计划下载缺图并登记收集。"
+    tools.pop("apply_site_change")
+    tools["apply_collection"]["description"] += "也用于按已确认的 yande_ 计划补图，或按 site_ 计划执行站点变更。"
     return [*tools.values(), GET_TASK]
+
+
+def _site_call(operation, params):
+    change = operation.startswith(_SITE_PREVIEW)
+    allowed = {"operation", "scope", "query", "decision"}
+    if not change:
+        allowed.update({"state", "page", "page_size"})
+    if params.keys() - allowed:
+        raise ValueError("请单独传入站点收集参数")
+    body = {key: value for key, value in params.items() if key not in ("operation", "scope")}
+    if change:
+        body["action"] = operation.removeprefix(_SITE_PREVIEW)
+        if "query" in body:
+            body["note"] = body.pop("query")
+    else:
+        body["view"] = operation.removeprefix(_SITE_VIEW)
+    if "scope" in params:
+        scope = params["scope"]
+        match = isinstance(scope, str) and re.fullmatch(r"(pool|post)(?::([0-9]{1,10})(?:-([0-9]{1,10}))?)?", scope)
+        if not match:
+            raise ValueError("站点范围格式应为 pool、post、pool:42 或 post:101-120")
+        kind, first, last = match.groups()
+        body["kind"] = kind
+        if last:
+            body.update(start_id=int(first), end_id=int(last))
+        elif first and body.get("view") in ("pending", "resources"):
+            body.update(start_id=int(first), end_id=int(first))
+        elif first:
+            body["start_id" if body.get("view") == "progress" else "number"] = int(first)
+    # ToolSession validates the expanded schema before dispatching to the site.
+    return ("preview_site_change" if change else "inspect_site_collection"), body
 
 
 def _resolve_call(name, params):
@@ -70,6 +123,15 @@ def _resolve_call(name, params):
         return name, dict(params, folder_name=folder, shared_folder=folder)
     if name == "apply_collection" and str(params.get("plan_id", "")).startswith("yande_"):
         return "apply_yande_sync", params
+    if name == "apply_collection" and str(params.get("plan_id", "")).startswith("site_"):
+        return "apply_site_change", params
+    operation = params.get("operation")
+    if name == "get_work_inventory" and operation == "preview_album_layout":
+        if set(params) != {"operation", "query"}:
+            raise ValueError("预览图集分组目录只需用 query 指定主标题")
+        return operation, {"title": params["query"]}
+    if name == "get_work_inventory" and isinstance(operation, str) and operation.startswith((_SITE_VIEW, _SITE_PREVIEW)):
+        return _site_call(operation, params)
     if name == "get_work_inventory" and params.get("operation") == "inspect_yande_collection":
         name = "inspect_yande_collection"
         params = {key: value for key, value in params.items() if key != "operation"}
@@ -147,7 +209,9 @@ class DshToolTasks:
                 del self.tasks[observed]
             job_id = secrets.token_hex(16)
             state = gate.target.state
-            work = _execute(state.api_disk_queue, state.ai_tool_session, name, params)
+            remote_scan = name == "get_work_inventory" and params.get("operation") == "preview_site_scan"
+            queue = state.api_network_queue if remote_scan else state.api_disk_queue
+            work = _execute(queue, state.ai_tool_session, name, params)
             try:
                 future = asyncio.run_coroutine_threadsafe(work, gate.loop)
             except RuntimeError:

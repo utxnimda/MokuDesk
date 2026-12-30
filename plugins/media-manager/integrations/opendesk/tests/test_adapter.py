@@ -106,12 +106,14 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
     async def test_resource_token_is_readonly_scoped_and_removed_before_business_logic(self):
         page = "/api/image-manager/page/" + "a" * 64
         for path in ["/api/catalog-library/assets/abc.webp", "/api/catalog-library/people/assets/abc.jpg",
+                     "/api/site-collection/thumbnail/pool/123", "/api/site-collection/thumbnail/post/456",
                      "/api/operations/task-1/log/file", page + "/thumb", page + "/original"]:
             code, _, content = await request(self.gate, path, "GET", query="download=1&__nimda_session=" + self.gate.token)
             self.assertEqual(code, 200)
             self.assertEqual(json.loads(content)["query"], "download=1")
             self.assertEqual((await request(self.gate, path, "POST", query="__nimda_session=" + self.gate.token))[0], 401)
-        for path in ["/api/read", "/api/image-manager/reader", page + "/file", "/api/image-manager/page/bad/thumb"]:
+        for path in ["/api/read", "/api/image-manager/reader", page + "/file", "/api/image-manager/page/bad/thumb",
+                     "/api/site-collection/download", "/api/site-collection/thumbnail/pool/foo"]:
             self.assertEqual((await request(self.gate, path, "GET", query="__nimda_session=" + self.gate.token))[0], 401)
         self.assertEqual((await request(self.gate, "/api/catalog-library/assets/a.jpg", "GET", query="__nimda_session=wrong"))[0], 401)
         self.assertEqual((await request(self.gate, "/api/catalog-library/assets/a.jpg", "GET", query="__nimda_session=%E4%B8%AD%E6%96%87"))[0], 401)
@@ -249,7 +251,13 @@ class ControllerTests(unittest.TestCase):
                     self.assertEqual(rule["items"]["type"], "string")
                     self.assertLessEqual(rule["maxItems"], 32)
         self.assertIn("media-yande-sync", schemas["get_workflow"]["properties"]["workflow"]["enum"])
-        self.assertEqual(schemas["get_work_inventory"]["properties"]["operation"]["enum"], ["inspect_yande_collection"])
+        self.assertIn("media-site-collection", schemas["get_workflow"]["properties"]["workflow"]["enum"])
+        operations = schemas["get_work_inventory"]["properties"]["operation"]["enum"]
+        self.assertIn("inspect_yande_collection", operations)
+        self.assertIn("preview_album_layout", operations)
+        self.assertIn("site_overview", operations)
+        self.assertIn("preview_site_scan", operations)
+        self.assertNotIn("apply_site_change", operations)
         self.assertEqual(schemas["get_plan"]["properties"]["post_ids"]["type"], "string")
         self.assertEqual(schemas["apply_collection"]["required"], ["plan_id", "summary"])
         poll = next(t for t in catalog["tools"] if t["name"] == "get_task")
@@ -326,6 +334,10 @@ class ControllerTests(unittest.TestCase):
             result = call("nimda.get.work.inventory", {"operation": "inspect_yande_collection", "post_ids": "5, 7"})
             self.assertEqual(result, {"total": 1})
             inspect.assert_called_once_with({"post_ids": [5, 7]})
+            with patch("image_manager.layout_preview.preview", return_value={"bucket": "A"}) as layout:
+                self.assertEqual(call("nimda.get.work.inventory", {
+                    "operation": "preview_album_layout", "query": "Alpha"}), {"bucket": "A"})
+                layout.assert_called_once_with(title="Alpha")
             for invalid in ({"post_ids": "5,?"}, {"post_ids": "0"}, {"post_ids": [5]}, {"pool_id": -1},
                             {"plan_id": "yande_a", "pool_id": 5}, {"post_ids": "5", "summary": "写入"}):
                 with self.subTest(invalid=invalid), self.assertRaises(ProtocolError) as caught:
@@ -347,6 +359,70 @@ class ControllerTests(unittest.TestCase):
             preview.assert_called_with({"variant_of": 101, "post_ids": [201, 202]})
             with self.assertRaises(ProtocolError):
                 call("nimda.get.plan", {"post_ids": "variants:101,?"})
+
+    def test_site_routes_only_expand_validated_scopes_and_keep_writes_separate(self):
+        setup_python(Path(__file__).resolve().parents[3])
+        from media_manager_app.ai_tools import ToolSession
+
+        session = ToolSession(SimpleNamespace())
+        session.site = SimpleNamespace(call=lambda name, args: {"name": name, **args})
+        call = self._start_tool_queue(session.call)
+        inventory = "nimda.get.work.inventory"
+        self.assertEqual(call(inventory, {"operation": "site_detail", "scope": "pool:42"}),
+                         {"name": "inspect_site_collection", "view": "detail", "kind": "pool", "number": 42})
+        self.assertEqual(call(inventory, {"operation": "site_progress", "scope": "post:200"}),
+                         {"name": "inspect_site_collection", "view": "progress", "kind": "post", "start_id": 200})
+        self.assertEqual(call(inventory, {"operation": "site_resources", "scope": "pool", "query": "示例",
+                                          "state": "registered", "page": 2, "decision": "follow"}),
+                         {"name": "inspect_site_collection", "view": "resources", "kind": "pool", "query": "示例",
+                          "state": "registered", "page": 2, "decision": "follow"})
+        self.assertEqual(call(inventory, {"operation": "preview_site_scan", "scope": "post:101-120"}),
+                         {"name": "preview_site_change", "action": "scan", "kind": "post",
+                          "start_id": 101, "end_id": 120})
+        self.assertEqual(call(inventory, {"operation": "preview_site_decision", "scope": "pool:42",
+                                          "decision": "later", "query": "待定"}),
+                         {"name": "preview_site_change", "action": "decision", "kind": "pool",
+                          "number": 42, "decision": "later", "note": "待定"})
+        self.assertEqual(call(inventory, {"operation": "preview_site_import_legacy"}),
+                         {"name": "preview_site_change", "action": "import_legacy"})
+        handle = {"plan_id": "site_test"}
+        self.assertEqual(call("nimda.get.plan", handle), {"name": "get_plan", **handle})
+        self.assertEqual(call("nimda.apply.collection", dict(handle, summary="保存核对结果")),
+                         {"name": "apply_site_change", **handle, "summary": "保存核对结果"})
+        for params in ({"operation": "site_apply"}, {"operation": "preview_site_apply"},
+                       {"operation": "site_progress", "scope": "pool:-1"},
+                       {"operation": "site_detail", "scope": "post:0"},
+                       {"operation": "preview_site_scan", "scope": "post:1-2147483648"},
+                       {"operation": "preview_site_scan", "scope": "https://example.invalid/"},
+                       {"operation": "site_overview", "pool_id": 1},
+                       {"operation": "preview_site_decision", "plan_id": "site_test"}):
+            with self.subTest(params=params), self.assertRaises(ProtocolError):
+                call(inventory, params)
+
+    def test_site_decision_requires_confirmation_on_active_workspace_queue(self):
+        setup_python(Path(__file__).resolve().parents[3])
+        from media_manager_app.ai_tools import ToolSession
+
+        roots = {"MEDIA_MANAGER_WORKSPACE_ROOT": str(self.workspace), "NIMDA_WORKSPACE_ROOT": ""}
+        with patch.dict(os.environ, roots):
+            call = self._start_tool_queue(ToolSession(SimpleNamespace()).call)
+            inventory = "nimda.get.work.inventory"
+            info = {"operation": "site_detail", "scope": "post:17"}
+            plan = call(inventory, {"operation": "preview_site_decision", "scope": "post:17",
+                                    "decision": "ignore", "query": "已查看"})
+            self.assertEqual(plan["status"], "ready")
+            self.assertTrue(plan["plan_id"].startswith("site_"))
+            handle = {"plan_id": plan["plan_id"]}
+            self.assertEqual(call("nimda.get.plan", handle)["summary"], plan["summary"])
+            with self.assertRaises(ProtocolError):
+                call("nimda.apply.collection", dict(handle, summary="已篡改"))
+            self.assertEqual(call(inventory, info)["resource"]["decision"], "undecided")
+            result = call("nimda.apply.collection", dict(handle, summary=plan["summary"]))
+            self.assertEqual(result["status"], "applied")
+            saved = call(inventory, info)["resource"]
+            self.assertEqual((saved["decision"], saved["note"], saved["checked"]), ("ignore", "已查看", False))
+            self.assertEqual(call(inventory, {"operation": "site_history"})["total"], 1)
+            self.assertEqual(call(inventory, {"operation": "site_overview"})["stats"]["albums"], 0)
 
     def test_shared_archive_fits_host_property_limit(self):
         call = self._start_tool_queue(lambda name, params: params)

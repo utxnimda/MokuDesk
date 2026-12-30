@@ -52,7 +52,8 @@ _EMPTY_ENUM_SECTION_LABELS: Mapping[str, str] = MappingProxyType({})
 _DEFAULT_APP_FEATURES: tuple[Mapping[str, Any], ...] = (
     MappingProxyType({"id": "catalog-library", "label": "作品库", "order": 5}),
     MappingProxyType({"id": "people-catalog", "label": "人物与组织", "order": 6}),
-    MappingProxyType({"id": "collection-detail", "label": "作品数据", "order": 10}),
+    MappingProxyType({"id": "site-collection", "label": "站点收集", "order": 8}),
+    MappingProxyType({"id": "collection-detail", "label": "库管理", "order": 10}),
 )
 _RETIRED_APP_FEATURE_IDS = frozenset({"collection-info", "directory-organizer", "image-manager"})
 
@@ -184,6 +185,9 @@ def _app_feature_from_raw(
             base["label"] = lab
         base["order"] = _coerce_app_feature_order(raw.get("order"), int(base.get("order", 1000)))
     base["label"] = _str_or_blank(base.get("label")) or fid
+    # Map the previous shipped label without rewriting personal YAML or order.
+    if fid == "collection-detail" and base["label"] == "作品数据":
+        base["label"] = "库管理"
     base["order"] = _coerce_app_feature_order(base.get("order"), 1000)
     return {
         "id": str(base["id"]),

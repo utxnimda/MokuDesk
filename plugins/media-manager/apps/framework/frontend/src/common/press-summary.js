@@ -54,7 +54,7 @@
         if (groupLabel === "—") groupLabel = entry.gpTrim;
         result.push({ fmSlugP: format, itCellAg: entry.itObj, gpTrimP: entry.gpTrim,
           dispFm: formatLabel, dispGp: groupLabel, plainLine: formatLabel + " / " + (entry.gpTrim ? groupLabel : "—"),
-          splitOn: !!(options.splitVisible && options.splitVisible[format]), _sourceOrd: entry._sourceOrd });
+          _sourceOrd: entry._sourceOrd });
       });
     });
     return result;

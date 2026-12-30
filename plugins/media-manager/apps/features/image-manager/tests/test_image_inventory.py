@@ -31,6 +31,17 @@ class InventoryTests(unittest.TestCase):
         Image.new("RGB", size).save(path)
         return path
 
+    def test_flat_album_suffixes_are_metadata_but_literal_brackets_are_preserved(self):
+        for name in ("Magazine [2025-08]", "Volume [#02]", "[Title]", "Odd [2025-13]"):
+            self.image(f"Albums/{name}/cover.png")
+        for root in (self.root, self.root / "Albums"):
+            drafts = {x["album"]["title"]: x["album"] for x in inventory(root)["candidates"]}
+            self.assertEqual(drafts["Magazine"]["releaseDate"], "2025-08")
+            self.assertEqual(drafts["Volume"]["issue"], "02")
+            self.assertEqual(drafts["Volume"]["originalTitle"], "Volume [#02]")
+            self.assertIn("[Title]", drafts)
+            self.assertIn("Odd [2025-13]", drafts)
+
     def test_legacy_formats_only_numbers_and_unrecognized_lines(self):
         self.ledger.write_bytes(
             "\n[0007][20190716][aUG 05,2018, 08:10][展会] |示例 [https://example.org]\n"
@@ -47,6 +58,19 @@ class InventoryTests(unittest.TestCase):
         self.ledger.write_text("?\n[4]", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "第 1 行"):
             read_ledger(self.ledger)
+
+    def test_grouped_titles_and_nested_versions_ignore_bucket_and_keep_issue(self):
+        self.image("Albums/M/Magazine [2025-08]/Scans/PNG/cover.png")
+        self.image("Albums/!/Pool 000123/page.png")
+        self.image("Albums/A/A/page.png")
+        self.image("Albums/C/Colors [#02]/scan.png")
+        for root in (self.root, self.root / "Albums"):
+            drafts = {x["album"]["title"]: x["album"] for x in inventory(root)["candidates"]}
+            self.assertEqual(set(drafts), {"Magazine", "待核实 · Pool 000123", "A", "Colors"})
+            self.assertEqual(drafts["Magazine"]["releaseDate"], "2025-08")
+            self.assertEqual(drafts["Magazine"]["variants"][0]["label"], "Scans/PNG")
+            self.assertEqual(drafts["Colors"]["issue"], "02")
+            self.assertEqual(drafts["待核实 · Pool 000123"]["tags"], ["资料待核实"])
 
     def test_pool_post_dimensions_mix_and_partial_are_independent(self):
         group = "Packages/!/[000073] Example/"

@@ -58,6 +58,7 @@ from collection_detail.resource_cache import (
     write_node_cache,
 )
 from collection_detail import shortcut_retirement
+from collection_detail.resource_exclusions import protected_volume_entry, prune_volume_node, prune_volume_warnings
 from collection_detail.resource_tree import (
     RESOURCE_SCAN_METRICS_VERSION as _RESOURCE_SCAN_METRICS_VERSION,
     resource_node_cache_payload,
@@ -487,6 +488,7 @@ def _load_resource_scan_cache() -> dict[str, Any]:
         out["stale_cache_path"] = str(path)
         out["cache_note"] = "资源库目录、排除规则或缓存格式已更新，请重新扫描资源库。"
         return out
+    prune_volume_warnings(raw)
     raw["ok"] = True
     raw["cached"] = True
     raw["metrics_version"] = _RESOURCE_SCAN_METRICS_VERSION
@@ -549,6 +551,11 @@ def resource_libraries_node_payload(relpath: str) -> dict[str, Any]:
     node = resource_node_cache_payload(raw["node"])["node"]
     if str(node.get("relpath") or "") != rel:
         raise ValueError("资源库目录缓存索引不一致，请重新扫描。")
+    if not rel:
+        # The manifest owns the same top-level summary, including any legacy corrections.
+        node = cache["tree"]
+    elif "/" not in rel:
+        prune_volume_node(node)
     if node.get("children_loaded") is False and node.get("path"):
         node = _resource_live_node_for_relpath(node)
         write_node_cache(_resource_scan_node_dir(), generation, node)
@@ -689,6 +696,8 @@ def _resource_dir_metric_summary(
             report_exception(exc, context={"stage": "统计资源子目录", "action": "枚举目录子项", "source_path": str(cur)})
             continue
         for entry in entries:
+            if protected_volume_entry(cur, entry.name):
+                continue
             try:
                 is_dir = entry.is_dir()
             except OSError as exc:
@@ -805,7 +814,8 @@ def _resource_dir_node(
         return node
     try:
         with os.scandir(path) as iterator:
-            entries = sorted(iterator, key=lambda entry: (not entry.is_dir(), entry.name.casefold()))
+            visible = (entry for entry in iterator if not protected_volume_entry(path, entry.name))
+            entries = sorted(visible, key=lambda entry: (not entry.is_dir(), entry.name.casefold()))
     except OSError as exc:
         node["error"] = str(exc)
         report_exception(exc, context={"stage": "扫描资源目录", "action": "枚举目录子项", "source_path": str(path)})
@@ -1015,13 +1025,17 @@ def resource_libraries_search_payload(query: str) -> dict[str, Any]:
 
 
 def _is_resource_scan_excluded(root: Path, path: Path, excludes: list[str]) -> bool:
+    if resource_name_excluded(root, path, excludes):
+        return True
     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
         return True
-    return resource_name_excluded(root, path, excludes)
+    return False
 
 
 def resource_name_excluded(root: Path, path: Path, excludes: list[str]) -> bool:
     """Match configured exclusions before accessing a requested directory."""
+    if protected_volume_entry(path.parent, path.name):
+        return True
     if not excludes:
         return False
     try:

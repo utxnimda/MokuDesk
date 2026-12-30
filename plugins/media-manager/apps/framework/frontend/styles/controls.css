@@ -111,18 +111,18 @@ body.nimda-ui :is(button, .btn)[aria-disabled="true"] {
   box-shadow: none;
 }
 body.nimda-ui .library-pagination button[aria-current="page"]:disabled { opacity: 1; cursor: default; }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger) {
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .enum-row-delete-btn, .press-editor-danger) {
   color: var(--status-err);
   -webkit-text-fill-color: currentColor;
   background: transparent;
   border-color: color-mix(in srgb, var(--status-err) 35%, var(--panel));
 }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger):hover:not(:where(:disabled, [aria-disabled="true"])) {
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .enum-row-delete-btn, .press-editor-danger):hover:not(:where(:disabled, [aria-disabled="true"])) {
   color: var(--status-err);
   background: color-mix(in srgb, var(--status-err) 8%, var(--panel));
   border-color: color-mix(in srgb, var(--status-err) 55%, var(--border));
 }
-body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .press-item-delete-btn, .enum-row-delete-btn, .press-editor-danger):focus-visible { outline-color: var(--status-err); }
+body.nimda-ui :is(.danger, .is-danger, .icon-btn-danger, .row-delete-btn, .enum-row-delete-btn, .press-editor-danger):focus-visible { outline-color: var(--status-err); }
 
 /* Forms opt into the common surface. Editable table cells retain compact pills. */
 body.nimda-ui :is(input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="date"], input[type="url"], input[type="password"], select, textarea):not(:where(table.sheet *, [data-ui-custom])) {

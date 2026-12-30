@@ -91,7 +91,7 @@ def work_detail_payload(body: dict[str, Any], settings: JpTvBrowseSettings) -> d
     index = parse_record_index(body.get("index_in_file"))
     expected_hash = body.get("source_sha256")
     if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_hash):
-        raise ValueError("缺少有效的 source_sha256，请重新加载收集列表后查看")
+        raise ValueError("缺少有效的 source_sha256，请重新加载作品表格后查看")
 
     # Do not resolve arbitrary client paths or fall back to their basename.
     # Membership and containment must both be established from server settings.
@@ -112,14 +112,14 @@ def work_detail_payload(body: dict[str, Any], settings: JpTvBrowseSettings) -> d
     source_bytes = source.data
     actual_hash = source.source_sha256
     if expected_hash.lower() != actual_hash:
-        raise CatalogDetailStaleError("作品数据库已变化，请重新加载收集列表后查看，避免显示错误的作品")
+        raise CatalogDetailStaleError("作品数据库已变化，请重新加载作品表格后查看，避免显示错误的作品")
     try:
         document = load_yaml_string(source_bytes.decode("utf-8"))
     except Exception as exc:
         raise ValueError(f"作品 YAML 解析失败：{exc}") from exc
     records = raw_work_records(document)
     if index >= len(records):
-        raise ValueError("index_in_file 超出作品范围，请重新加载收集列表后查看")
+        raise ValueError("index_in_file 超出作品范围，请重新加载作品表格后查看")
     return {
         "ok": True,
         "record": json_work_record(records[index]),

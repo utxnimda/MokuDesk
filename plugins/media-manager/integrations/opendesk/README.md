@@ -6,7 +6,7 @@
 
 在兼容 hostApi 2 的 MokuDesk 中打开「功能管理」，导入已构建的 `nimda-workspace-<版本>.ndpkg`，选择并启用。首次打开填写独立数据工作树的绝对路径，该目录应直接包含 `config/` 与 `data/`。之后点击「弹出窗口」或「嵌入页签」切换。
 
-0.13.1 开发版默认打开「作品库」，另有「人物与组织」和「作品数据」。在「作品库 → [图集](../../apps/features/image-manager/README.md)」管理画集、来源和版本，可自动选封面及阅读本地图片。在「作品数据 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
+0.20.1 开发版默认打开「作品库」，另有「人物与组织」「站点收集」和「库管理」。在「作品库 → [Albums（图集）](../../apps/features/image-manager/README.md)」管理画集、来源和版本，可自动选封面及阅读本地图片。在「作品库 → 表格」的「归类」列勾选「图片」查看图集，点击收集汇总查看来源和本地目录。0.16.0 支持图集 YAML v2，旧版 JSON 库需显式迁移。图集按主标题首字分组，兼容平铺图库。在「库管理 → 索引目录 → 图集分类索引」可预览和生成多类快捷方式。在「[站点收集](../../apps/features/site-collection/README.md)」按编号启动下载、查看实时进度、暂停和继续。在「库管理 → 资源库目录 → 目录核对」可逐个核对目录、标记完成或解除标记。视频移动和改名走 [`media-intake` 归档流程](../../AI-WORKFLOWS.md#3-从资源目录归档一部作品)。
 
 ### 在 DSH 中建档和登记收集版本
 
@@ -17,6 +17,10 @@ AI 归档预览列出拟新增的库项。用户未明确指定的新增项先�
 遇到英文原名和对应的片假名音译，技能先询问采用哪种写法。单版本作品可按明确选择同步更新库名、标准目录和受管快捷方式。音乐整包仅暂存到指定视频版本的 CD 分类，保留原件，不登记新收集。
 
 宿主 v2 契约最多允许 16 个工具，每个工具最多 12 个参数。DSH 的 `preview_archive` 将共用目录合并到 `folder_name`。仅在明确同意同系列共用同一个目录时，传入 `target_root` 和 `folder_name="shared:目录名"`。本地 stdio MCP 继续传 `shared_folder`，新作同时指定同名的 `folder_name`。
+
+### 在 DSH 中跟踪站点收集
+
+用 `get_workflow(workflow="media-site-collection")` 读取[站点技能](../../skills/media-site-collection/SKILL.md)。用 `get_work_inventory(operation="site_overview")` 查看本地情况。显式核对走网络队列，保存站点记录用 `apply_collection` 确认 site_ 计划。下载和登记需要另行确认补图计划。
 
 ### 在 DSH 中补全 yande.re 图集
 

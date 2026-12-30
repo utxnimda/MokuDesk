@@ -9,6 +9,14 @@
 .im-preview { margin-bottom: 14px; }
 .im-preview .library-meta { flex: 1 1 200px; }
 .im-clamp { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.library-card-fact:is(.im-card-author, .im-card-issue, .im-card-site) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.library-card-facts:has(.im-card-site) { gap: 2px; letter-spacing: -.15px; }
+.library-card-info:has(.im-card-site) { container-type: inline-size; }
+/* On small cards retain the type and member range. The title tooltip includes the site. */
+@container (max-width: 143px) {
+  .library-card-facts .im-card-site:has(+ .library-card-dot),
+  .library-card-facts .im-card-site + .library-card-dot { display: none; }
+}
 
 /* Paper jackets fill the same 5:7 slot in the shared library grid and detail view. */
 .library-cover .im-paper {
@@ -41,6 +49,17 @@
 .im-review :is(input, .im-line), .im-edit-row details { margin-top: 10px; }
 .im-review p { margin: 5px 0; }
 .im-posts { max-height: 9em; overflow: auto; }
+.im-posts .im-site-post {
+  background: var(--surface-soft);
+  color: var(--ui-accent-ink);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  margin: 3px;
+  padding: 3px 6px;
+  cursor: pointer;
+  font: inherit;
+}
+.im-posts .im-site-post:is(:hover, :focus-visible) { border-color: var(--accent); text-decoration: underline; }
 .im-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .im-muted { color: var(--muted); }
 .im-error { color: var(--status-err); }
@@ -78,6 +97,17 @@
 .im-edit-row { padding: 12px; border: 1px solid var(--border); background: var(--surface-soft); border-radius: var(--ui-panel-radius); margin-top: 10px; }
 .im-edit-row .im-line { margin-bottom: 10px; }
 .im-edit-row .im-muted { margin-top: 6px; }
+.im-select-sources {
+  display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 14px 0 0; padding: 10px 12px;
+  min-inline-size: 0; border: 1px solid var(--border); border-radius: var(--ui-radius);
+}
+.im-select-sources legend { padding-inline: 4px; font-weight: 600; }
+.im-select-sources label { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+.im-select-sources input { accent-color: var(--accent); flex: none; }
+.im-version-sources { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-block: 9px; }
+.im-source-pages { flex-basis: 100%; margin-block: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.im-view.im-data { padding: 0 0 16px; min-width: 0; }
 
 @media (max-width: 510px) {
   .im-grid { grid-template-columns: minmax(0, 1fr); }
@@ -117,6 +147,15 @@
 .im-reader-head strong { flex: 1; min-width: 0; font-size: 15px; }
 .im-reader-head select { min-width: 0; max-width: min(220px, 28vw); }
 .im-reader-stage { position: relative; min-height: 0; background: color-mix(in srgb, var(--text) 5%, var(--bg)); }
+.im-page-info {
+  position: absolute; top: 12px; right: 14px; z-index: 2; box-sizing: border-box;
+  width: min(360px, 92%); max-height: 90%; overflow: auto; padding: 12px 16px;
+  border: 1px solid var(--control-border); border-radius: var(--ui-panel-radius);
+  background: linear-gradient(var(--surface), var(--surface)), var(--bg);
+  box-shadow: var(--shadow); font-size: 13px; line-height: 1.5;
+}
+.im-page-info p { margin: 6px 0 0; }
+.im-page-info code { user-select: all; }
 .im-reader-stage .im-canvas { position: absolute; inset: 0; display: flex; overflow: auto; overscroll-behavior: contain; outline-offset: -2px; }
 .im-page { display: block; flex: none; height: auto; width: auto; max-width: none; margin: auto; color: transparent; user-select: none; }
 .im-canvas[data-fit="window"] .im-page { width: 100%; height: 100%; object-fit: contain; }

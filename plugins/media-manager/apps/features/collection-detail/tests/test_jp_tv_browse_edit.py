@@ -447,7 +447,8 @@ class JpTvBrowseEditTest(unittest.TestCase):
                 [
                     ("catalog-library", "作品库", 5),
                     ("people-catalog", "人物与组织", 6),
-                    ("collection-detail", "作品数据", 10),
+                    ("site-collection", "站点收集", 8),
+                    ("collection-detail", "库管理", 10),
                 ],
             )
 
@@ -475,10 +476,26 @@ class JpTvBrowseEditTest(unittest.TestCase):
                         [
                             ("collection-detail", "我的数据", 3),
                             ("people-catalog", "人物与组织", 6),
+                            ("site-collection", "站点收集", 8),
                             ("catalog-library", "片库", 9),
                         ],
                     )
                     self.assertEqual(app_cfg.read_bytes(), before)
+
+    def test_old_data_tab_label_maps_to_library_management_without_rewriting_yaml(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = root / "browse.yaml"
+            cfg.write_text(dump_yaml_string({"version": 1, "paths": {"filesystem_root": root.as_posix()}}), encoding="utf-8")
+            app_cfg = root / "app.yaml"
+            features = [{"id": "collection-detail", "label": "作品数据", "order": 23}]
+            app_cfg.write_text(dump_yaml_string({"version": 1, "app": {"features": features}}), encoding="utf-8")
+            before = app_cfg.read_bytes()
+            with patch("work_catalog_yaml.jp_tv.browse_settings.framework_config_path", return_value=app_cfg):
+                settings = load_jp_tv_browse_settings(cfg)
+            actual = next(item for item in settings.app_features if item["id"] == "collection-detail")
+            self.assertEqual((actual["label"], actual["order"]), ("库管理", 23))
+            self.assertEqual(app_cfg.read_bytes(), before)
 
     def test_save_body_can_delete_one_catalog_row(self) -> None:
         with tempfile.TemporaryDirectory() as td:

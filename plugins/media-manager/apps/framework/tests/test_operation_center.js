@@ -300,6 +300,18 @@ test("rating history restores only fixed compatible labels on actual rating rout
   }
 });
 
+test("reading a snapshot reports the request outcome separately from stored failure counts", async () => {
+  const app = setup(async (url, opts) => {
+    assert.equal("operationSnapshot" in opts, false);
+    return response({ ok: true, stats: { failed: 4 }, resource: { state: "partial" } });
+  });
+  await app.center.fetchJson("/api/site-collection/inspect", { operationSnapshot: true });
+  assert.equal(app.task().status, "succeeded");
+  const failed = setup(async () => response({ ok: true, partial_failure: true }));
+  await failed.center.fetchJson("/api/site-collection/inspect", { operationSnapshot: true });
+  assert.equal(failed.task().status, "warning");
+});
+
 test("nested partial failures and skipped targets are not falsely presented as total success", async () => {
   const app = setup(async () => response({ ok: true, execution: { state: "partial" }, file_generation: { skipped_empty_target: 2, skipped_missing_target: 3 } }));
   await app.center.fetchJson("/api/collection-detail/link-index/generate-files");

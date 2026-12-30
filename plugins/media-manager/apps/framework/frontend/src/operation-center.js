@@ -90,7 +90,7 @@
     if (error && typeof error.detail === "string") return text(error.detail);
     return "处理未完成，未收到具体错误信息。";
   }
-  function responseWarning(data) {
+  function responseWarning(data, snapshot) {
     var warning = false;
     var skippedEmpty = 0;
     var skippedMissing = 0;
@@ -100,7 +100,8 @@
           ["errors", "failed", "issues", "warnings", "unmapped_shortcuts"].some(function (key) { return Array.isArray(value[key]) && value[key].length; })) warning = true;
       skippedEmpty += Number(value.skipped_empty_target) || 0;
       skippedMissing += Number(value.skipped_missing_target) || 0;
-      Object.keys(value).forEach(function (key) { inspect(value[key], depth + 1); });
+      // Stored results in a read-only snapshot belong to earlier operations.
+      if (!snapshot) Object.keys(value).forEach(function (key) { inspect(value[key], depth + 1); });
     }
     inspect(data, 0);
     var skipped = [];
@@ -248,6 +249,8 @@
       opts.headers = headers;
     }
     delete opts.operationTitle;
+    var snapshot = opts.operationSnapshot === true;
+    delete opts.operationSnapshot;
     try {
       var response = await fetch(url, opts);
       var parseFailed = false;
@@ -261,7 +264,7 @@
         task.result = window.NimdaOperationResults ? window.NimdaOperationResults.summarize(task.ratingHttpFailure ? { error: failureMessage } : data) : null;
         // A rating envelope is a fixed single-page task receipt, not a generic
         // container whose business preview should be recursively inspected.
-        var result = rating ? { warning: false, message: "" } : responseWarning(data);
+        var result = rating ? { warning: false, message: "" } : responseWarning(data, snapshot);
         var partial = !failed && result.warning;
         task.localOutcome = parseFailed ? "unknown" : failed ? "failed" : rating ? rating.outcome : partial ? "warning" : "succeeded";
         this.complete(task.id, task.localOutcome,

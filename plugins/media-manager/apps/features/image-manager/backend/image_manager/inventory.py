@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import unicodedata
 
+from . import album_layout
 from .legacy import read_ledger
 from .scan import Folder, scan
 
@@ -32,7 +33,8 @@ def _date(value):
 
 def _folder_info(folder, root):
     parts = folder.path.relative_to(root).parts
-    name = folder.path.name
+    home = album_layout.album_home(folder.path)
+    name = (home or folder.path).name
     tags, codes = [], {}
     release = ""
     if parts[:2] == ("Packages", "!") and (m := re.match(r"^\[([0-9]{1,7})\]\s*(.+)$", name)):
@@ -52,7 +54,7 @@ def _folder_info(folder, root):
             "Magazine", "Shop", "Artist", "Gallery", "Other"
         }:
             tags.append(group[2])
-    return name.strip(), release, list(dict.fromkeys(tags)), codes
+    return name.strip(), release, list(dict.fromkeys(tags)), codes, home
 
 
 def _draft(title, code, *, original="", tags=(), release="", variants=()):
@@ -81,6 +83,31 @@ def _variant(folder: Folder):
     }
 
 
+def _album_draft(draft, home, directory):
+    """Recognize only the disambiguators used in Albums, retaining the source name."""
+    if home is None:
+        return
+    if home != directory:
+        draft["variants"][0]["label"] = directory.relative_to(home).as_posix()
+    label = home.name
+    if home.parent.name == album_layout.INCOMING and re.fullmatch(r"Pool [0-9]{6,}", label):
+        draft["title"] = f"待核实 · {label}"
+        draft["tags"].append("资料待核实")
+        return
+    suffix = re.fullmatch(r"(.+) \[(?:(\d{4}-\d{2})|#([A-Za-z]*\d+))\]", label)
+    if not suffix:
+        return
+    if suffix[2]:
+        stamp = _date(suffix[2].replace("-", "") + "00")
+        if not stamp or stamp != suffix[2]:
+            return
+        draft["releaseDate"] = stamp
+    else:
+        draft["issue"] = suffix[3]
+    draft["title"] = suffix[1]
+    draft["originalTitle"] = draft["originalTitle"] or label
+
+
 def inventory(root: Path, ledger: Path | None = None, *, dimensions=True):
     rows = read_ledger(ledger) if ledger else []
     records = {_number(r["code"]): r for r in rows}
@@ -95,10 +122,10 @@ def inventory(root: Path, ledger: Path | None = None, *, dimensions=True):
         for post in folder.posts:
             positions[post].add(folder.path)
     info = [_folder_info(f, root) for f in folders]
-    explicit = Counter(k for _, _, _, codes in info for k in codes)
-    by_name = Counter(_key(name) for name, _, _, _ in info)
+    explicit = Counter(k for _, _, _, codes, _ in info for k in codes)
+    by_name = Counter(_key(name) for name, *_ in info)
     claimed, candidates = set(), []
-    for folder, (name, release, tags, codes) in zip(folders, info):
+    for folder, (name, release, tags, codes, home) in zip(folders, info):
         warnings = []
         key = ""
         match = "unmatched"
@@ -138,6 +165,9 @@ def inventory(root: Path, ledger: Path | None = None, *, dimensions=True):
         code = row.get("code") or codes.get(key, "")
         draft = _draft(name, code, original=row.get("title", ""), tags=tags, release=release,
                        variants=[_variant(folder)])
+        _album_draft(draft, home, folder.path)
+        if home and home.parent.name != album_layout.INCOMING and not draft["title"].startswith("散图 "):
+            album_layout.format_record(draft)
         candidates.append({"origin": "folder", "match": match, "warnings": warnings, "album": draft,
                            "ledgerLine": row.get("line"), "formats": dict(folder.formats),
                            "dimensions": {f"{w}×{h}": n for (w, h), n in folder.dimensions.items()},

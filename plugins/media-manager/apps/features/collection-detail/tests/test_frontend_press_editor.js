@@ -47,7 +47,7 @@ function setup(group = "", mode = "full") {
     renderPayload = function (payload) { lastBrowsePayload = payload; };
     window.hooks = { enumValueTuplesForEditor, enumSelectForPressEditor, enumEditSelectHtml,
       openPressItemEditor, setBrowseEnumOptions, browseEnumDisplay,
-      renderFormatColumnCell, renderPressAggregateColumnCell, sortComparablePressFormatGroups,
+      renderPressAggregateColumnCell, sortComparablePressFormatGroups,
       setEditing(value) { sheetEditMode = value; },
       initialize(payload) { lastBrowsePayload = payload; sheetEditMode = true; } };
   }
@@ -70,7 +70,7 @@ window.createTableFixture({
   window.hooks.setBrowseEnumOptions({ press_format: ["1080p", "BDRip"], press_group: ["JSUM", "VCB"] });
   return { ...window.hooks, row, elements,
     open() {
-      assert.equal(window.hooks.openPressItemEditor("fixture.yaml", 0, 0, mode, mode === "split" ? "BDRip" : ""), true);
+      assert.equal(window.hooks.openPressItemEditor("fixture.yaml", 0, 0, mode), true);
       return elements.get("press-editor-modal");
     },
   };
@@ -78,7 +78,7 @@ window.createTableFixture({
 
 function trigger(group, enumKey = "press_group") {
   const attrs = { "data-enum-key": enumKey, "data-current-value": group, "data-sheet-iif": "0",
-    "data-yaml-rel": "fixture.yaml", "data-source-ord": "0", "data-press-fmt": "BDRip" };
+    "data-yaml-rel": "fixture.yaml" };
   return { getAttribute(name) { return attrs[name] ?? null; }, classList: { contains() { return true; } } };
 }
 
@@ -87,8 +87,8 @@ test("group editor always offers exactly one empty placeholder without changing 
   app.setBrowseEnumOptions({ press_group: ["", "----", "VCB", "VCB"], press_format: ["BDRip"] });
   const groups = app.enumValueTuplesForEditor("press_group", "");
   assert.equal(JSON.stringify(groups), JSON.stringify([{ value: "", label: "—" }, { value: "VCB", label: "VCB" }]));
-  assert.doesNotMatch(app.enumSelectForPressEditor("press_format", "", "format", false), /----/);
-  assert.match(app.enumSelectForPressEditor("press_format", "", "format", false), /value="BDRip" selected/);
+  assert.doesNotMatch(app.enumSelectForPressEditor("press_format", "", "format"), /----/);
+  assert.match(app.enumSelectForPressEditor("press_format", "", "format"), /value="BDRip" selected/);
 });
 
 test("inline group editor selects blank values and legacy placeholders, preserving unknown existing groups", () => {
@@ -106,10 +106,10 @@ test("clearing a group remains available even without configured group enum valu
   const app = setup();
   app.setBrowseEnumOptions({});
   assert.match(app.enumEditSelectHtml(trigger("VCB")), /<option value="">—<\/option>/);
-  assert.match(app.enumSelectForPressEditor("press_group", "", "group", false), /<option value="" selected>—<\/option>/);
+  assert.match(app.enumSelectForPressEditor("press_group", "", "group"), /<option value="" selected>—<\/option>/);
 });
 
-for (const mode of ["full", "split", "add"]) {
+for (const mode of ["full", "add"]) {
   test(mode + " editor preserves an unspecified group instead of choosing the first configured group", () => {
     const app = setup("", mode);
     const modal = app.open();
@@ -132,20 +132,21 @@ test("clearing an existing group changes only that group and keeps the format, p
   assert.equal(app.row.path, "Fixture");
 });
 
-test("legacy and new empty groups render identically across summary, split columns and tooltips without mutating data", () => {
+test("legacy and new empty groups render identically in summary and tooltips without mutating data", () => {
   const app = setup("----");
   const original = JSON.stringify(app.row);
   const emptyRow = JSON.parse(original);
   emptyRow.collectioned_ordered[0].press_group = "";
   for (const editing of [false, true]) {
     app.setEditing(editing);
-    const summary = app.renderPressAggregateColumnCell(app.row, ["BDRip"], {}, 0, "fixture.yaml");
-    const split = app.renderFormatColumnCell(app.row, "BDRip", 0, "fixture.yaml", false);
-    assert.equal(summary, app.renderPressAggregateColumnCell(emptyRow, ["BDRip"], {}, 0, "fixture.yaml"));
-    assert.equal(split, app.renderFormatColumnCell(emptyRow, "BDRip", 0, "fixture.yaml", false));
+    const summary = app.renderPressAggregateColumnCell(app.row, ["BDRip"], 0, "fixture.yaml");
+    assert.equal(summary, app.renderPressAggregateColumnCell(emptyRow, ["BDRip"], 0, "fixture.yaml"));
     assert.match(summary, /BDRip \/ —/);
-    assert.match(split, />—<\/span>/);
-    assert.doesNotMatch(summary + split, /----/);
+    assert.match(summary, /aria-label="收集汇总"/);
+    assert.match(summary, /data-action="open-press-folder"/);
+    assert.equal(summary.includes('data-action="edit-press-item"'), editing);
+    assert.equal(summary.includes('data-action="add-press-item"'), editing);
+    assert.doesNotMatch(summary, /----/);
   }
   assert.equal(app.sortComparablePressFormatGroups(app.row, "BDRip"), "");
   assert.equal(JSON.stringify(app.row), original, "display must not rewrite legacy catalog values");

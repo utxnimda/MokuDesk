@@ -47,24 +47,26 @@ function setup() {
     scheduleSheetColumnFit = function () {};
     window.hooks = {
       isUnsavedNewRow, addPayloadRow, compareFlatPack, buildBrowseFlatPacks,
-      renderFlatTable, applySheetFilters, gatherBrowseSaveRows,
+      renderFlatTable, applySheetFilters, gatherBrowseSaveRows, syncAlbumRows,
       doSaveBrowseYaml, renderSavedBrowsePayload, reloadBrowseAfterSave,
+      show, hide, invalidate, updatePayloadScalarField, canChangeCatalog, beginBrowseLoad,
       getPayload() { return lastBrowsePayload; },
       setPayload(value) { lastBrowsePayload = value; },
       setEditing(value) { sheetEditMode = value; $chkEdit.checked = value; },
       setSort(key, dir) { sheetSortKey = key; sheetSortDir = dir; },
       setLoadedPaths(value) { lastDbCatalogLoadedPaths = value; },
-      setTransientState(filters, deleted, enums) {
-        persistedSheetFilters = filters; deletedSheetRows = deleted; enumEditorDraft = enums;
+      setTransientState(filters, deleted) {
+        persistedSheetFilters = filters; deletedSheetRows = deleted;
       },
       getState() { return { sortKey: sheetSortKey, sortDir: sheetSortDir,
-        filters: persistedSheetFilters, deleted: deletedSheetRows, enums: enumEditorDraft }; },
+        filters: persistedSheetFilters, deleted: deletedSheetRows }; },
     };
   }
   window.createTableFixture = createTableController;
 })();
 window.createTableFixture({
-  featureHost: { getActiveId() { return "collection-detail"; }, configure() {}, refresh() {} },
+  albumLanguage() { return window.language; },
+  featureHost: { getActiveId() { return "catalog-library"; }, configure() {}, refresh() {} },
   fetchJson(url, options) { return window.testFetch(url, options); },
   setStatus(message, isError) {
     const status = document.getElementById("status-line");
@@ -93,6 +95,24 @@ function payload(rows = []) {
     profile_groups: [{ profile_key: "animation-tv", rows }],
   };
 }
+
+test("a filtered-out edit stays in the write set and cannot be discarded by reloading silently", () => {
+  const app = setup();
+  const original = payload([row("Old title")]);
+  app.setPayload(original);
+  assert.equal(app.canChangeCatalog(), true);
+  assert.equal(app.updatePayloadScalarField(original.profile_groups[0].rows[0].yaml_source_rel, 1, "name", "New title"), true);
+  app.invalidate();
+  app.show({kind: "works", items: []});
+  assert.equal(app.canChangeCatalog(), false);
+  let confirmations = 0;
+  app.window.confirm = () => { confirmations++; return false; };
+  assert.equal(app.beginBrowseLoad(), false);
+  assert.equal(confirmations, 1);
+  assert.equal(app.getPayload(), original);
+  assert.equal(app.gatherBrowseSaveRows().rows[0].name, "New title");
+  assert.equal(app.window.requests.length, 0);
+});
 
 function addDraft(app, name, overrides = {}) {
   app.addPayloadRow(row(name, overrides));
@@ -133,7 +153,7 @@ test("new rows receive one increasing insertion sequence across profiles and cat
   assert.equal(app.window.requests.length, 0);
 });
 
-for (const key of [null, "name", "date_start", "date_end", "domain", "country", "release_type", "markers", "press_fmt_agg", "fmt:BDRip"]) {
+for (const key of [null, "name", "date_start", "date_end", "domain", "country", "release_type", "markers", "press_fmt_agg"]) {
   for (const dir of [1, -1]) {
     test(`draft insertion order outranks ${key || "default"} sort in direction ${dir}`, () => {
       const { app, drafts, existing } = fixture();
@@ -230,6 +250,133 @@ function response(data, status = 200) {
   return { res: { ok: status >= 200 && status < 300, status }, data };
 }
 
+test("album rows follow the original image filter, can mix with animation and never enter a YAML save", () => {
+  const app = setup();
+  const video = row("Title");
+  const album = {
+    album_id: "x1", domain: "image", name: 'Title <art>', date: { start: "2014-04" }, artist: "Example", issue: "182",
+    album_code: "ART-1", variant_count: 2, source_count: 1, album_formats: ["PNG", "JPEG"],
+    album_resolution: "2345×3456", archive_state: "Archived",
+    album_collection_summary: "2 versions · 100 images each · JPEG + PNG",
+  };
+  const data = { ...payload([video]), album_rows: [album] };
+  app.setPayload(data);
+  app.setEditing(true);
+  const rendered = tableRows(app.renderFlatTable(data.profile_groups, data.album_rows));
+  assert.equal(rendered.length, 2);
+  const image = rendered[1];
+  assert.match(image.html, />Title &lt;art&gt;<\/button><span class="sheet-album-credit">#182 · Example<\/span>/);
+  assert.match(image.html.replace(/<\/?span>/g, ""), /2 versions · 100 images each · JPEG \+ PNG/);
+  assert.match(image.html, />Album<\/td>/);
+  assert.match(image.html, />Archived<\/td>/);
+  assert.doesNotMatch(image.html, /2345×3456|2 版|1 来源/);
+  assert.doesNotMatch(image.html, /data-yaml-rel|data-sheet-iif|inline-edit|delete-row|press-add/);
+  app.window.filterRows = rendered;
+  for (const [domain, indices] of [[["image"], [1]], [["image", "animation"], [0, 1]], [["animation"], [0]], [[], [0, 1]]]) {
+    app.window.filters = domain.length ? { domain: { filterKind: "enumAny", vals: domain } } : {};
+    app.applySheetFilters();
+    assert.deepEqual(rendered.filter(item => item.style.display !== "none"), indices.map(i => rendered[i]));
+  }
+  for (const [key, needle] of [["name", "art-1"], ["name", "example"], ["name", "#182"], ["date_start", "201404"],
+    ["press_fmt_agg", "100 images"], ["press_fmt_agg", "png"], ["press_fmt_agg", "2345×3456"]]) {
+    app.window.filters = { [key]: { filterKind: "substr", needle } };
+    app.applySheetFilters();
+    assert.equal(image.style.display, "");
+    assert.equal(rendered[0].style.display, "none");
+  }
+  app.elements.get("viewport").querySelector = () => ({ querySelector() { return null; }, querySelectorAll() { return []; } });
+  const saved = app.gatherBrowseSaveRows();
+  assert.equal(saved.rows.length, 1);
+  assert.equal(saved.new_rows.length, 0);
+  assert.doesNotMatch(JSON.stringify(saved), /album_id|ART-1|Title <art>/);
+});
+
+test("the single collection summary column keeps video edits and searches only formats actually collected", () => {
+  const app = setup();
+  const video = row("Title", { collectioned_ordered: [
+    { press_format: "BDRip", press_group: "JSUM", press_path: "_BDRip", segment: "main" },
+    { press_format: "DVD", press_group: "ANKA", segment: "continuation", continuation_title: "Extra" },
+  ] });
+  const data = payload([video, row("Other", { index_in_file: 2, collectioned_ordered: [
+    { press_format: "WEB", press_group: "VCB" },
+  ] })]);
+  app.setPayload(data);
+  app.setEditing(true);
+  const html = app.renderFlatTable(data.profile_groups);
+  assert.match(html, />收集汇总<\/span>/);
+  assert.doesNotMatch(html, /分列|压制汇总|版本与来源|data-col-key="fmt:|sheet-press-split|press-fmt-vis-cb/);
+  assert.equal((html.match(/<th scope="col"/g) || []).length, 8);
+  const rendered = tableRows(html);
+  assert.equal((rendered[0].html.match(/<td /g) || []).length, 8);
+  assert.match(rendered[0].html, /BDRip \/ JSUM/);
+  assert.match(rendered[0].html, /DVD \/ ANKA/);
+  assert.match(rendered[0].html, /data-action="edit-press-item"[^>]+data-source-ord="1">/);
+  assert.match(rendered[0].html, /data-action="open-press-folder"/);
+  app.window.filterRows = rendered;
+  for (const needle of ["bdrip", "anka", "extra", "web"]) {
+    app.window.filters = { press_fmt_agg: { filterKind: "substr", needle } };
+    app.applySheetFilters();
+    assert.deepEqual(rendered.filter(item => !item.style.display), [rendered[needle === "web" ? 1 : 0]]);
+  }
+});
+
+test("singles use the folder name, searchable source and post ranges with stable filters across language changes", () => {
+  const app = setup();
+  const albums = [2, 1].map(i => ({
+    album_id: "a" + i, name: "0280000-0289999", catalog_title: "散图旧名" + i, archive_state: "Loose",
+    album_source_label: "yande.re", album_post_range: "028" + i + "000-028" + i + "999", variant_count: 1,
+    album_collection_summary: (i === 1 ? 10 : 2) + " images · PNG", album_collection_summary_zh: (i === 1 ? 10 : 2) + " 张 · PNG",
+  }));
+  const data = { ...payload([row("Video")]), album_rows: albums };
+  app.setPayload(data);
+  const rendered = tableRows(app.renderFlatTable(data.profile_groups, albums));
+  assert.match(rendered[1].html, />0280000-0289999<\/button><span class="sheet-album-credit">yande.re · 0281000-0281999<\/span>/);
+  assert.match(rendered[1].html, />Singles<\/td>/);
+  assert.match(rendered[1].html, />Collected<\/td>/);
+  assert.doesNotMatch(rendered[1].html, /散图旧名/);
+  app.window.filterRows = rendered;
+  for (const needle of ["散图旧名1", "0281000", "yande.re"]) {
+    app.window.filters = { name: { filterKind: "substr", needle } };
+    app.applySheetFilters();
+    assert.deepEqual(rendered.filter(item => !item.style.display), needle === "yande.re" ? rendered.slice(1) : [rendered[1]]);
+  }
+  app.setSort("press_fmt_agg", 1);
+  assert.match(tableRows(app.renderFlatTable([], albums))[0].html, /data-album-id="a2"/);
+  app.setEditing(true);
+  const draft = addDraft(app, "Unsaved");
+  app.setTransientState({ release_type: '["album:singles"]', markers: '["album:collected"]' }, {}, null);
+  app.window.filters = { release_type: { filterKind: "enumAny", vals: ["album:singles"] } };
+  app.window.renderReal = true;
+  app.window.language = "zh";
+  app.syncAlbumRows();
+  const html = app.elements.get("viewport").innerHTML;
+  assert.match(html, /value="album:Singles" checked/);
+  assert.match(html, /value="album:Collected" checked/);
+  assert.match(html, />散图<\/td>/);
+  assert.match(html, />已收集<\/td>/);
+  assert.match(html.replace(/<\/?span>/g, ""), />10 张 · PNG<\/button>/);
+  assert.match(html, />收集汇总 ▲<\/span>/);
+  assert.equal(app.getPayload(), data);
+  assert.equal(app.isUnsavedNewRow(draft), true);
+  assert.deepEqual(app.window.filterRows.filter(item => !item.style.display), rendered.slice(1));
+  const calls = app.window.renderCalls.length;
+  app.syncAlbumRows();
+  assert.equal(app.window.renderCalls.length, calls);
+  assert.equal(app.window.requests.length, 0);
+});
+
+test("identically named albums in the sheet keep dates and issue numbers in order", () => {
+  const app = setup();
+  const album = { domain: "image", name: "Art Monthly", variant_count: 1, source_count: 1, album_formats: ["PNG"] };
+  const albums = ["12", "2", "19"].map((issue, i) => ({
+    ...album, album_id: "item-" + issue, issue, date: { start: i === 2 ? "2015-04" : "2016-03" },
+  }));
+  const data = { ...payload([]), album_rows: albums };
+  app.setPayload(data);
+  const rendered = tableRows(app.renderFlatTable([], albums));
+  assert.deepEqual(rendered.map(item => /data-album-id="item-(\d+)"/.exec(item.html)[1]), ["19", "2", "12"]);
+});
+
 for (const saved of [false, true]) {
   test(`${saved ? "successful save with failed refresh unpins" : "failed save retains"} the real draft`, async () => {
     const app = setup();
@@ -259,7 +406,7 @@ for (const subset of [false, true]) {
     app.setPayload(payload());
     app.setSort("name", -1);
     const filters = { name: { filterKind: "substr", needle: "saved" } };
-    app.setTransientState(filters, { oldRecord: { index_in_file: 9, yaml_source_rel: "old.yaml" } }, { obsolete: true });
+    app.setTransientState(filters, { oldRecord: { index_in_file: 9, yaml_source_rel: "old.yaml" } });
     app.setLoadedPaths(subset ? ["fixture.yaml"] : null);
     app.window.renderReal = true;
     const refreshed = payload([row("Saved Z"), row("Saved A", { index_in_file: 2 })]);
@@ -273,8 +420,6 @@ for (const subset of [false, true]) {
     assert.equal(state.sortDir, -1);
     assert.equal(state.filters, filters);
     assert.equal(Object.keys(state.deleted).length, 0);
-    assert.equal(state.enums, null);
-    assert.equal(app.elements.get("enum-editor-panel").hidden, true);
     assert.equal(app.getPayload(), refreshed);
     assert.equal(app.window.renderCalls.length, 1);
     assert.equal(app.window.renderCalls[0].preserve, true);

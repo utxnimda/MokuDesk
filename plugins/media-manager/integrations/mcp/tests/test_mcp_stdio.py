@@ -112,6 +112,79 @@ class WorkspaceMCPTests(unittest.TestCase):
         self.assertTrue(client.tool("preview_yande_sync", post_ids=["123"])["isError"])
         self.assertTrue(client.tool("apply_yande_sync", plan_id="yande_test", summary="test")["isError"])
 
+    def test_site_collection_on_wire_separates_preview_from_decision_and_image_writes(self):
+        client = self.client()
+        client.init()
+        tools = {t["name"]: t for t in client.send("tools/list", {})["result"]["tools"]}
+        self.assertTrue(tools["inspect_site_collection"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["inspect_site_collection"]["annotations"]["openWorldHint"])
+        self.assertTrue(tools["preview_site_change"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["preview_site_change"]["annotations"]["openWorldHint"])
+        self.assertFalse(tools["apply_site_change"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["apply_site_change"]["annotations"]["openWorldHint"])
+
+        def call(name, **args):
+            result = client.tool(name, **args)
+            self.assertFalse(result.get("isError"), result)
+            return json.loads(result["content"][0]["text"])
+
+        skill = call("get_workflow", workflow="media-site-collection")
+        for name in ("inspect_site_collection", "preview_site_change", "apply_site_change"):
+            self.assertIn(name, skill["instructions"])
+        self.assertEqual(call("inspect_site_collection")["site"], "yande.re")
+        self.assertTrue(client.tool("inspect_site_collection", site="unsupported")["isError"])
+        self.assertTrue(client.tool("preview_site_change", action="scan", number=True)["isError"])
+        self.assertTrue(client.tool("preview_site_change", action="import_legacy", source="file")["isError"])
+        self.assertTrue(client.tool("preview_site_change", action="decision", number=42, decision="bad")["isError"])
+        plan = call("preview_site_change", action="decision", kind="pool", number=42, decision="follow", note="关注")
+        self.assertEqual(plan["status"], "ready")
+        self.assertTrue(plan["plan_id"].startswith("site_"))
+        self.assertEqual(call("get_plan", plan_id=plan["plan_id"])["summary"], plan["summary"])
+        args = {"plan_id": plan["plan_id"], "summary": plan["summary"]}
+        for name, body in (("apply_site_change", dict(args, summary="改写摘要")),
+                           ("apply_site_change", dict(args, number=43)), ("apply_yande_sync", args),
+                           ("apply_collection", args)):
+            self.assertTrue(client.tool(name, **body)["isError"])
+        self.assertEqual(call("inspect_site_collection", view="history")["total"], 0)
+        self.assertEqual(call("apply_site_change", **args)["status"], "applied")
+        self.assertEqual(call("inspect_site_collection", view="history")["total"], 1)
+        detail = call("inspect_site_collection", view="detail", kind="pool", number=42)
+        self.assertEqual(detail["resource"]["decision"], "follow")
+        self.assertEqual(call("inspect_yande_collection")["total"], 0)
+
+    def test_site_scan_via_active_owner_only_checks_metadata_and_commits_after_confirmation(self):
+        from media_manager_app.ai_tools import ToolSession
+        from site_collection import yande
+
+        self.hold()
+        owner = WorkspaceToolOwner(self.workspace, lambda: ToolSession(server.load_jp_tv_browse_settings()))
+        owner.start()
+        self.addCleanup(owner.stop)
+        client = self.client()
+        client.init()
+
+        def call(name, **args):
+            response = client.tool(name, **args)
+            self.assertFalse(response.get("isError"), response)
+            return json.loads(response["content"][0]["text"])
+
+        with patch.object(yande, "YandeSource", autospec=True) as source:
+            remote = source.return_value
+            remote.pool.return_value = {"id": 42, "name": "Fixture", "posts": [
+                {"id": 17, "status": "active", "rating": "s", "file_ext": "jpg", "file_size": 143,
+                 "md5": "1" * 32, "width": 10, "height": 10}]}
+            plan = call("preview_site_change", action="scan", kind="pool", number=42)
+            self.assertEqual(plan["status"], "ready")
+            self.assertEqual(call("inspect_site_collection")["progress"]["pool"]["checked"], 0)
+            call("apply_site_change", plan_id=plan["plan_id"], summary=plan["summary"])
+            info = call("inspect_site_collection", view="detail", kind="pool", number=42)
+            self.assertEqual(info["resource"]["state"], "missing")
+            self.assertEqual(info["progress"]["pool"]["checked"], 1)
+            self.assertEqual(info["progress"]["post"]["checked"], 0)
+            self.assertEqual(call("inspect_yande_collection")["total"], 0)
+            remote.pool.assert_called_once_with(42)
+            remote.download.assert_not_called()
+
     def test_yande_sync_via_active_owner_checks_files_and_registers_once(self):
         import hashlib
         from image_manager import yande_sync

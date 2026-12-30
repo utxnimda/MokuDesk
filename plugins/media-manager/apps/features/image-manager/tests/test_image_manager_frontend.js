@@ -15,12 +15,19 @@ const good = (albums, revision = "rev1") => ({ res: { ok: true }, data: { ok: tr
 const documentOf = candidates => ({ kind: "image-inventory", schemaVersion: 1, root: "D:/Art", candidates });
 const candidate = (album, match = "id") => ({ match, album, warnings: ["请核对"], origin: match === "ledger" ? "ledger" : "folder" });
 
-async function setup(albums = [item], save, context = {}) {
+async function createView(dataMode = false) {
   const { default: view } = await viewModule;
   const editor = { showModal() { this.open = true; }, close() { this.open = false; } };
-  const calls = [];
-  const vm = { ...view.data(), ...view.methods, $refs: { editor }, $nextTick: tick };
+  const emitted = [];
+  const vm = { ...view.data(), ...view.methods, dataMode, $refs: { editor }, $nextTick: tick,
+    $emit(name, result) { emitted.push([name, result]); }, emitted };
   for (const [name, get] of Object.entries(view.computed)) Object.defineProperty(vm, name, { get });
+  return { vm, editor };
+}
+
+async function setup(albums = [item], save, context = {}, dataMode = false) {
+  const { vm, editor } = await createView(dataMode);
+  const calls = [];
   await vm.feature().activate({ ...context, async fetchJson(url, options) {
     assert.equal(options.method, "POST");
     const payload = JSON.parse(options.body);
@@ -62,6 +69,166 @@ test("albums share the library domain navigation and can return to work results 
   assert.equal(vm.inDetail, false);
   await vm.back();
   assert.equal(backs, 2);
+});
+
+test("the album table reuses the current sort and filters across all pages and releases its host before leaving", async t => {
+  const { default: view } = await viewModule;
+  const calls = [], preferences = new Map([["nimda.catalog-library.view", "table"]]);
+  const original = globalThis.NimdaCommon;
+  globalThis.NimdaCommon = { readPreference: key => preferences.get(key), writePreference: (key, value) => preferences.set(key, value) };
+  t.after(() => { if (original) globalThis.NimdaCommon = original; else delete globalThis.NimdaCommon; });
+  const albums = Array.from({ length: 32 }, (_, i) => ({ ...item, id: String(i), title: "测试图册 " + i, code: String(32 - i) }));
+  albums.push({ ...item, id: "hidden", title: "B" });
+  const rows = albums.map(row => ({ name: row.title, album_id: row.id }));
+  const { vm } = await createView();
+  vm.$refs.sheet = {};
+  const watch = () => view.watch.tableScope.handler.call(vm, vm.tableScope);
+  const feature = vm.feature();
+  await feature.activate({
+    collectionTable: {
+      show(container, scope) { assert.equal(container, vm.$refs.sheet); calls.push(scope); },
+      hide(container) { assert.equal(container, vm.$refs.sheet); calls.push("hidden"); },
+    },
+    async fetchJson() {
+      const result = good(albums);
+      result.data.album_rows = rows;
+      return result;
+    },
+  });
+  assert.equal(vm.mode, "table");
+  vm.searchDraft = "测试图册 ";
+  vm.search();
+  vm.sort = "code";
+  vm.turnPage(2);
+  watch();
+  assert.equal(calls[0].kind, "albums");
+  assert.equal(calls[0].sort, "code");
+  assert.equal(calls[0].rows, rows);
+  assert.deepEqual(calls[0].ids, Array.from({ length: 32 }, (_, i) => String(31 - i)));
+  vm.display("mode", "list");
+  watch();
+  assert.equal(calls[1], "hidden");
+  assert.equal(vm.page, 2);
+  assert.equal(preferences.get("nimda.catalog-library.view"), "list");
+  vm.display("mode", "table");
+  vm.query = "no matches";
+  watch();
+  assert.deepEqual(calls[2].ids, []);
+  vm.showPreview(true);
+  watch();
+  assert.equal(vm.tableScope, null);
+  assert.equal(vm.displayMode, "cards");
+  assert.equal(preferences.get("nimda.catalog-library.view"), "table");
+  assert.equal(calls[3], "hidden");
+  vm.showPreview(false);
+  watch();
+  await vm.openDetail(vm.visible[0].key);
+  watch();
+  assert.equal(calls[5], "hidden");
+  await vm.back();
+  watch();
+  feature.deactivate();
+  watch();
+  assert.equal(calls[7], "hidden");
+  assert.equal(calls.length, 8);
+});
+
+test("collection rows open only the requested album or its versions and keep edits across tab changes", async () => {
+  const { default: view } = await viewModule;
+  assert.doesNotMatch(view.template, /im-table|图集收集列表/);
+  assert.match(view.template, /v-if="!dataMode"[^>]+class="library-browse"/);
+  const albums = Array.from({ length: 30 }, (_, i) => ({ ...item, id: String(i), title: "画集 " + i }));
+  let backs = 0;
+  const { vm, editor, calls } = await setup(albums, null, {
+    openAlbumId: "29", openAlbumVersions: true, backToWorks() { backs++; },
+  }, true);
+  assert.equal(vm.panel, "resources");
+  assert.equal(vm.inDetail, true);
+  assert.equal(vm.detail.id, "29");
+  assert.equal(vm.tableScope, null);
+  assert.equal(vm.page, 1);
+  vm.read(0);
+  assert.equal(vm.reader.record.id, "29");
+  vm.closeReading();
+  await vm.edit(vm.detail);
+  vm.draft.title = "未保存的草稿";
+  const feature = vm.feature();
+  feature.deactivate();
+  assert.equal(editor.open, false);
+  await feature.activate(vm._context);
+  assert.equal(calls.length, 1);
+  assert.equal(editor.open, true);
+  assert.equal(vm.draft.title, "未保存的草稿");
+  vm.closeEditor();
+  await vm.back();
+  assert.equal(backs, 1);
+  assert.equal(vm.current, undefined);
+  await feature.activate({ ...vm._context, openAlbumId: "1", openAlbumVersions: false });
+  assert.equal(vm.panel, "overview");
+  assert.equal(vm.detail.id, "1");
+});
+
+test("missing or unreadable albums do not expose other works and can return to the collection sheet", async () => {
+  const { vm } = await createView(true);
+  const feature = vm.feature();
+  let backs = 0;
+  const ctx = { openAlbumId: "gone", backToWorks() { backs++; }, fetchJson: async () => good([item]) };
+  await feature.activate(ctx);
+  assert.match(vm.error, /未找到.*返回表格/);
+  assert.equal(vm.current, undefined);
+  await vm.back();
+  assert.equal(backs, 1);
+  let failed = true;
+  await feature.activate({ ...ctx, openAlbumId: item.id, fetchJson: async () => {
+    if (failed) throw new Error("无法读取图集");
+    return good([item]);
+  } });
+  assert.equal(vm.error, "无法读取图集");
+  assert.equal(vm.current, undefined);
+  failed = false;
+  await vm.reload();
+  assert.equal(vm.detail.id, item.id);
+  await vm.back();
+  assert.equal(backs, 2);
+  await feature.activate({ ...ctx, openAlbumId: "" });
+  assert.match(vm.error, /缺少图集编号/);
+  await vm.back();
+  assert.equal(backs, 3);
+});
+
+test("both album entry points forward verified save summaries and leave failed writes out of the sheet", async () => {
+  for (const dataMode of [true, false]) {
+    const updates = [];
+    const rows = [{ album_id: item.id, domain: "image", name: "已修改" }];
+    const { vm } = await setup([item], ({ album }) => {
+      const reply = good(album.title === "已修改" ? [album] : [], "rev2");
+      reply.data.album_rows = rows;
+      return reply;
+    }, { openAlbumId: item.id, onAlbumsChanged: summary => updates.push(summary) }, dataMode);
+    await vm.edit(vm.detail);
+    await vm.save();
+    assert.match(vm.editError, /缺少该图集/);
+    assert.deepEqual(updates, []);
+    assert.deepEqual(vm.emitted, []);
+    vm.draft.title = "已修改";
+    await vm.save();
+    assert.equal(vm.detail.title, "已修改");
+    assert.deepEqual(updates, [rows]);
+    assert.equal(vm.draft, null);
+    if (dataMode) {
+      const { vm: library } = await setup();
+      const [event, change] = vm.emitted[0];
+      assert.equal(event, "album-library-change");
+      library.query = "原图集";
+      library.mode = "table";
+      library.applyLibraryChange(change);
+      assert.equal(library.revision, "rev2");
+      assert.deepEqual(library.tableScope.ids, []);
+      assert.deepEqual(library.tableScope.rows, rows);
+      library.reset();
+      assert.equal(library.visible[0].album.title, "已修改");
+    } else assert.deepEqual(vm.emitted, []);
+  }
 });
 
 test("search drafts, combined chips, sorting and paging stay in place on normal detail return", async () => {
@@ -200,6 +367,97 @@ test("disjoint source and path matches are distinguishable and Post 42 is indepe
   assert.deepEqual(vm.matches.map(item => item.id), ["second"]);
 });
 
+function singles(id) {
+  const directory = "D:/Image/Singles/Yande";
+  const post = { platform: "yande.re", kind: "post", externalId: id, url: "https://yande.re/post/show/" + id };
+  return { id, title: "散图 " + id, directory, archiveState: "Loose", sources: [post],
+    variants: [{ variantId: id.padStart(32, "d"), path: directory, imageCount: 1, sizeBytes: 1234,
+      yandePostIds: [id], fileNames: ["yande.re " + id + ".jpg"], sources: [post] }] };
+}
+
+test("folder display names preserve stored titles and show a distinct range in either language", async () => {
+  const { vm } = await createView();
+  const record = { ...singles("281830"), title: "散图 0281000–0281999", tags: ["散图"] };
+  const projection = { album_id: record.id, name: "0280000-0289999", album_source_label: "yande.re",
+    album_post_range: "0281000-0281999" };
+  let saved;
+  await vm.feature().activate({ async fetchJson(url, options) {
+    if (url.endsWith("/save")) saved = JSON.parse(options.body).album;
+    const result = good([record]);
+    result.data.album_rows = [projection];
+    return result;
+  } });
+  const row = vm.albums[0];
+  assert.equal(vm.displayTitle(row), projection.name);
+  assert.deepEqual(vm.cardInfo(row), ["Singles", "yande.re", "0281xxx"]);
+  assert.equal(vm.describe("社团 · Example"), "Circle · Example");
+  assert.equal(vm.describe("yande.re 原图"), "yande.re original");
+  assert.equal(vm.describe("本版本含 3 种尺寸。"), "3 image sizes");
+  assert.equal(vm.describe("手工备注"), "手工备注");
+  for (const query of [record.title, projection.name, "Singles", projection.album_post_range]) {
+    vm.query = query;
+    assert.equal(vm.filtered.length, 1);
+  }
+  vm.language = "zh";
+  assert.deepEqual(vm.cardInfo(row), ["散图", "yande.re", "0281xxx"]);
+  await vm.edit(row);
+  assert.equal(vm.draft.title, projection.name);
+  await vm.save();
+  assert.equal(saved.title, record.title);
+  assert.deepEqual(saved.tags, record.tags);
+  assert.equal(saved.displayTitle, undefined);
+  assert.equal(saved.postRange, undefined);
+});
+
+test("shared loose folders keep only their own member files across metadata edits", async () => {
+  const left = singles("101"), right = singles("2001");
+  const { vm, calls } = await setup([left, right], ({ album }) => good([album, right], "rev2"));
+  await vm.edit(vm.albums[0]);
+  assert.equal(vm.sharedDraft, true);
+  assert.notEqual(vm.draft.variants[0].fileNames, vm.albums[0].variants[0].fileNames);
+  vm.draft.title = "散图 A";
+  await vm.save();
+  const saved = calls[1].payload.album;
+  assert.equal(saved.title, "散图 A");
+  assert.equal(saved.archiveState, "Loose");
+  assert.equal(saved.directory, left.directory);
+  assert.equal(saved.variants[0].variantId, left.variants[0].variantId);
+  assert.deepEqual(saved.variants[0].fileNames, left.variants[0].fileNames);
+  assert.deepEqual(vm.albums[1].variants[0].fileNames, right.variants[0].fileNames);
+});
+
+test("inventory cannot infer ownership of a shared folder, merge by source or inject members", async () => {
+  const left = singles("101"), right = singles("2001");
+  const { vm, load, editor, calls } = await setup([left, right]);
+  await load(documentOf([
+    candidate({ title: "共享文件夹", variants: [{ path: "d:\\IMAGE\\Singles\\Yande\\", fileNames: ["foreign.jpg"] }] }),
+    candidate({ title: "按来源", sources: right.sources }),
+    candidate({ title: "未登记图集", variants: [{ path: "D:/Other", fileNames: ["injected.jpg"] }] }),
+  ]));
+  assert.deepEqual(vm.matches, []);
+  assert.equal(vm.sharedReview, true);
+  assert.equal(vm.detail.variants[0].fileNames, undefined);
+  await vm.edit(null, vm.current);
+  assert.equal(editor.open, undefined);
+  assert.match(vm.error, /共享散图/);
+  vm.selected = "1";
+  assert.deepEqual(vm.matches.map(item => item.id), [right.id]);
+  assert.equal(vm.sharedReview, true);
+  await vm.edit(vm.matches[0], vm.current);
+  assert.equal(vm.draft, null);
+  vm.selected = "2";
+  vm.existingQuery = "散图";
+  assert.deepEqual(vm.suggestions, []);
+  assert.equal(vm.sharedReview, false);
+  await vm.edit(vm.albums[0], vm.current);
+  assert.equal(vm.draft, null);
+  await vm.edit(null, vm.current);
+  assert.equal(editor.open, true);
+  assert.equal(vm.sharedDraft, false);
+  assert.equal(vm.draft.variants[0].fileNames, undefined);
+  assert.equal(calls.length, 1);
+});
+
 test("manual work stays a draft until explicit save and reports conflicts without clearing input", async () => {
   const { vm, calls, editor } = await setup([], () => ({ res: { ok: false, status: 400 },
     data: { ok: false, error: "图集列表已变更，请刷新后重试" } }));
@@ -235,6 +493,97 @@ test("a ledger-only candidate creates a pending album and reopens with its saved
   assert.equal(vm.detail.title, "待收集");
   assert.equal(vm.detail.id, "new");
   assert.equal(vm.collected, 0);
+});
+
+test("album years, editions, source assignments, fingerprints and replicas survive a metadata edit", async () => {
+  const book = { platform: "publisher", kind: "book", externalId: "47", url: "https://example.org/47" };
+  const version = {
+    ...item.variants[0], label: "数字版", format: "JPEG", sources: [pool, book], sourceUrl: pool.url,
+    contentId: "c".repeat(64), fileCount: 12, variantId: "c".repeat(32), replicas: [{ label: "备用", path: "G:/Other", notes: "外部同步" }],
+  };
+  const other = { ...item.variants[0], path: "D:/Art/Sky/Scan", format: "PNG", label: "扫描", sources: [pool] };
+  const row = { ...item, sources: [pool, book], variants: [version, other], circle: "样例社团", credit: "正式署名",
+    event: "C97", directory: "D:/Art/Sky", yearLink: "D:/Date/2022/Example.lnk", legacyCode: "001234",
+    evidence: ["https://example.org/evidence"], releaseDate: "2022-10", archiveState: "Archived" };
+  const { vm, calls } = await setup([row, { ...item, id: "other" }], ({ album }) => good([album], "rev2"));
+  assert.equal(vm.years.includes("年份待定"), true);
+  vm.year = "2022";
+  vm.state = "Archived";
+  for (const query of ["样例社团", "001234", "正式署名", "G:/Other", "c".repeat(64)]) {
+    vm.query = query;
+    assert.equal(vm.filtered.length, 1);
+  }
+  vm.query = "";
+  vm.platform = "publisher";
+  vm.format = "PNG";
+  assert.equal(vm.filtered.length, 0, "filter by edition, not unrelated sources on another edition");
+  vm.format = "JPEG";
+  assert.equal(vm.filtered.length, 1);
+  await vm.edit(vm.albums[0]);
+  const [s1, s2] = vm.draft.sources;
+  assert.deepEqual(vm.sourceVersions(vm.draft, s1), ["数字版", "扫描"]);
+  vm.removeSource(s1);
+  assert.equal(vm.draft.sources.length, 2);
+  s2.externalId = "48";
+  s2.url = "https://example.org/48";
+  vm.setSource(vm.draft.variants[0], s1, false);
+  vm.setSource(vm.draft.variants[1], s2, true);
+  assert.deepEqual(vm.sourceVersions(vm.draft, s2), ["数字版", "扫描"]);
+  await vm.save();
+  const saved = calls[1].payload.album;
+  for (const key of ["directory", "yearLink", "credit", "legacyCode", "circle", "event", "archiveState", "evidence"]) {
+    assert.deepEqual(saved[key], row[key]);
+  }
+  for (const key of ["contentId", "fileCount", "variantId", "replicas"]) assert.deepEqual(saved.variants[0][key], version[key]);
+  assert.deepEqual(saved.variants[0].sources.map(s => s.externalId), ["48"]);
+  assert.equal(saved.variants[0].sourceUrl, s2.url);
+  assert.deepEqual(saved.variants[1].sources.map(s => s.externalId), ["42", "48"]);
+  assert.equal(row.sources[1].externalId, "47");
+});
+
+test("legacy URL can be cleared and imported IDs cannot replace local fingerprints", async () => {
+  const record = { ...item, variants: [{ ...item.variants[0], sourceUrl: pool.url }] };
+  const { vm, calls, load } = await setup([record], ({ album }) => good([album], "rev2"));
+  await vm.edit(vm.albums[0]);
+  const s1 = vm.draft.sources[0];
+  assert.equal(vm.draft.variants[0].sources[0], s1);
+  vm.setSource(vm.draft.variants[0], s1, false);
+  vm.removeSource(s1);
+  await vm.save();
+  assert.equal(calls[1].payload.album.variants[0].sourceUrl, "");
+  assert.equal(calls[1].payload.album.sources.length, 0);
+  await load(documentOf([candidate({ ...record, directory: "D:/Art", variants: [{ ...record.variants[0],
+    variantId: "foreign", contentId: "foreign", fileCount: 12, replicas: [{ label: "untrusted", path: "G:/Other" }] }] })]));
+  assert.equal(vm.detail.directory, "");
+  assert.equal(vm.detail.variants[0].variantId, "");
+  assert.equal(vm.detail.variants[0].contentId, "");
+  assert.equal(vm.detail.variants[0].fileCount, null);
+  assert.deepEqual(vm.detail.variants[0].replicas, []);
+});
+
+test("large collections keep offscreen links and page newly added sources into view", async () => {
+  const sources = Array.from({ length: 2047 }, (_, i) => ({
+    platform: "yande.re", kind: "post", externalId: String(i + 1), url: "https://yande.re/post/show/" + (i + 1),
+  }));
+  const record = { ...item, sources, variants: [{ ...item.variants[0], sources }] };
+  const { vm, calls } = await setup([record], ({ album }) => good([album], "rev2"));
+  await vm.edit(vm.albums[0]);
+  const { default: view } = await viewModule;
+  const pager = view.components.SourcePage;
+  const page = { ...pager.data(), limit: 24, items: vm.draft.sources };
+  for (const [key, get] of Object.entries(pager.computed)) Object.defineProperty(page, key, { get });
+  assert.equal(vm.sourceSummary(page.items), "yande.re · 2047 sources");
+  vm.addSource(false);
+  pager.watch["items.length"].call(page, 2048, 2047);
+  assert.equal(page.offset, 2040);
+  const extra = page.items.at(-1);
+  extra.url = "https://example.org/image/2048";
+  vm.setSource(vm.draft.variants[0], extra, true);
+  await vm.save();
+  const saved = calls[1].payload.album.variants[0].sources;
+  assert.equal(saved.length, 2048);
+  assert.equal(saved[0].externalId, "1");
+  assert.equal(saved.at(-1).url, extra.url);
 });
 
 test("invalid files and unsafe links stay local and cannot replace an existing preview", async () => {
@@ -387,4 +736,46 @@ test("reader handles arrows, boundary jumps and valid page input without stealin
   assert.equal(vm.at, 0);
   vm.jump({ value: 100 });
   assert.equal(vm.at, 2);
+});
+
+test("optional page metadata follows the current image without turning invalid values into links", async () => {
+  const metadata = { width: 2600, height: 3400, format: "JPEG", md5: "a".repeat(32), sameImageAs: "452" };
+  const vm = await reader(async () => ({ pages: [{ ...page("a"), ...metadata },
+    { ...page("b"), width: -10, height: "42", md5: "invalid", sameImageAs: "javascript:" }] }));
+  await vm.load(0);
+  for (const [key, value] of Object.entries(metadata)) assert.equal(vm.page[key], value);
+  vm.turn(1);
+  assert.equal(vm.page.md5, "");
+  assert.equal(vm.page.sameImageAs, "");
+  assert.equal(vm.page.height, 0);
+  assert.equal(vm.page.width, 0);
+});
+
+test("album cards show type and date without a second line of specs", async () => {
+  const { vm } = await setup();
+  const row = { ...item, artist: "", circle: "画室", releaseDate: "2021-07-08",
+    variants: [{ format: "WEBP", resolution: "" }, { resolution: "最大 7026 × 2500", format: "JPEG + PNG" }] };
+  assert.deepEqual(vm.cardInfo(row), ["画室", "2021", "Album"]);
+  assert.deepEqual(vm.cardInfo({ ...row, releaseDate: "", artist: "绘者" }), ["绘者", "Album"]);
+  assert.deepEqual(vm.cardInfo({ ...row, releaseDate: "", circle: "" }), ["Album"]);
+  const { default: view } = await viewModule;
+  assert.doesNotMatch(view.template, /im-card-spec|cardStatus|library-card-resources/);
+  vm.language = "zh";
+  assert.deepEqual(vm.cardInfo(row), ["画室", "2021", "图集"]);
+});
+
+test("periodicals keep only the publication name in titles and sort by date and issue", async () => {
+  const { vm } = await setup([
+    { ...item, id: "later", releaseDate: "2017-01", issue: "12" },
+    { ...item, id: "first", releaseDate: "2016-12", issue: "" },
+    { ...item, id: "unknown", releaseDate: "", issue: "04" },
+    { ...item, id: "middle", releaseDate: "201701", issue: "2" },
+  ]);
+  vm.sort = "name";
+  assert.deepEqual(vm.filtered.map(row => row.album.id), ["first", "middle", "later", "unknown"]);
+  assert.deepEqual(vm.cardInfo(vm.filtered[0].album), ["Studio", "2016-12", "Album"]);
+  assert.deepEqual(vm.cardInfo(vm.filtered[1].album), ["2017-01 #2", "Album"]);
+  assert.deepEqual(vm.cardInfo(vm.filtered[3].album), ["Studio", "#04", "Album"]);
+  vm.query = "#12";
+  assert.deepEqual(vm.filtered.map(row => row.album.title), [item.title]);
 });

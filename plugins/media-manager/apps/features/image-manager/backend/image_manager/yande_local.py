@@ -12,6 +12,7 @@ import struct
 
 from PIL import Image, ImageFile
 
+from .album_layout import is_yande_dir, library_root, yande_base, yande_group
 from .reader import (
     _check_local, _DECODERS, _identity, _local_stat, _MAX_BYTES, _MAX_FILES, _signature, _supported,
 )
@@ -20,16 +21,25 @@ from .yande_source import _FORMATS, _PIXELS, _verify_image
 
 
 def validate_target(target: Path) -> None:
-    """Allow an existing directory or one new directory below a safe local parent."""
+    """Only a strict album group or numbered station folder may lack intermediate parents."""
     _check_local(target)
     if not target.name or any(part.startswith(".") for part in target.parts[1:]):
         raise ValueError("不能将盘根或隐藏目录用作下载目录")
+    base = yande_base(target)
+    if any(is_yande_dir(parent) and parent != base for parent in target.parents):
+        raise ValueError("Singles/Yande 下仅支持一层规范的万号段目录")
+    if base:
+        paths = (base.parent.parent, base.parent, base) + ((target,) if base != target else ())
+    elif library_root(target) == target.parent.parent:
+        paths = (target.parent.parent, target.parent, target)
+    else:
+        paths = (target.parent, target)
     try:
-        for path in (target.parent, target):
+        for path in paths:
             try:
                 info = _local_stat(path)
             except FileNotFoundError:
-                if path == target:
+                if path != paths[0]:
                     return
                 raise
             if not stat.S_ISDIR(info.st_mode):
@@ -114,7 +124,7 @@ def _variant_reason(path: Path, size: int, post: dict, *, verify_quality: bool) 
     return f"保留本地 {fmt} {w}×{h}，可补收站点原图 {remote} {width}×{height}"
 
 
-def _files(root: Path, *, is_target: bool):
+def _files(root: Path, *, is_target: bool, members=None, requested=None):
     # A subdirectory is a separate version. Never follow .lnk files or recurse.
     if not root.name:
         raise ValueError("不检查盘根目录")
@@ -133,10 +143,15 @@ def _files(root: Path, *, is_target: bool):
     with os.scandir(root) as entries:
         count = 0
         for entry in entries:
+            if members is not None and entry.name.casefold() not in members:
+                # Only an exact, requested Post may be recovered after a failed save.
+                match = _POST.search(entry.name)
+                if not is_target or not match or match[1].lstrip("0") not in requested:
+                    continue
             path = root / entry.name
             if _supported(path):
                 count += 1
-                if count > _MAX_FILES:
+                if members is None and count > _MAX_FILES:
                     raise ValueError("版本目录图片数量超出限制")
                 yield path, entry.stat(follow_symlinks=False)
 
@@ -149,10 +164,14 @@ class _Evidence:
     matches: set[Path] = field(default_factory=set)
     conflicts: set[Path] = field(default_factory=set)
     variants: dict[Path, str] = field(default_factory=dict)
+    shared_owners: set[str] = field(default_factory=set)
+    unbound: bool = False
     uncertain: bool = False
     elsewhere: bool = False
 
-    def result(self, target: Path | None, incomplete: bool):
+    def result(self, target: Path | None, incomplete: bool, *, inventory: bool):
+        registered = bool(self.registered) if inventory else target in self.registered
+
         def row(status, reason, path=None):
             return {"status": status, "reason": reason, "path": str(path) if path else "",
                     "albumIds": sorted(self.albums)}
@@ -165,7 +184,7 @@ class _Evidence:
             match, = self.matches
             if self.elsewhere:
                 return row("elsewhere", "其他版本已有相同原图", match)
-            if target in self.registered:
+            if registered and not self.unbound:
                 return row("present", "目标版本已登记，原图校验通过", match)
             if self.registered - {target}:
                 return row("unverified", "其他版本已登记该编号，请核对归属后再补登记", match)
@@ -173,23 +192,27 @@ class _Evidence:
                 return row("unregistered", "目标中已有原图，可补登记", match)
         if self.uncertain or incomplete:
             return row("unverified", "存在离线、不可读或不安全的路径，无法完整核验")
-        if self.registered - {target}:
+        if not inventory and self.registered - {target}:
             return row("unverified", "其他版本已登记但未找到原图，请先核对原位置")
         if self.variants:
             path = min(self.variants)
             return row("variant_missing", self.variants[path], path)
-        if target in self.registered:
+        if registered:
             return row("registered_missing", "目标版本已登记，但原图缺失")
         return row("missing", "未发现已登记或已下载的原图")
 
 
 def inspect_local(albums: list[dict], target: Path | None, posts: list[dict], *,
-                  verify_quality: bool = False) -> dict[int, dict]:
+                  verify_quality: bool = False, inventory: bool = False, target_album_id=None) -> dict[int, dict]:
     """Check normalized posts in one pass. No target means a library-wide preview.
 
+    Inventory checks each ID against its own registered roots in a single pass.
+    It never selects a destination and must not be used to authorize a download.
     Enable verify_quality only when the caller compares JPEG pixels before publishing.
     """
     if target is not None:
+        if inventory:
+            raise ValueError("站点盘点不能指定下载目录")
         validate_target(target)
     evidence = {post["id"]: _Evidence(post) for post in posts}
     if not evidence:
@@ -199,25 +222,46 @@ def inspect_local(albums: list[dict], target: Path | None, posts: list[dict], *,
     for post in posts:
         by_size[post["file_size"]][post["md5"].lower()].append(post["id"])
 
-    versions = {}
+    versions, memberships = {}, {}
     for album in albums:
         for version in album["variants"]:
             root = Path(version["path"])
             versions[root] = album["id"]
+            if "fileNames" in version:
+                memberships.setdefault(root, {}).update(
+                    (name.casefold(), album["id"]) for name in version["fileNames"])
+            base = yande_base(root)
             for value in version["yandePostIds"]:
                 if value in ids:
                     record = evidence[ids[value]]
+                    if base and base != root and root.name != yande_group(int(value)):
+                        record.conflicts.add(root)
                     record.registered.add(root)
                     record.albums.add(album["id"])
+                    if "fileNames" in version:
+                        record.shared_owners.add(album["id"])
+                        if target == root and target_album_id is not None and album["id"] != target_album_id:
+                            record.uncertain = True
+                            record.elsewhere = True
     if target is not None:
         versions.setdefault(target, None)
+        if is_yande_dir(target):
+            memberships.setdefault(target, {})
 
     incomplete = False
-    for root, owner in versions.items():
+    for root, sole_owner in versions.items():
+        members = memberships.get(root)
+        base = yande_base(root)
         try:
-            for path, info in _files(root, is_target=root == target):
+            for path, info in _files(root, is_target=root == target, members=members, requested=ids):
+                owner = sole_owner if members is None else members.get(path.name.casefold())
+                foreign = (members is not None and owner is not None and root == target
+                           and target_album_id is not None and owner != target_album_id)
                 name = _POST.search(path.name)
                 number = ids.get(name[1].lstrip("0")) if name else None
+                if number and base and base != root and root.name != yande_group(number):
+                    evidence[number].conflicts.add(path)
+                    continue
                 candidates = by_size.get(info.st_size, {})
                 if number is None and not candidates:
                     continue
@@ -232,7 +276,7 @@ def inspect_local(albums: list[dict], target: Path | None, posts: list[dict], *,
                         record = evidence[number]
                         # A match for a different Post or a different directory is still a conflict.
                         reason = None
-                        if root == target and not matches:
+                        if not matches and not foreign and (root == target or (inventory and root in record.registered)):
                             reason = _variant_reason(path, info.st_size, record.post, verify_quality=verify_quality)
                         if reason:
                             record.variants[path] = reason
@@ -246,15 +290,22 @@ def inspect_local(albums: list[dict], target: Path | None, posts: list[dict], *,
                             evidence[candidate].uncertain = True
                     continue
                 for candidate in matches:
+                    record = evidence[candidate]
                     if owner:
-                        evidence[candidate].albums.add(owner)
+                        record.albums.add(owner)
                     if name and number != candidate:
-                        evidence[candidate].conflicts.add(path)
+                        record.conflicts.add(path)
                         continue
-                    evidence[candidate].matches.add(path)
-                    if root != target:
-                        evidence[candidate].elsewhere = True
+                    record.matches.add(path)
+                    if members is not None:
+                        record.unbound |= owner is None
+                        record.elsewhere |= foreign or bool(owner and record.shared_owners and
+                                                            owner not in record.shared_owners)
+                    if inventory:
+                        record.elsewhere |= bool(record.registered) and root not in record.registered
+                    elif root != target:
+                        record.elsewhere = True
         except (OSError, ValueError):
             # No complete inventory means an absent file cannot prove a gap.
             incomplete = True
-    return {number: record.result(target, incomplete) for number, record in evidence.items()}
+    return {number: record.result(target, incomplete, inventory=inventory) for number, record in evidence.items()}

@@ -59,7 +59,7 @@ function setup() {
   window.createTableFixture = createTableController;
 })();
 window.createTableFixture({
-  featureHost: { getActiveId() { return "collection-detail"; }, configure() {}, refresh() {} },
+  featureHost: { getActiveId() { return "catalog-library"; }, configure() {}, refresh() {} },
   fetchJson(url, options) { return window.testFetch(url, options); },
   setStatus(message, isError) {
     const status = document.getElementById("status-line");

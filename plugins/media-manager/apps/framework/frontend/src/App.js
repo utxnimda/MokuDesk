@@ -1,9 +1,10 @@
-import CollectionDetailView from "/features/collection-detail/view.js?v=137";
-import ImageManagerView from "/features/image-manager/view.js?v=202";
+import CollectionDetailView, { CollectionTableView, createTableDetail } from "/features/collection-detail/view.js?v=214";
+import ImageManagerView from "/features/image-manager/view.js?v=214";
+import SiteCollectionView from "/features/site-collection/view.js?v=213";
 
 export default {
   name: "NimdaApp",
-  components: { CollectionDetailView, ImageManagerView },
+  components: { CollectionDetailView, CollectionTableView, ImageManagerView, SiteCollectionView },
   data() {
     return {
       featureError: "",
@@ -18,7 +19,10 @@ export default {
     if (!this._nimdaRuntime) return;
     this._nimdaRuntime.appearance.dispose();
     this._nimdaRuntime.host.dispose();
+    this._nimdaRuntime.collectionTable.dispose();
+    this._nimdaRuntime.settings.dispose();
     this._nimdaRuntime.table.dispose();
+    this._nimdaRuntime.library.dispose();
     this._nimdaRuntime = null;
   },
   methods: {
@@ -27,17 +31,19 @@ export default {
         await import("./common/operation-result.js?v=188");
         await import("./common/runtime.js?v=138");
         await import("./common/enum-fields.js?v=144");
-        await import("./common/press-summary.js?v=183");
+        await import("./common/press-summary.js?v=213");
         await import("./common/directory-browser.js?v=146");
         await import("./common/section-tabs.js?v=147");
-        await import("./operation-center.js?v=198");
+        await import("./operation-center.js?v=205");
         await import("./appearance.js?v=196");
         await import("./feature-host.js?v=198");
         const registry = window.NimdaFeatureHost.ensureRegistry(window);
         await import("/features/collection-detail/new-work-dialog.js?v=155");
         await import("/features/collection-detail/work-record-form.js?v=145");
-        await import("/features/collection-detail/work-detail-dialog.js?v=155");
-        await import("/features/collection-detail/index.js?v=203");
+        await import("/features/collection-detail/work-detail-dialog.js?v=214");
+        await import("/features/collection-detail/index.js?v=214");
+        const { createLibrarySession, createTablePort } = await import("/features/catalog-library/library-session.js?v=214");
+        const { createLibrarySettings } = await import("/features/collection-detail/library-settings.js?v=214");
         await import("/features/catalog-library/chapter-number-format.js?v=164");
         await import("/features/catalog-library/chapter-title-format.js?v=171");
         await import("/features/catalog-library/chapter-batch-dialog.js?v=168");
@@ -49,15 +55,19 @@ export default {
         await import("/features/catalog-library/people-panel.js?v=194");
         await import("/features/people-catalog/profile-images.js?v=195");
         await import("/features/people-catalog/profile-dialog.js?v=204");
-        await import("/features/catalog-library/display-settings.js?v=172");
+        await import("/features/catalog-library/display-settings.js?v=213");
         await import("/features/catalog-library/batch-resource-dialog.js?v=168");
         await import("/features/catalog-library/card-layout.js?v=183");
         await import("/features/catalog-library/card-popover.js?v=183");
-        await import("/features/catalog-library/index.js?v=201");
+        await import("/features/catalog-library/index.js?v=214");
         await import("/features/people-catalog/index.js?v=204");
-        await import("/features/collection-detail/table-controller.js?v=198");
+        await import("/features/collection-detail/table-controller.js?v=214");
         if (this._nimdaDisposed) return;
         const albumFeature = this.$refs.imageManager.feature();
+        const albumDataFeature = this.$refs.albumData.feature();
+        const albumLanguage = albumFeature.language;
+        const siteFeature = this.$refs.siteCollection.feature();
+        let albumRequest = "";
         const setStatus = (message, isError) => {
           if (window.NimdaOperationCenter && window.NimdaOperationCenter.notice) {
             const activeFeature = document.body.getAttribute("data-active-tab");
@@ -65,29 +75,69 @@ export default {
           }
         };
         const fetchJson = window.NimdaCommon.fetchJson;
-        let table;
+        const getContext = () => ({
+          ...library.context,
+          collectionTable,
+          onAlbumsChanged: table.onAlbumsChanged,
+          syncAlbumRows: table.syncAlbumRows,
+          libraryContent: this.$refs.libraryContent,
+          albumLanguage,
+          albumFeature,
+          albumDataFeature,
+          openSiteRecord: (kind, number) => {
+            siteFeature.requestRecord(kind, number);
+            host.setActive("site-collection");
+          },
+          openSiteAlbum: id => {
+            if ([this.$refs.imageManager, this.$refs.albumData].some(view => view.busy || view.draft)) {
+              throw new Error("请先在作品库完成图集编辑或等待图集加载完成。");
+            }
+            detail.reset();
+            albumRequest = id;
+            host.setActive("catalog-library");
+          },
+          takeSiteAlbum: () => {
+            const id = albumRequest;
+            albumRequest = "";
+            return id;
+          },
+        });
         const host = window.NimdaFeatureHost.create({
           document,
-          registry,
+          registry: { features: [...registry.features, siteFeature] },
           initialId: "catalog-library",
-          getContext: () => ({
-            ...table.getFeatureContext(),
-            libraryContent: this.$refs.libraryContent,
-            albumFeature,
-          }),
-          onBeforeTabChange: () => table.closeDbCatalogPopover(),
-          onActiveChanged: (id) => table.handleActiveChange(id),
+          getContext,
+          onBeforeTabChange: previous => {
+            table.closeDbCatalogPopover();
+            // A site collection job may have registered new album versions.
+            if (previous === "site-collection") table.invalidate();
+          },
         });
-        table = window.NimdaCollectionTableController.create({
-          featureHost: host, fetchJson, setStatus,
+        const library = createLibrarySession({ host, fetchJson, setStatus });
+        const table = window.NimdaCollectionTableController.create({
+          featureHost: host, library, fetchJson, setStatus, albumLanguage,
         });
+        const settings = createLibrarySettings({
+          root: this.$refs.librarySettings.$el, library, fetchJson, setStatus,
+          enumFields: window.NimdaEnumFields, esc: window.NimdaCommon.escapeHtml,
+          canSave: table.canChangeCatalog, onSaved: table.invalidate,
+        });
+        const root = this.$refs.collectionTable.$el;
+        const detail = createTableDetail({
+          root, onOpenChange: open => this.$refs.libraryView.classList.toggle("is-sheet-detail", open),
+        });
+        const collectionTable = createTablePort({ root, table, detail, getContext });
         const appearance = window.NimdaAppearance.create({
           document,
           onThemeChanged: () => table.handleAppearanceChange(),
         });
-        this._nimdaRuntime = { appearance, host, table };
+        this._nimdaRuntime = { appearance, host, table, library, settings, collectionTable };
         appearance.mount();
-        await table.mount();
+        table.mount();
+        try { await library.reload(); }
+        catch (error) {
+          if (!this._nimdaDisposed) setStatus("读取配置失败：" + error.message, true);
+        }
         if (!this._nimdaDisposed) host.mount();
       } catch (error) {
         if (this._nimdaDisposed) return;
@@ -149,17 +199,26 @@ export default {
         <button type="button" class="app-tab is-active" id="tab-catalog-library" data-tab="catalog-library">
           作品库
         </button>
+        <button type="button" class="app-tab" id="tab-site-collection" data-tab="site-collection">
+          站点收集
+        </button>
         <button type="button" class="app-tab" id="tab-collection-detail" data-tab="collection-detail">
-          作品数据
+          库管理
         </button>
       </nav>
 
       <div class="app-shell">
-        <section id="catalog-library-view" aria-label="作品库">
+        <section ref="libraryView" id="catalog-library-view" aria-label="作品库">
           <main ref="libraryContent" class="catalog-library-view"></main>
           <ImageManagerView ref="imageManager" />
+          <CollectionTableView ref="collectionTable" hidden>
+            <ImageManagerView ref="albumData" data-mode @album-library-change="$refs.imageManager.applyLibraryChange($event)" />
+          </CollectionTableView>
         </section>
-        <CollectionDetailView hidden />
+        <section id="site-collection-view" aria-label="站点收集" hidden>
+          <SiteCollectionView ref="siteCollection" />
+        </section>
+        <CollectionDetailView ref="librarySettings" hidden />
       </div>
       <p v-if="featureError" class="status err">功能加载失败：{{ featureError }}</p>
       <footer class="foot muted" aria-hidden="true">&nbsp;</footer>

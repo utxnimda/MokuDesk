@@ -1,13 +1,13 @@
 # 用 AI 管理作品与收集版本
 
-作品管理器提供四个技能，分别用于新增作品、登记已有资源、[从资源目录归档一部作品](#3-从资源目录归档一部作品)和[图集补收](#4-按-pool-或上传编号补收图集)。MokuDesk 内的 DSH 与本地 Codex 共用技能和保存逻辑。韩剧人物的语义消歧仍在规划中。
+作品管理器提供五个技能，分别用于新增作品、登记已有资源、[从资源目录归档一部作品](#3-从资源目录归档一部作品)、[图集补收](#4-按-pool-或上传编号补收图集)和[站点收集](#5-记录站点收集进度)。MokuDesk 内的 DSH 与本地 Codex 共用技能和保存逻辑。韩剧人物的语义消歧仍在规划中。
 
-0.13.1 开发版的「作品数据 → 资源库目录 → 目录核对」只用于逐个核对目录、标记或解除完成状态。需要移动或重命名媒体时，通过 `media-intake` 预览并确认归档方案。
+当前版本的「库管理 → 资源库目录 → 目录核对」只用于逐个核对目录、标记或解除完成状态。需要移动或重命名媒体时，通过 `media-intake` 预览并确认归档方案。
 
 ## 开始使用
 
-- **在 MokuDesk 中使用**。在「功能管理」导入并启用作品管理器 0.13.1 或更高版本（含图集工具），沿用已有的数据工作区。在 DSH「设置与日志」重新请求授权并同步作品管理器工具，即可在对话中说「帮我把《冬日来信》作为韩国电视剧建档，先查重，首播日期暂缺」。DSH 可以按需读取随包技能，预览后由宿主显示本次保存确认。
-- **在 Codex 中使用**。按插件 README 准备开发 Python，打开受信任的 MokuDesk 工程，在新会话中使用 `$media-intake`、`$media-add-work`、`$media-add-collection` 或 `$media-yande-sync`。例如「用 `$media-add-collection` 给《冬日来信》的主收集登记一版 WEB-DL，版本目录是作品根目录下的 WEB-DL」。工程已配置本地 `media-manager` MCP，由 Node 定位工程并启动 Python。服务优先采用显式 `--workspace`，其次读取环境变量 `MEDIA_MANAGER_WORKSPACE_ROOT`，最后使用本工程完整版已选择的工作区。[工程 MCP 配置](../../.codex/config.toml) · [开发环境](README.md#开发环境与空工作区)
+- **在 MokuDesk 中使用**。在「功能管理」导入并启用作品管理器 0.14.0 或更高版本（含站点收集工具），沿用已有的数据工作区。在 DSH「设置与日志」重新请求授权并同步作品管理器工具，即可在对话中说「帮我把《冬日来信》作为韩国电视剧建档，先查重，首播日期暂缺」。DSH 可以按需读取随包技能，预览后由宿主显示本次保存确认。
+- **在 Codex 中使用**。按插件 README 准备开发 Python，打开受信任的 MokuDesk 工程，在新会话中使用 `$media-intake`、`$media-add-work`、`$media-add-collection`、`$media-yande-sync` 或 `$media-site-collection`。例如「用 `$media-add-collection` 给《冬日来信》的主收集登记一版 WEB-DL，版本目录是作品根目录下的 WEB-DL」。工程已配置本地 `media-manager` MCP，由 Node 定位工程并启动 Python。服务优先采用显式 `--workspace`，其次读取环境变量 `MEDIA_MANAGER_WORKSPACE_ROOT`，最后使用本工程完整版已选择的工作区。[工程 MCP 配置](../../.codex/config.toml) · [开发环境](README.md#开发环境与空工作区)
 - **在其他本地 Agent 中使用**。将 MCP 传输设为 stdio，程序选本工程中 `.venvs/media-manager/Scripts/python.exe` 的绝对路径。参数依次为 `-X`、`utf8`、本工程中 `plugins/media-manager/integrations/mcp/server.py` 的绝对路径、`--workspace`、数据工作区的绝对路径。首次操作前调用 `get_workflow` 取得同一份说明。[MCP 入口](integrations/mcp/server.py)
 
 打开支持接入的作品管理器时，同一工作区的 MCP 写入经该实例的磁盘队列执行。作品管理器关闭时，MCP 在操作期间取得单实例锁。若不兼容的旧版已占用工作区，请先切换到支持当前工具的版本，或关闭旧版再使用本地 MCP。Codex 等 stdio 客户端须在同一连接中预览和保存。DSH 的预览属于本次启用的页签实例。连接中断、页签重启或工作区切换后，先查实际记录，再重新预览。
@@ -18,7 +18,7 @@
 
 | 用户现在做的事 | 程序已经能做什么 | 适合交给 AI 的判断 |
 | --- | --- | --- |
-| 新增作品 | 作品库和收集列表共用作品数据库。编辑服务能预览差异、为新作品分配稳定 ID、按国家和年份归档，写入时检查版本。可以先建作品，以后再关联媒体。 | 用原名、译名、年份、季和外部条目辨认作品。遇到同名候选或英文原名的片假名转写，先让用户选择。 |
+| 新增作品 | 作品库的卡片、列表和表格共用作品数据库。编辑服务能预览差异、为新作品分配稳定 ID、按国家和年份归档，写入时检查版本。可以先建作品，以后再关联媒体。 | 用原名、译名、年份、季和外部条目辨认作品。遇到同名候选或英文原名的片假名转写，先让用户选择。 |
 | 给作品追加收集项 | 主收集和有标题的补充收集分别保存压制版本。按路径、格式、组和收集位置判重，保留历史年度收集记录。 | 从目录名识别格式、压制组和字幕组，查组别名或联合组，确定归属哪部作品、主收集还是哪个补充标题。 |
 | 整理实际文件 | `media-intake` 调用共享后端完成分类、正片与字幕／音轨匹配、逐文件目标修正、预览和归档，保留执行收据。 | 对照同组历史样本，解释各组不同的原始包装，并对通用策略拿不准的文件提出目标。 |
 | 整理韩剧与人物 | 已有 TMDB 分季作品及演职员、中文维基补充，以及校验 Wikidata 身份的韩文维基关联。聚合预览能给出字段差异、人物候选、作品关系和未解析行。 | 选对剧和季，解释多语言姓名、演员表记法和角色关系，判断哪些来源值足以采用，逐项说明仍缺什么。 |
@@ -27,13 +27,13 @@
 
 ## 两个 AI 入口怎样用同一套能力
 
-- **技能归属**。四份技能原件随作品管理器源码和页签包分发。工程的 Codex 技能入口引用插件原件。作品记录仍由外部数据工作区管理。[新增作品](skills/media-add-work/SKILL.md) · [追加收集版本](skills/media-add-collection/SKILL.md) · [目录归档](skills/media-intake/SKILL.md) · [图集补收](skills/media-yande-sync/SKILL.md)
-- **工具发现**。DSH 通过宿主 `tools.describe` v2 发现 16 个入口，图集操作复用已有查询、预览和写入入口。本地 stdio MCP 通过 `tools/list` 提供 18 项业务操作和 1 项任务查询，其中 3 项为图集专用工具。`get_workflow` 返回对应技能及当前库的字段选项。两端用 `find_work` 查找作品，用 `preview_add_work` 或 `preview_add_collection` 建立预览，用 `get_plan` 复查。两端遇到 `pending` 时用 `get_task(job_id)` 查询原任务，取 `completed` 的 `result`，收到 `failed` 时核对错误及实际状态。[页签清单](integrations/opendesk/manifest.json) · [工程关联的 DSH](../../docs/deepseek-harness.md) · [工具定义](apps/composition/backend/media_manager_app/ai_tools.py)
-- **保存与复核**。写操作包括保存作品、版本、来源、归档、生成快捷方式、清理源文件和下载并登记图集。执行时须传回同一会话中的计划编号和原摘要。两个入口都按下方规则核对新增项。DSH 的宿主确认照常执行。扫描和计划通常有效 15 分钟，超过容量或会话结束后需重新预览。[业务实现](apps/features/catalog-library/backend/catalog_library/ai_operations.py) · [宿主参数与写入约束](../../apps/framework/desktop/src-tauri/src/module_packages/tools.rs)
+- **技能归属**。五份技能原件随作品管理器源码和页签包分发。工程的 Codex 技能入口引用插件原件。作品记录仍由外部数据工作区管理。[新增作品](skills/media-add-work/SKILL.md) · [追加收集版本](skills/media-add-collection/SKILL.md) · [目录归档](skills/media-intake/SKILL.md) · [图集补收](skills/media-yande-sync/SKILL.md) · [站点收集](skills/media-site-collection/SKILL.md)
+- **工具发现**。DSH 通过宿主 `tools.describe` v2 发现 16 个入口，图集和站点操作复用已有查询、预览和写入入口。本地 stdio MCP 通过 `tools/list` 提供 21 项业务操作和 1 项任务查询，其中图集、站点各有 3 项专用工具。`get_workflow` 返回对应技能及当前库的字段选项。两端用 `find_work` 查找作品，用 `preview_add_work` 或 `preview_add_collection` 建立预览，用 `get_plan` 复查。两端遇到 `pending` 时用 `get_task(job_id)` 查询原任务，取 `completed` 的 `result`，收到 `failed` 时核对错误及实际状态。[页签清单](integrations/opendesk/manifest.json) · [工程关联的 DSH](../../docs/deepseek-harness.md) · [工具定义](apps/composition/backend/media_manager_app/ai_tools.py)
+- **保存与复核**。写操作包括保存作品、版本、来源、归档、生成快捷方式、清理源文件、下载并登记图集、保存站点收集变更和重建站点索引。执行时须传回同一会话中的计划编号和原摘要。两个入口都按下方规则核对新增项。DSH 的宿主确认照常执行。扫描和计划通常有效 15 分钟，超过容量或会话结束后需重新预览。[业务实现](apps/features/catalog-library/backend/catalog_library/ai_operations.py) · [宿主参数与写入约束](../../apps/framework/desktop/src-tauri/src/module_packages/tools.rs)
 
 ## 新增库项前先确认
 
-四个技能都要求 AI 在写入前先核对用户明确要求新增的项目。**用户没有明确指定要新增的任何库项，必须先询问并等到明确答复。** 已明确指定或确认的具体项目不重复询问。整理目录、选择片名或压制组、指定目标盘和同意复制文件，均不授权新增库项。
+各技能都要求 AI 在写入前先核对用户明确要求新增的项目。**用户没有明确指定要新增的任何库项，必须先询问并等到明确答复。** 已明确指定或确认的具体项目不重复询问。整理目录、选择片名或压制组、指定目标盘和同意复制文件，均不授权新增库项。
 
 含新增库项的预览会返回 `new_entries` 和 `confirmation_instructions`。AI 结合这些提示、完整变更明细和用户原话判断授权范围，归档时还需翻完全部版本页。`ready` 仅表示计划可执行，不能代替用户确认。
 
@@ -41,7 +41,11 @@
 
 例如，用户只要求给已有作品新增指定的一版 BDRip。核对后可直接按该要求登记这版。若还缺少组简称或要建立站点关联，先列明这些额外项目并取得确认。系统需要作品标识才能继续预览时，也要先确认建档范围。
 
-## 四个技能的用法
+## 图集归档依据
+
+站点下载只记录来源和已有文件。自动下载由用户在站点收集页面控制，不由 AI 启动独立后台脚本。确认标题、内容、画师、社团、系列及出版字段前必须逐册联网检索，核实原始书目和发行资料，记录可追溯的来源、字段和核实日期。一个社团可以跨活动发行不同作品，一位画师也可参与多个社团或商业画集。作者与社团、系列与单册、场次与出版编号分别记录。不能确定时保留站点原题和待核实状态。详细归档约定见 [图集补收](skills/media-yande-sync/SKILL.md)。
+
+## 五个技能的用法
 
 ### 1. 新增作品
 
@@ -51,7 +55,7 @@
 
 #### 选择作品名
 
-四个技能共用同一规则。AI 根据发行包装、来源原名和别名判断片假名是否音译自英文。遇到这种片名或副标题时，先列出片假名和英文两种完整写法让用户选主名，如「ギャラクシーエンジェルX」和「Galaxy Angel X」。日语罗马字和英文意译不能当作英文原名。本作品已有明确选择时沿用，不能推及其他作品。
+涉及命名时共用同一规则。AI 根据发行包装、来源原名和别名判断片假名是否音译自英文。遇到这种片名或副标题时，先列出片假名和英文两种完整写法让用户选主名，如「ギャラクシーエンジェルX」和「Galaxy Angel X」。日语罗马字和英文意译不能当作英文原名。本作品已有明确选择时沿用，不能推及其他作品。
 
 英文每个单词首字母大写，含 A、Of 等短词，保留空格、连字符、标点、缩写和特殊大小写。例如 `Wind -a breath of heart-` 写作 `Wind -A Breath Of Heart-`。用户指定的拼写优先。用两种写法和来源 ID 查重。新作品用选定的 `title` 生成标准目录，把其他核实过的写法放入 `aliases`。导入来源时核对别名，排除会覆盖已选主名的 `name` 字段。
 
@@ -59,7 +63,7 @@
 
 这里把「收集项」按“某部作品的一版资源”设计，兼容主收集和带标题的补充收集。例如“给这部剧加 A 组 BDRip，特典放在已有的特典收集下”，AI 先取得该作品的收集结构，再给出具体要增加的行。若两个补充标题相似且无法定位，先问清归属。将创建新补充标题的，在新增清单中同时列出标题和版本。未知的组或离线目录可按原有编辑规则保留；新增记录的依据和目录可访问性分别展示。
 
-两个 AI 入口都按规范化相对路径、格式、组及收集位置判重。相同资源重复请求返回原结果，同目录不同组或不同格式可以并存。只追加指定项，保留已有版本、顺序、播放绑定及扩展字段。执行后在作品详情或「作品数据 → 收集列表」核对新增项。登记资源不会移动媒体或生成快捷方式。详见[批量关联行为](apps/features/catalog-library/README.md)。
+两个 AI 入口都按规范化相对路径、格式、组及收集位置判重。相同资源重复请求返回原结果，同目录不同组或不同格式可以并存。只追加指定项，保留已有版本、顺序、播放绑定及扩展字段。执行后在作品详情或「作品库 → 表格」核对新增项。登记资源不会移动媒体或生成快捷方式。详见[批量关联行为](apps/features/catalog-library/README.md)。
 
 #### 更改已有作品名
 
@@ -101,7 +105,7 @@
 
 BD Box 和套装共通特典默认随所属正片存放，不单独建作品、主收集、补充收集、来源关联或快捷方式。已有文件保持原位，归属不清先询问。不得自动在第一部作品下追加特典条目。遇到单独登记被拦截时不得换名绕过。
 
-音乐包、原声和 CD 暂只按原包存放，等待用户另定规范。四个技能均不为音乐建作品、登记 OST 收集、关联来源或生成快捷方式。
+音乐包、原声和 CD 暂只按原包存放，等待用户另定规范。各技能均不为音乐建作品、登记 OST 收集、关联来源或生成快捷方式。
 
 音乐放在对应视频版本目录的 `版本名_CD/原包目录/` 下。已有 `CD` 目录就沿用，用户已经整理好的结构不动。独立包保留原包名、内部层级和文件名，不拆包、不改名。版本归属不清时先询问。视频附带音乐时单列整包及相关附件，保留原件，和正片配套音轨分开核对。
 
@@ -111,7 +115,7 @@ BD Box 和套装共通特典默认随所属正片存放，不单独建作品、�
 
 #### 共用 MCP 工具
 
-下表为目录归档新增的八项工具。两端合计提供 16 项工具，全部选中时正好占满 DSH 的单批授权额度。扫描、来源快照和计划放在服务端。`inspect_release` 和 `get_plan` 的版本每页 8 条，文件每页 12 条，按 `page` 翻页。逐文件调整和附件归属各支持最多 32 项。
+下表为目录归档新增的八项工具。DSH 提供 16 项工具，全部选中时正好占满 DSH 的单批授权额度。扫描、来源快照和计划放在服务端。`inspect_release` 和 `get_plan` 的版本每页 8 条，文件每页 12 条，按 `page` 翻页。逐文件调整和附件归属各支持最多 32 项。
 
 | 工具 | 作用 |
 | --- | --- |
@@ -145,15 +149,32 @@ BD Box 和套装共通特典默认随所属正片存放，不单独建作品、�
 - 「查 Post 101、105、107，看看哪些已经在其他版本里，哪些只要补登记。」
 - 「查上传编号 101 到 150，缺的归到图集《散图 A》的 `D:\Illustrations\Set-A`，先给我看计划。」
 
-收到 `needs_target` 时，核对候选图集、版本下标和存放目录。新建版本会把该目录直接包含的图片作为同一版本交给阅读器。仅根据文件名猜测的编号、不同内容的同名文件、无法核验的离线目录都不能直接认作已收原图。
+主标题核实后可用 MCP 的 `preview_album_layout(title)` 只读预览已登记图库中的分组路径。DSH 用 `get_work_inventory`，传 `operation=preview_album_layout` 和 `query=主标题`。预览只给出路径建议，遇到占用、离线或同名需先核对已有图集。
+
+收到 `needs_target` 时，核对候选图集、版本下标和存放目录。普通独占版本读取目录内图片。共享散图用 `Singles/Yande/万号段` 目录和千号段记录，读取范围由受控的 `fileNames` 决定。仅根据文件名猜测的编号、不同内容的同名文件、无法核验的离线目录都不能直接认作已收原图。
 
 查库和预览不下载原图。确认后才执行本批的下载和登记。回执中 `downloaded_ids` 表示本次下载，`verified_ids` 还包括已在目标目录并经核验的图片。重复查询相同范围可检查是否仍有待办。工作区已由旧版占用时，先正常退出旧版或切换至支持图集补收的版本。修改源码不会热更新已经启动的 MCP 会话。
 
 同图补收使用 `preview_yande_sync(variant_of=101)`。DSH 用 `get_plan(post_ids="variants:101")`。可指定已有图集、版本和候选编号。候选在临时目录比对，只有符合条件的画面才会追加到现有版本，低分辨率原件继续保留。通过回执的 `rejected` 核对跳过项。只补同图时不会顺带补收其他页面。
 
+### 5. 记录站点收集进度
+
+使用 [media-site-collection](skills/media-site-collection/SKILL.md) 查询当前工作区的 yande.re 台账。Pool 与 Post 各自记录连续核对位置和缺口。用户意愿、站点核对结果和图库已有登记分别呈现，不能根据最大登记编号推断收齐。首次接入可先预览旧台账，确认后只保存站点记录。
+
+| 要做的事 | 本地 MCP | MokuDesk DSH |
+| --- | --- | --- |
+| 上次 Post 检查到哪里 | `inspect_site_collection(view="progress", kind="post")` | `get_work_inventory(operation="site_progress", scope="post")` |
+| 查看待处理 Pool | `inspect_site_collection(view="pending", kind="pool")` | `get_work_inventory(operation="site_pending", scope="pool")` |
+| 预览导入历史记录 | `preview_site_change(action="import_legacy")` | `get_work_inventory(operation="preview_site_import_legacy")` |
+| 联网核对一个图集 | `preview_site_change(action="scan", kind="pool", number=42)` | `get_work_inventory(operation="preview_site_scan", scope="pool:42")` |
+| 预览关注一段上传编号 | `preview_site_change(action="decision", kind="post", start_id=101, end_id=120, decision="follow")` | `get_work_inventory(operation="preview_site_decision", scope="post:101-120", decision="follow")` |
+| 确认保存 | `apply_site_change(plan_id, summary)` | `apply_collection(plan_id, summary)` |
+
+只有站点核对预览 `scan` 会访问 yande.re。通过 `get_plan(plan_id, page)` 核对范围，用户确认后原样传回同会话的 `site_` 计划编号和摘要。检查结果、人工标记和忽略决定只影响站点记录。要下载或补登记，另外按图集补收技能生成 `yande_` 计划并核对授权。
+
 ## 后续设计
 
-### 5. 整理韩剧作品与人物
+### 6. 整理韩剧作品与人物
 
 先确认作品身份和季，尊重已有来源选择。用现有聚合服务取得 TMDB、中文维基及有精确跨语言关系的韩文维基证据。作品字段和人物关系分别判断。相同来源身份可复用人物卡，姓名相似只产生候选。角色、演员、同一演员的多个角色以及少年／成年阶段分别保留。
 

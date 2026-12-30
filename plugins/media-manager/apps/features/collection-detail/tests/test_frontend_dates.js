@@ -90,6 +90,16 @@ test("date filters match both displayed dates and the stored eight-character for
   for (const query of ["2024-12-01", "20241201"]) assert.ok(blob.date_end.includes(query));
 });
 
+test("year and month only album releases sort chronologically among full video dates", () => {
+  const app = setup();
+  const key = value => app.packSortComparable({ row: { date: { start: value } } }, "date_start");
+  assert.equal(key("2014"), "20140000");
+  assert.equal(key("2022-01"), "20220100");
+  assert.equal(key("202201"), key("2022.01"));
+  assert.ok(key("2014-04-15").localeCompare(key("2022-01"), undefined, { numeric: true }) < 0);
+  assert.equal(app.displayCollectionDate("2014"), "2014");
+});
+
 test("read-only and editable collection table cells consistently show separated dates", () => {
   const app = setup();
   const groups = [{ profile_label: "Animation", rows: [{ index_in_file: 0, name: "Fixture",

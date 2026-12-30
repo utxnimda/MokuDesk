@@ -77,7 +77,9 @@ class _BrowseLocalApiSecurityMiddleware(BaseHTTPMiddleware):
         is_progress_request = request.url.path == "/api/operations" or request.url.path.startswith("/api/operations/") or (
             request.url.path.startswith("/api") and "x-nimda-operation-id" in request.headers
         )
-        if is_api_mutation or is_progress_request or request.url.path.startswith("/api/image-manager/page/"):
+        if (is_api_mutation or is_progress_request or request.url.path.startswith("/api/image-manager/page/")
+                or request.url.path == "/api/site-collection/download-status"
+                or request.url.path.startswith("/api/site-collection/thumbnail/")):
             fetch_site = request.headers.get("sec-fetch-site", "").strip().casefold()
             if fetch_site == "cross-site":
                 return JSONResponse(
@@ -152,19 +154,29 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
     from collection_detail import web as api
     from catalog_library import web as library_api
     from image_manager import library as album_library, web as image_api
+    from site_collection import web as site_api
+    from .yande_plans import YandeSession
 
     static_dir = str(_resolve_browse_static_dir())
     collection_detail_frontend = str(_resolve_feature_frontend_dir("collection-detail"))
     library_frontend = str(_resolve_feature_frontend_dir("catalog-library"))
     people_frontend = str(_resolve_feature_frontend_dir("people-catalog"))
     image_frontend = str(_resolve_feature_frontend_dir("image-manager"))
+    site_frontend = str(_resolve_feature_frontend_dir("site-collection"))
+    downloads = site_api.download_queue()
+    browse_default, browse_catalog = api.browse_endpoints(album_library.collection_rows)
     jp_tv_browse_api = Router(
         routes=[
             Route("/health", endpoint=api_health, methods=["GET"]),
+            *site_api.routes(YandeSession(), downloads),
             Route("/image-manager/list", endpoint=image_api.list_albums, methods=["POST"]),
             Route("/image-manager/save", endpoint=image_api.save, methods=["POST"]),
             Route("/image-manager/reader", endpoint=image_api.open_album, methods=["POST"]),
             Route("/image-manager/auto-cover", endpoint=image_api.auto_cover, methods=["POST"]),
+            Route("/image-manager/year-index/preview", endpoint=image_api.preview_year_index, methods=["POST"]),
+            Route("/image-manager/year-index/generate", endpoint=image_api.generate_year_index, methods=["POST"]),
+            Route("/image-manager/index/preview", endpoint=image_api.preview_index, methods=["POST"]),
+            Route("/image-manager/index/generate", endpoint=image_api.generate_index, methods=["POST"]),
             Route("/image-manager/page/{key}/{kind}", endpoint=image_api.page, methods=["GET", "HEAD"]),
             Route("/catalog-library/browse", endpoint=library_api.browse_endpoint(album_library.cards), methods=["POST"]),
             Route("/catalog-library/detail", endpoint=library_api.detail, methods=["POST"]),
@@ -226,8 +238,8 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
             Route("/operations/{operation_id}/log", endpoint=api_operation_log, methods=["GET"]),
             Route("/operations/{operation_id}", endpoint=api_operation_progress, methods=["GET"]),
             Route("/config", endpoint=api._get_config_api, methods=["GET"]),
-            Route("/browse/default", endpoint=api._get_browse_default_api, methods=["GET"]),
-            Route("/browse/catalog", endpoint=api._post_browse_catalog_api, methods=["POST"]),
+            Route("/browse/default", endpoint=browse_default, methods=["GET"]),
+            Route("/browse/catalog", endpoint=browse_catalog, methods=["POST"]),
             Route("/browse/save", endpoint=api._post_browse_save_api, methods=["POST"]),
             Route(
                 "/collection-detail/work/detail",
@@ -328,6 +340,7 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
         Mount("/features/catalog-library", app=StaticFiles(directory=library_frontend), name="catalog_library_frontend"),
         Mount("/features/people-catalog", app=StaticFiles(directory=people_frontend), name="people_catalog_frontend"),
         Mount("/features/image-manager", app=StaticFiles(directory=image_frontend), name="image_manager_frontend"),
+        Mount("/features/site-collection", app=StaticFiles(directory=site_frontend), name="site_collection_frontend"),
         Mount(
             "/features/collection-detail",
             app=StaticFiles(directory=collection_detail_frontend),
@@ -339,8 +352,18 @@ def build_jp_tv_browse_app(*, operation_log_root: Path | None = None,
             name="jp_tv_browse_static",
         ),
     ]
+    api_context = _tool_lifespan(tool_workspace) if tool_workspace is not None else api_lifespan
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with api_context(app):
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(downloads.close)
+
     app = Starlette(
-        lifespan=_tool_lifespan(tool_workspace) if tool_workspace is not None else api_lifespan,
+        lifespan=lifespan,
         routes=routes,
         middleware=[
             Middleware(_BrowseLocalApiSecurityMiddleware),

@@ -1,5 +1,7 @@
 """Exercise image plan privacy, paging and write guards without network or disk access."""
 import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -18,6 +20,27 @@ class YandeToolsTest(unittest.TestCase):
                        "items": [{"post_id": i} for i in range(1, 22)]}
         self.preview = self.enterContext(patch.object(yande_sync, "preview", return_value=(self.public, self.private)))
         self.apply = self.enterContext(patch.object(yande_sync, "apply", return_value={"status": "applied"}))
+
+    def test_preview_album_layout_is_bounded_and_does_not_create_the_group(self):
+        from image_manager import service
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Albums"
+            home = root / "A" / "Alpha"
+            home.mkdir(parents=True)
+            row = {"id": "fixture", "directory": str(home), "variants": [{"path": str(home)}]}
+            with patch.object(service, "list_albums", return_value={"albums": [row]}):
+                def preview(**kw):
+                    return self.call("preview_album_layout", kw)
+                self.assertEqual(preview(title="Alpha")["items"][0]["status"], "registered")
+                result = preview(title="『雲』", folder_name="雲 [2024]")
+                self.assertEqual(result["bucket"], "Han")
+                self.assertEqual(result["items"][0]["status"], "available")
+                self.assertEqual(result["items"][0]["directory"], str(root / "Han" / "雲 [2024]"))
+                self.assertFalse((root / "Han").exists())
+                self.assertEqual(preview(title="OPENDESC")["title"], "OpenDesc")
+                for bad in ({"directory": temp}, {"folder_name": "../out"}, {"folder_name": "CON.txt"}):
+                    with self.assertRaises(ValueError):
+                        preview(title="Album", **bad)
 
     def test_handle_only_pages_of_preview_and_idempotent_receipt(self):
         body = {"start_id": 1, "end_id": 21, "album_id": "fixture", "variant_index": 0, "limit": 21}

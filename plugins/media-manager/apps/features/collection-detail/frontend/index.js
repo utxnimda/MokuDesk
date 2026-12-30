@@ -11,6 +11,22 @@
   var linkIndexState = null;
   var linkIndexLoading = false;
   var linkIndexFileGenerationBusy = false;
+  var albumIndexSerial = 0;
+  var albumIndexBusy = "";
+  var albumIndexResult = null;
+  var albumIndexError = "";
+  var albumIndexPage = 0;
+  var ALBUM_INDEX_PAGE_SIZE = 30;
+  var ALBUM_KINDS = {
+    Date: "年份", Artist: "画师", Gallery: "社团 / 系列", Event: "展会", Magazine: "期刊",
+    Shop: "商店", Category: "资源类型", Site: "站点 / Pool", Custom: "自定义", Post: "Post 单图",
+  };
+  var ALBUM_STATUSES = {
+    stale: "待移除", pending: "待创建", removed: "已移除", created: "已创建", existing: "已有", skipped: "已跳过",
+  };
+  var albumKinds = new Set(Object.keys(ALBUM_KINDS).filter(function (key) { return key !== "Post"; }));
+  var albumPostRange = { post_start: "", post_end: "" };
+  var albumIndexFilter = "";
   var linkIndexSelectedPath = "";
   var linkIndexCollapsedPaths = {};
   var linkIndexUnmappedPage = 0;
@@ -20,6 +36,7 @@
   var linkIndexTooltipPosition = null;
   var resourceRootDrafts = null;
   var resourceExcludeDrafts = null;
+  var resourceDraftEdited = false;
   var resourceScanState = null;
   var resourceScanLoading = false;
   var resourceSearchState = null;
@@ -39,7 +56,7 @@
   var linkIndexGroupByEmptyPath =
     readPreference("nimda.linkIndexGroupByEmptyPath") === "1" ||
     readPreference("nimda.linkIndexEmptyPathOnly") === "1";
-  var activeSubtab = "list";
+  var activeSubtab = "resource";
   var linkIndexRequestSerial = 0;
   var resourceRequestSerial = 0;
   var resourceSearchSerial = 0;
@@ -111,6 +128,7 @@
   }
 
   function releaseLinkIndexPayload() {
+    resetAlbumIndex();
     linkIndexRequestSerial += 1;
     linkIndexState = null;
     linkIndexLoading = false;
@@ -154,6 +172,10 @@
     return document.getElementById("collection-detail-link-index-slot");
   }
 
+  function albumIndexSlot() {
+    return document.getElementById("collection-detail-album-index-slot");
+  }
+
   function resourceSlot() {
     return document.getElementById("collection-detail-resource-slot");
   }
@@ -167,8 +189,9 @@
   }
 
   function setCollectionDetailSubtab(name) {
+    if (name !== "index" && name !== "resource") return;
     var previousSubtab = activeSubtab;
-    activeSubtab = name === "index" || name === "resource" ? name : "list";
+    activeSubtab = name;
     var releasedPayload = false;
     if (previousSubtab === "resource" && activeSubtab !== "resource") {
       releaseResourcePayload();
@@ -178,7 +201,6 @@
       releaseLinkIndexPayload();
       releasedPayload = true;
     }
-    var listPanel = document.getElementById("collection-detail-list-panel");
     var indexPanel = document.getElementById("collection-detail-index-panel");
     var resourcePanel = document.getElementById("collection-detail-resource-panel");
     Array.prototype.slice
@@ -188,8 +210,8 @@
         btn.classList.toggle("is-active", isActive);
         btn.setAttribute("aria-selected", isActive ? "true" : "false");
       });
-    if (listPanel) listPanel.hidden = activeSubtab !== "list";
     if (indexPanel) indexPanel.hidden = activeSubtab !== "index";
+    if (linkIndexPanelActive()) renderAlbumIndex();
     if (resourcePanel) resourcePanel.hidden = activeSubtab !== "resource";
     if (releasedPayload) renderLinkIndexPanel();
     if (linkIndexPanelActive() && !linkIndexState && !linkIndexLoading) {
@@ -212,7 +234,8 @@
       if (!t || !t.closest) return;
       var btn = t.closest("[data-collection-detail-subtab]");
       if (!btn) return;
-      setCollectionDetailSubtab(btn.getAttribute("data-collection-detail-subtab"));
+      var name = btn.getAttribute("data-collection-detail-subtab");
+      if (name !== activeSubtab) setCollectionDetailSubtab(name);
     });
   }
 
@@ -263,18 +286,13 @@
     return map[key] || [];
   }
 
-  function ensureResourceRootDrafts(data) {
-    if (resourceRootDrafts !== null) return;
+  function applyResourceRootDrafts(data) {
+    if (!data || !data.config || !Array.isArray(data.config.resource_roots)) return;
     var roots = configuredResourceRoots(data);
     resourceRootDrafts = roots;
     resourceExcludeDrafts = roots.map(function (root) {
       return resourceExcludesForRoot(data, root).join(", ");
     });
-    if (!resourceRootDrafts.length && !(data && data.config)) {
-      resourceRootDrafts = null;
-      resourceExcludeDrafts = null;
-      return;
-    }
     if (!resourceRootDrafts.length) {
       resourceRootDrafts = [""];
       resourceExcludeDrafts = [""];
@@ -282,17 +300,10 @@
   }
 
   function syncResourceRootDraftsFromConfig(data) {
-    var roots = configuredResourceRoots(data);
-    if (!roots.length) return;
-    var isEmptyDraft =
-      resourceRootDrafts === null ||
-      (resourceRootDrafts.length === 1 && !String(resourceRootDrafts[0] || "").trim());
-    if (isEmptyDraft) {
-      resourceRootDrafts = roots;
-      resourceExcludeDrafts = roots.map(function (root) {
-        return resourceExcludesForRoot(data, root).join(", ");
-      });
-    }
+    // Shared config supplies the initial paths. The resource cache still owns
+    // the tree and the most recent scan. Neither can replace a user's edits.
+    if (resourceDraftEdited || resourceConfigSaving) return;
+    applyResourceRootDrafts(data || { config: ctx().config && ctx().config.link_index });
   }
 
   function resourceScanSummaryText(scan) {
@@ -775,7 +786,6 @@
   }
 
   function renderResourceLibraryPanel(data) {
-    ensureResourceRootDrafts(data);
     return (
       '<div class="link-index-head resource-library-head">' +
       "<div><h2>资源库目录</h2>" +
@@ -789,9 +799,11 @@
       '<button type="button" class="btn secondary sm" data-resource-action="toggle-root-config">' +
       (resourceRootConfigCollapsed ? "展开配置" : "收起配置") +
       "</button>" +
-      '<button type="button" class="btn secondary sm" data-resource-action="add-root">新增目录</button>' +
+      '<button type="button" class="btn secondary sm" data-resource-action="add-root"' +
+      (resourceConfigSaving || resourceRootDrafts === null ? " disabled" : "") +
+      '>新增目录</button>' +
       '<button type="button" class="btn secondary sm" data-resource-action="save-roots"' +
-      (resourceConfigSaving ? " disabled" : "") +
+      (resourceConfigSaving || resourceRootDrafts === null ? " disabled" : "") +
       ">保存目录</button>" +
       '<button type="button" class="btn sm" data-resource-action="scan"' +
       (resourceScanLoading ? " disabled" : "") +
@@ -799,7 +811,8 @@
       "</div></div>" +
       (resourceRootConfigCollapsed
         ? ""
-        : '<div class="resource-root-list">' + renderResourceRootRows() + "</div>") +
+        : '<div class="resource-root-list"' + (resourceConfigSaving || resourceRootDrafts === null ? " inert" : "") +
+          ">" + renderResourceRootRows() + "</div>") +
       renderResourceTree(resourceScanState)
     );
   }
@@ -1361,6 +1374,177 @@
     );
   }
 
+  // The image directory comes only from saved album records. Never reuse video
+  // link roots, draft paths or a plan from a different visit to the panel.
+  function clearAlbumPlan() {
+    albumIndexPage = 0;
+    albumIndexFilter = "";
+    albumIndexResult = null;
+    albumIndexError = "";
+  }
+
+  function resetAlbumIndex() {
+    albumIndexSerial += 1;
+    clearAlbumPlan();
+    var panel = albumIndexSlot();
+    if (panel) panel.innerHTML = "";
+  }
+
+  function albumIndexOptions(disabled) {
+    var kinds = Object.keys(ALBUM_KINDS).map(function (key) {
+      return '<label><input type="checkbox" data-album-kind="' + key + '"' +
+        (albumKinds.has(key) ? " checked" : "") + disabled + '>' + ALBUM_KINDS[key] + '</label>';
+    }).join("");
+    var bounds = Object.keys(albumPostRange).map(function (key) {
+      var label = key === "post_start" ? "起始编号" : "结束编号";
+      return '<input inputmode="numeric" maxlength="10" data-album-bound="' + key + '" aria-label="Post ' +
+        label + '" placeholder="' + label + '" value="' + esc(albumPostRange[key]) + '"' + disabled + '>';
+    }).join(" 至 ");
+    return '<div class="album-index-options" role="group" aria-label="索引分类">' + kinds +
+      '<span class="link-index-actions"><button type="button" title="选择全部图集分类，Post 单图需单独勾选" data-album-index="select"' +
+      disabled + '>全选图集</button><button type="button" data-album-index="clear"' + disabled + '>清空</button></span></div>' +
+      (albumKinds.has("Post") ? '<div class="album-index-range">yande.re Post ' + bounds +
+        '<span>含首尾，每次最多 1,000 个编号</span></div>' : "");
+  }
+
+  function albumIndexRows(result) {
+    var all = albumIndexFilter ? result.items.filter(function (item) { return item.status === albumIndexFilter; }) : result.items;
+    var start = albumIndexPage * ALBUM_INDEX_PAGE_SIZE;
+    var items = all.slice(start, start + ALBUM_INDEX_PAGE_SIZE);
+    var filters = '<select data-album-filter aria-label="筛选快捷方式状态"><option value="">全部状态</option>' +
+      Object.keys(ALBUM_STATUSES).filter(function (key) { return result[key]; }).map(function (key) {
+        return '<option value="' + key + '"' + (albumIndexFilter === key ? " selected" : "") + '>' +
+          ALBUM_STATUSES[key] + ' (' + result[key] + ')</option>';
+      }).join("") + '</select>';
+    var pager = all.length <= ALBUM_INDEX_PAGE_SIZE ? "" :
+      '<button type="button" data-album-index="prev"' +
+      (start ? "" : " disabled") + '>上一页</button><span>' + (start + 1) + "–" + (start + items.length) + " / " + all.length +
+      '</span><button type="button" data-album-index="next"' +
+      (start + items.length < all.length ? "" : " disabled") + '>下一页</button>';
+    return '<div class="link-index-actions">' + filters + pager + '</div>' +
+      '<div class="album-index-files"><table><thead><tr><th>图集</th><th>快捷方式</th>' +
+      '<th>指向位置</th><th>状态</th></tr></thead><tbody>' +
+      items.map(function (item) {
+        return '<tr><td><small>' + ALBUM_KINDS[item.kind] + '</small>' + esc(item.title || "—") +
+          '</td><td data-label="快捷方式">' + esc(item.link || "—") + '</td><td data-label="指向位置">' + esc(item.target || "—") +
+          '</td><td>' + ALBUM_STATUSES[item.status] + (item.reason ? '<br>' + esc(item.reason) : "") + '</td></tr>';
+      }).join("") + '</tbody></table></div>';
+  }
+
+  function albumIndexReport() {
+    if (albumIndexError) return '<p role="alert">' + esc(albumIndexError) + '</p>';
+    if (albumIndexBusy) return '<p role="status">' + esc(albumIndexBusy) + '</p>';
+    var result = albumIndexResult;
+    if (!result) return "";
+    if (!result.total) return '<p role="status">所选分类暂无可生成的索引项。</p>';
+    var summary = "共 " + result.total + " 项 · " + (result.created ? "新建 " + result.created : "待创建 " + result.pending) +
+      " · 已有 " + result.existing + " · 跳过 " + result.skipped +
+      (result.stale ? " · 待移除 " + result.stale : "") + (result.removed ? " · 已移除 " + result.removed : "");
+    var confirm = result.updatePlan && (result.stale || result.pending) ?
+      '<div class="album-index-confirm"><span>更新全部所选分类，将创建 ' + result.pending +
+      ' 个快捷方式，移除 ' + result.stale + ' 个由本工具生成的过期快捷方式。</span>' +
+      '<button type="button" class="btn secondary" data-album-index="confirm">确认更新</button></div>' : "";
+    return confirm + '<details open><summary>' + summary + '</summary>' +
+      '<p class="link-index-summary">索引目录　' + esc(result.root) + '</p>' + albumIndexRows(result) + '</details>';
+  }
+
+  function renderAlbumIndex() {
+    var panel = albumIndexSlot();
+    if (!panel) return;
+    var disabled = albumIndexBusy ? " disabled" : "";
+    panel.innerHTML = '<div class="link-index-head"><div><h2>图集分类索引</h2>' +
+      '<p class="link-index-summary">生成只补齐缺失的快捷方式。更新还会移除已确认的过期链接，原图保持不变。</p></div>' +
+      '<div class="link-index-actions"><button type="button" class="btn secondary" data-album-index="preview"' +
+      disabled + '>预览图集索引</button><button type="button" class="btn secondary" data-album-index="update"' +
+      disabled + '>预览更新</button><button type="button" class="btn primary" data-album-index="generate"' +
+      disabled + '>生成图集快捷方式</button></div></div>' + albumIndexOptions(disabled) +
+      '<div class="album-index-report">' + albumIndexReport() + '</div>';
+  }
+
+  function albumIndexParams(update) {
+    if (!albumKinds.size) throw new Error("请至少选择一种索引分类。");
+    var params = { kinds: Array.from(albumKinds) };
+    if (update) params.mode = "update";
+    if (albumKinds.has("Post")) {
+      Object.keys(albumPostRange).forEach(function (key) {
+        var value = albumPostRange[key].trim();
+        if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 2147483647) {
+          throw new Error("请填写 Post 起始和结束编号，范围为 1 至 2147483647。");
+        }
+        params[key] = Number(value);
+      });
+      if (params.post_end < params.post_start || params.post_end - params.post_start >= 1000) {
+        throw new Error("Post 编号需从小到大填写，每次最多 1,000 个编号。");
+      }
+    }
+    return params;
+  }
+
+  async function requestAlbumIndex(params, revision) {
+    var result = await fetchJson("/api/image-manager/index/" + (revision ? "generate" : "preview"), {
+      method: "POST",
+      operationTitle: revision ? (params.mode ? "更新图集快捷方式" : "生成图集快捷方式") : "预览图集分类索引",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(revision ? Object.assign({ revision: revision }, params) : params),
+    });
+    var data = result.data;
+    if (!result.res.ok || !data || !data.ok) throw new Error((data && data.error) || "图集索引请求失败。");
+    var counts = { pending: 0, existing: 0, skipped: 0, created: 0, stale: 0, removed: 0 };
+    if (!data.root || typeof data.revision !== "string" || !data.revision.trim() ||
+        !Array.isArray(data.kinds) || data.kinds.length !== params.kinds.length ||
+        !params.kinds.every(function (kind) { return data.kinds.includes(kind); }) ||
+        !Array.isArray(data.items) || data.total !== data.items.length ||
+        !data.items.every(function (item) {
+          if (!item || !Object.hasOwn(counts, item.status) || !params.kinds.includes(item.kind)) return false;
+          counts[item.status] += 1;
+          return true;
+        }) || Object.keys(counts).some(function (key) { return data[key] !== counts[key]; }) ||
+        (!params.mode && (data.stale || data.removed)) ||
+        (revision ? data.pending || data.stale : data.created || data.removed)) {
+      throw new Error("图集索引结果不完整，请重新预览。");
+    }
+    data.updatePlan = !revision && params.mode === "update";
+    var order = { stale: 0, skipped: 1, removed: 2, pending: 3, created: 3, existing: 4 };
+    data.items.sort(function (a, b) { return order[a.status] - order[b.status]; });
+    return data;
+  }
+
+  async function runAlbumIndex(action) {
+    if (albumIndexBusy || !linkIndexPanelActive()) return;
+    var serial = albumIndexSerial;
+    var preview = albumIndexResult;
+    var confirm = action === "confirm";
+    // Updating managed links always requires its own explicit preview and confirmation.
+    if (confirm && (!preview || !preview.updatePlan || !(preview.pending || preview.stale))) return;
+    if (!confirm && !(action === "generate" && preview && !preview.updatePlan && preview.pending)) preview = null;
+    clearAlbumPlan();
+    try {
+      var params = albumIndexParams(confirm || action === "update");
+      if (!preview) {
+        albumIndexBusy = "正在核对图集目录和已有快捷方式…";
+        renderAlbumIndex();
+        preview = await requestAlbumIndex(params);
+        if (serial !== albumIndexSerial) return;
+      }
+      if (confirm || (action === "generate" && preview.pending)) {
+        albumIndexBusy = confirm ? "正在更新已确认的快捷方式…" : "正在创建 " + preview.pending + " 个图集快捷方式…";
+        renderAlbumIndex();
+        var result = await requestAlbumIndex(params, preview.revision);
+        if (serial !== albumIndexSerial) return;
+        albumIndexResult = result;
+      } else {
+        albumIndexResult = preview;
+      }
+    } catch (e) {
+      if (serial === albumIndexSerial) {
+        albumIndexError = (e.message || String(e)) + (preview ? " 请预览核对当前目录。" : "");
+      }
+    } finally {
+      albumIndexBusy = "";
+      if (linkIndexPanelActive()) renderAlbumIndex();
+    }
+  }
+
   function renderLinkIndexPanel() {
     var el = slot();
     if (el) {
@@ -1369,7 +1553,7 @@
       el.innerHTML =
         '<section class="link-index-panel">' +
         '<div class="link-index-head">' +
-        "<div><h2>索引目录</h2>" +
+        "<div><h2>视频索引目录</h2>" +
         '<p class="link-index-summary">' +
         esc(linkIndexLoading ? "读取中..." : loaded ? summaryText(data) : "未读取") +
         '</p></div>' +
@@ -1437,7 +1621,7 @@
     }
     linkIndexState = out.data;
     linkIndexUnmappedPage = 0;
-    if (resourceRootDrafts === null) ensureResourceRootDrafts(linkIndexState);
+    if (resourceRootDrafts === null) syncResourceRootDraftsFromConfig(linkIndexState);
     renderLinkIndexPanel();
     setStatus(linkIndexState.quick ? "索引目录已加载，目标未核验。" : refreshLinks ? "实际索引目录观察已更新。" : "", false);
   }
@@ -1581,6 +1765,7 @@
   }
 
   async function saveResourceRoots() {
+    if (resourceConfigSaving || resourceRootDrafts === null) return;
     var roots = cleanResourceRootEntries();
     resourceConfigSaving = true;
     renderLinkIndexPanel();
@@ -1594,12 +1779,17 @@
       if (!out.res.ok || !out.data || !out.data.ok) {
         throw new Error((out.data && out.data.error) || "资源库目录保存失败。");
       }
-      resourceRootDrafts = configuredResourceRoots({ config: out.data.config });
-      resourceExcludeDrafts = resourceRootDrafts.map(function (root) {
-        return resourceExcludesForRoot({ config: out.data.config }, root).join(", ");
-      });
+      applyResourceRootDrafts(out.data);
+      resourceDraftEdited = false;
       if (linkIndexState) linkIndexState.config = out.data.config || linkIndexState.config;
       releaseResourcePayload();
+      if (ctx().loadServerConfig) {
+        try { await ctx().loadServerConfig(); }
+        catch (error) {
+          setStatus("资源库目录已保存，公共配置刷新失败，请重新读取配置。" + (error.message || String(error)), true);
+          return;
+        }
+      }
       setStatus("资源库目录已保存。", false);
     } finally {
       resourceConfigSaving = false;
@@ -1622,6 +1812,7 @@
         throw new Error((out.data && out.data.error) || "资源库扫描失败。");
       }
       resourceScanState = out.data;
+      syncResourceRootDraftsFromConfig(resourceScanState);
       resourceSearchState = null;
       resourceSearchLoading = false;
       resourceNodeLoadingPaths = {};
@@ -2057,6 +2248,27 @@
     addDocumentListener("click", function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
+      var albumAction = t.closest("[data-album-index]");
+      if (albumAction && albumIndexSlot() && albumIndexSlot().contains(albumAction)) {
+        if (albumIndexBusy || !linkIndexPanelActive()) return;
+        var actionName = albumAction.getAttribute("data-album-index");
+        if (["preview", "generate", "update", "confirm"].includes(actionName)) {
+          runAlbumIndex(actionName);
+        } else if (actionName === "select" || actionName === "clear") {
+          if (actionName === "clear") albumKinds.clear();
+          else Object.keys(ALBUM_KINDS).forEach(function (kind) { if (kind !== "Post") albumKinds.add(kind); });
+          clearAlbumPlan();
+          renderAlbumIndex();
+        } else if (albumIndexResult && (actionName === "prev" || actionName === "next")) {
+          var page = albumIndexPage + (actionName === "next" ? 1 : -1);
+          var total = albumIndexFilter ? albumIndexResult[albumIndexFilter] : albumIndexResult.total;
+          if (page >= 0 && page * ALBUM_INDEX_PAGE_SIZE < total) {
+            albumIndexPage = page;
+            renderAlbumIndex();
+          }
+        }
+        return;
+      }
       var owner = panelEventRoot(t);
       if (!owner) return;
       var linkRoot = slot();
@@ -2071,11 +2283,13 @@
           resourceRootConfigCollapsed = !resourceRootConfigCollapsed;
           renderLinkIndexPanel();
         } else if (resourceActionName === "add-root") {
+          resourceDraftEdited = true;
           resourceRootConfigCollapsed = false;
           resourceRootDrafts = (resourceRootDrafts || []).concat([""]);
           resourceExcludeDrafts = (resourceExcludeDrafts || []).concat([""]);
           renderLinkIndexPanel();
         } else if (resourceActionName === "remove-root") {
+          resourceDraftEdited = true;
           var removeIndex = Number(resourceAction.getAttribute("data-resource-root-index") || "-1");
           resourceRootDrafts = (resourceRootDrafts || []).filter(function (_root, idx) {
             return idx !== removeIndex;
@@ -2260,6 +2474,33 @@
     });
     addDocumentListener("input", function (ev) {
       var t = ev.target;
+      var panel = albumIndexSlot();
+      if (panel && panel.contains(t) && t.matches && !albumIndexBusy && linkIndexPanelActive()) {
+        var key = t.getAttribute("data-album-kind");
+        var bound = t.getAttribute("data-album-bound");
+        if (Object.hasOwn(ALBUM_KINDS, key)) {
+          if (t.checked) albumKinds.add(key);
+          else albumKinds.delete(key);
+          clearAlbumPlan();
+          renderAlbumIndex();
+          var checkbox = panel.querySelector('[data-album-kind="' + key + '"]');
+          if (checkbox) checkbox.focus();
+        } else if (Object.hasOwn(albumPostRange, bound)) {
+          albumPostRange[bound] = t.value;
+          clearAlbumPlan();
+          // Keep the active range input and its caret while invalidating the old confirmation.
+          var report = panel.querySelector(".album-index-report");
+          if (report) report.innerHTML = "";
+        } else if (t.matches("[data-album-filter]") && albumIndexResult &&
+                   (!t.value || (Object.hasOwn(ALBUM_STATUSES, t.value) && albumIndexResult[t.value]))) {
+          albumIndexPage = 0;
+          albumIndexFilter = t.value;
+          renderAlbumIndex();
+          var filter = panel.querySelector("[data-album-filter]");
+          if (filter) filter.focus();
+        }
+        return;
+      }
       var owner = panelEventRoot(t);
       if (!t || !t.matches || !owner) return;
       if (t.matches("[data-link-index-classify-empty]")) {
@@ -2273,11 +2514,13 @@
         var idx = Number(t.getAttribute("data-resource-root-index") || "-1");
         if (idx < 0) return;
         resourceRootDrafts = resourceRootDrafts || [""];
+        resourceDraftEdited = true;
         resourceRootDrafts[idx] = t.value;
       } else if (t.matches("[data-resource-exclude-index]")) {
         var excludeIdx = Number(t.getAttribute("data-resource-exclude-index") || "-1");
         if (excludeIdx < 0) return;
         resourceExcludeDrafts = resourceExcludeDrafts || [""];
+        resourceDraftEdited = true;
         resourceExcludeDrafts[excludeIdx] = t.value;
       } else if (t.matches("[data-resource-tree-search-input]")) {
         resourceTreeSearchDraft = t.value;
@@ -2304,6 +2547,7 @@
         var rootIndex = Number(t.getAttribute("data-resource-root-index") || "-1");
         if (rootIndex >= 0) {
           resourceRootDrafts = resourceRootDrafts || [""];
+          resourceDraftEdited = true;
           resourceRootDrafts[rootIndex] = t.value;
         }
         return;
@@ -2312,6 +2556,7 @@
         var excludeIndex = Number(t.getAttribute("data-resource-exclude-index") || "-1");
         if (excludeIndex >= 0) {
           resourceExcludeDrafts = resourceExcludeDrafts || [""];
+          resourceDraftEdited = true;
           resourceExcludeDrafts[excludeIndex] = t.value;
         }
         return;
@@ -2364,6 +2609,7 @@
 
   function mountLinkIndexPanel(nextCtx) {
     featureCtx = nextCtx || featureCtx;
+    syncResourceRootDraftsFromConfig();
     bindSubtabsOnce();
     bindLinkIndexOnce();
     renderLinkIndexPanel();
@@ -2372,7 +2618,7 @@
 
   root.register({
     id: "collection-detail",
-    label: "作品数据",
+    label: "库管理",
     tabId: "tab-collection-detail",
     viewId: "collection-detail-view",
     order: 10,
@@ -2383,9 +2629,6 @@
     activate: function (nextCtx) {
       featureActive = true;
       featureCtx = nextCtx || featureCtx;
-      if (ctx() && typeof ctx().syncSaveToolbar === "function") {
-        ctx().syncSaveToolbar();
-      }
       mountLinkIndexPanel(nextCtx);
     },
     deactivate: function (nextCtx) {
@@ -2396,6 +2639,9 @@
     },
     refreshAfterConfig: function (nextCtx) {
       featureCtx = nextCtx || featureCtx;
+      syncResourceRootDraftsFromConfig();
+      resetAlbumIndex();
+      if (linkIndexPanelActive()) renderAlbumIndex();
       if (linkIndexState) {
         loadLinkIndex().catch(function (e) {
           setStatus("索引目录读取失败：" + (e.message || String(e)), true);

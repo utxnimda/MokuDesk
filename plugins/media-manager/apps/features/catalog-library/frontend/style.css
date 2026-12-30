@@ -3,6 +3,13 @@
 .catalog-library-view [hidden] { display: none !important; }
 .library-browse, .library-detail { max-width: 1100px; margin: 0 auto; }
 .library-browse { --library-edge-action-width: 36px; --library-edge-action-inset: 4px; --library-edge-rail-width: calc(var(--library-edge-action-width) + var(--library-edge-action-inset)); }
+/* The shared sheet needs the full width of the library, with wide columns
+   scrolling inside the results pane rather than over the filters. Keep this
+   scrollport untransformed so fixed column menus can reach the viewport. */
+.library-browse[data-view-mode="table"] { max-width: none; }
+.library-browse[data-view-mode="table"] :is(.library-header, .library-domain-nav, .library-filters, .library-layout-tools) { margin-bottom: 10px; }
+.library-table-host { min-width: 0; }
+.library-table-host .sheet-wrap { max-height: max(20rem, 65vh); overflow: auto; scrollbar-gutter: stable; }
 .library-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
 .library-header h1 { font-size: 24px; font-weight: 650; margin: 0; letter-spacing: -.025em; }
 .library-total, .library-meta { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }

@@ -7,7 +7,7 @@ import re
 from work_catalog_yaml.layout import application_root
 
 
-WORKFLOWS = ("media-add-work", "media-add-collection", "media-intake", "media-yande-sync")
+WORKFLOWS = ("media-add-work", "media-add-collection", "media-intake", "media-yande-sync", "media-site-collection")
 
 
 def _text(description, length=500):
@@ -38,10 +38,19 @@ _YANDE_SOURCE = {
     "post_ids": {"type": "array", "description": "上传编号列表，最多 100 个",
                  "items": _YANDE_ID, "minItems": 1, "maxItems": 100},
 }
+_SITE_RANGE = {
+    "site": {**_text("站点，默认 yande.re"), "enum": ["yande.re"]},
+    "kind": {**_text("编号类型，默认 pool"), "enum": ["pool", "post"]},
+    "number": {**_YANDE_ID, "description": "单个编号，详情必填"},
+    "start_id": {**_YANDE_ID, "description": "起始编号，或进度视图显示起点"},
+    "end_id": {**_YANDE_ID, "description": "结束编号，含此编号"},
+    "decision": {**_text("意愿，分别为未决定、想收集、关注、暂缓、忽略"),
+                 "enum": ["undecided", "collect", "follow", "later", "ignore"]},
+}
 _ASK_FIRST = "未明确指定的新增项须先列给用户确认，确认前不得写库。整理或复制指令不包含新增授权。"
 _TOOLS = {
     tool["name"]: tool for tool in (
-        _tool("get_workflow", "读取作品管理器技能", "归档资源目录用 media-intake，图集查缺用 media-yande-sync，单独建档或登记版本用相应技能。",
+        _tool("get_workflow", "读取作品管理器技能", "归档资源目录用 media-intake，站点进度用 media-site-collection，图集补收用 media-yande-sync，单独建档或登记版本用相应技能。",
               {"workflow": {**_text("技能名"), "enum": list(WORKFLOWS)},
                "group_query": _text("按名称或简称查询原组表", 120), "page": _PAGE}, ["workflow"]),
         _tool("find_work", "查找本地作品", "按片名、别名、作品标识或已绑定的来源 ID 查找作品及已有收集。按页返回。",
@@ -67,7 +76,7 @@ _TOOLS = {
                "group_kind": {**_text("组类型"), "enum": ["release", "translation", "combination"]},
                "members": _strings("联合组各成员的原表简称"),
                "incoming_group": _text("为追加同格式版本整理旧目录时，指定即将追加的组", 120)}, []),
-        _tool("get_plan", "查看本次变更计划", "读取本次会话已生成的作品或收集版本计划。",
+        _tool("get_plan", "查看本次变更计划", "读取本次会话的作品、收集版本、图集补收或站点计划。",
               {"plan_id": _PLAN, "page": _PAGE}, ["plan_id"]),
         _tool("apply_work", "保存新增作品", "按已预览的作品和变更摘要保存，返回实际写入结果。",
               _APPLY, ["plan_id", "summary"], write=True),
@@ -110,6 +119,8 @@ _TOOLS = {
               _APPLY, ["plan_id", "summary"], write=True),
         _tool("cleanup_source", "清理已核验的归档源文件", "仅限用户明确选择清理的复制任务，复核目标、DB、快捷方式及原件后清理本次文件。",
               _APPLY, ["plan_id", "summary"], write=True),
+        _tool("preview_album_layout", "预览图集分组目录", "按已核实的图集主标题在已登记的 Albums 根目录下预览路径。只读，不创建目录，不确认归属。",
+              {"title": _text("已核实的图集主标题", 120), "folder_name": _text("需要区分重名或处理文件名特殊字符时指定单层名称", 150)}, ["title"]),
         _tool("inspect_yande_collection", "查询本地 yande.re 收集", "先读 media-yande-sync。只查本地图集及版本，按 Pool、上传编号或关键词筛选。",
               {**_YANDE_SOURCE, "query": _text("本地图集关键词", 120), "page": _PAGE,
                "page_size": {**_PAGE, "maximum": 20, "description": "每页条数，默认 10"}}, []),
@@ -122,6 +133,21 @@ _TOOLS = {
                "title": _text("新图集标题", 120), "variant_label": _text("收集版本名", 120),
                "limit": {**_PAGE, "maximum": 100, "description": "本批最多下载或补登的图片数，默认 50"}}, []),
         _tool("apply_yande_sync", "补全 yande.re 图集收集", "仅按用户确认的计划下载缺图并登记收集，原样传回计划编号和摘要。",
+              _APPLY, ["plan_id", "summary"], write=True),
+        _tool("inspect_site_collection", "查询站点收集", "先读 media-site-collection。只查本地 yande.re 站点概览、资源、待处理、历史、进度或单项详情，不联网。",
+              {**_SITE_RANGE,
+               "view": {**_text("默认 overview"), "enum": ["overview", "resources", "pending", "history", "progress", "detail"]},
+               "query": _text("按标题或编号搜索", 120),
+               "state": {**_text("核对状态或筛选条件"), "enum": [
+                   "registered", "unknown", "complete", "partial", "missing", "unavailable", "offline",
+                   "conflict", "unregistered", "failed", "legacy_only", "variants", "updated", "unchecked", "pending"]},
+               "page": _PAGE, "page_size": {**_PAGE, "maximum": 50}}, []),
+        _tool("preview_site_change", "预览站点收集变更", "仅 scan 联网核对 1 个 Pool 或至多 100 个 Post。不下载图片，不保存。decision 最多 100 项，标记或撤销人工核对最多 100 万项。导入只读工作区固定台账。",
+              {**_SITE_RANGE,
+               "action": {**_text("待预览的变更"), "enum": ["import_legacy", "decision", "scan", "mark_checked",
+                                                          "reset_checked", "rebuild_index"]},
+               "note": _text("仅用于 decision 的备注", 200)}, ["action"]),
+        _tool("apply_site_change", "执行站点收集计划", "仅按用户确认的 site_ 计划执行站点变更，原样传回计划编号和摘要。不下载图片，不新增作品或收集版本。",
               _APPLY, ["plan_id", "summary"], write=True),
     )
 }
@@ -177,11 +203,13 @@ class ToolSession:
 
     def __init__(self, settings):
         from catalog_library.ai_operations import CatalogOperations
+        from site_collection.service import SiteSession
         self.settings = settings
         self.operations = CatalogOperations(settings)
         self.intake = None
         self.sources = None
         self.yande = None
+        self.site = SiteSession()
 
     def call(self, name, arguments):
         _validate(name, arguments)
@@ -211,7 +239,7 @@ class ToolSession:
                 from directory_organizer.release_inspection import lookup_groups
                 return {"workflow": workflow, "instructions": instructions,
                         **lookup_groups(arguments["group_query"], arguments.get("page", 1))}
-            if workflow in ("media-intake", "media-yande-sync"):
+            if workflow in ("media-intake", "media-yande-sync", "media-site-collection"):
                 return {"workflow": workflow, "instructions": instructions}
             fields = ("country", "domain", "release_type") if workflow == "media-add-work" else ("press_format", "press_group")
             from work_catalog_yaml.jp_tv.browse_settings import jp_tv_browse_merged_enum_bundle_for_api
@@ -221,6 +249,12 @@ class ToolSession:
             return {"workflow": workflow, "instructions": instructions,
                     "field_examples": options}
         plan_id = arguments.get("plan_id", "")
+        if name == "preview_album_layout":
+            from image_manager.layout_preview import preview
+            return preview(**arguments)
+        if (name in ("inspect_site_collection", "preview_site_change", "apply_site_change")
+                or name == "get_plan" and plan_id.startswith("site_")):
+            return self.site.call(name, arguments)
         if (name in ("inspect_yande_collection", "preview_yande_sync", "apply_yande_sync")
                 or name == "get_plan" and plan_id.startswith("yande_")):
             from .yande_plans import YandeSession

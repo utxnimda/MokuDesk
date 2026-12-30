@@ -465,7 +465,7 @@
       try {
         var result = await options.loadRecord();
         if (closed || currentGeneration !== generation) return;
-        if (!result || !isObject(result.record)) throw new Error("未读取到有效的作品记录，请重新加载收集列表后重试。");
+        if (!result || !isObject(result.record)) throw new Error("未读取到有效的作品记录，请重新加载作品表格后重试。");
         record = result.record;
         clear(visual);
         clear(json);

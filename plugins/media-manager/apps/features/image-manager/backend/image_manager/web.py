@@ -4,12 +4,16 @@ from starlette.responses import JSONResponse, Response
 from work_catalog_yaml.api_runtime import WorkQueueBusy, WorkQueueClosed, json_endpoint
 from work_catalog_yaml.common.http import error_response
 
-from . import auto_covers, reader, service
+from . import auto_covers, library, link_index, reader, service, year_index
 
 
 def _call(action, body):
     try:
-        return JSONResponse({"ok": True, **action(body)}, headers={"Cache-Control": "no-store"})
+        result = action(body)
+        if "albums" in result:
+            # List/save responses can refresh the sheet without reloading unsaved video edits.
+            result = {**result, "album_rows": library.collection_rows(result["albums"])}
+        return JSONResponse({"ok": True, **result}, headers={"Cache-Control": "no-store"})
     except (ValueError, OSError, RuntimeError) as exc:
         return error_response(str(exc), status_code=400 if isinstance(exc, ValueError) else 500,
                               context={"stage": "图集管理", "action": action.__name__})
@@ -33,6 +37,26 @@ def auto_cover(body):
 @json_endpoint(max_body_bytes=1024)
 def open_album(body):
     return _call(reader.open_album, body)
+
+
+@json_endpoint(max_body_bytes=1024)
+def preview_year_index(body):
+    return _call(year_index.preview, body)
+
+
+@json_endpoint(max_body_bytes=1024)
+def generate_year_index(body):
+    return _call(year_index.generate, body)
+
+
+@json_endpoint(max_body_bytes=1024)
+def preview_index(body):
+    return _call(link_index.preview, body)
+
+
+@json_endpoint(max_body_bytes=1024)
+def generate_index(body):
+    return _call(link_index.generate, body)
 
 
 async def page(request):

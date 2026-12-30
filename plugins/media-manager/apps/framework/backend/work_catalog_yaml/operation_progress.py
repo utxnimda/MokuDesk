@@ -361,6 +361,7 @@ def execute_operation(registry: OperationRegistry, operation: _Operation,
     # CLI feature modules also import report_progress. Keep web dependencies
     # optional until an HTTP worker or endpoint actually needs them.
     from starlette.responses import JSONResponse
+    from .common.http import RecordResponse
 
     registry.start(operation, context=_worker_context(function, args, kwargs))
     token = _current_operation.set((registry, operation))
@@ -377,6 +378,10 @@ def execute_operation(registry: OperationRegistry, operation: _Operation,
                 payload = None
         if isinstance(payload, dict):
             failed = failed or payload.get("ok") is False
+            if isinstance(result, RecordResponse) and not failed:
+                # A successful read may include historical failures or partial collections.
+                # Do not log private records or turn their status into a warning for this read.
+                payload = {"ok": True}
         message = "处理完成"
         if failed:
             message = _text(payload.get("error") or (None if rating_read_outcome(payload) else payload.get("message")), 512) if isinstance(payload, dict) else ""

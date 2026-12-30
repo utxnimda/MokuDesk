@@ -13,6 +13,18 @@ from work_catalog_yaml.storage import filesystem, windows_shortcuts
 
 @unittest.skipUnless(os.name == "nt", "Windows shortcut publication semantics")
 class WindowsShortcutStorageTest(unittest.TestCase):
+    def test_staging_rejects_partial_results_and_timeouts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            short_reply = SimpleNamespace(returncode=0, stdout="W10=", stderr="")
+            with patch.object(windows_shortcuts, "_run_shell", return_value=short_reply):
+                with self.assertRaisesRegex(OSError, "不完整"):
+                    windows_shortcuts.stage_windows_shortcuts(root, [root])
+            with patch.object(windows_shortcuts, "_run_shell", side_effect=subprocess.TimeoutExpired("powershell", 60)):
+                with self.assertRaisesRegex(OSError, "超时"):
+                    windows_shortcuts.stage_windows_shortcuts(root, [root])
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_real_unicode_link_round_trip_and_mixed_batch(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

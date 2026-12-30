@@ -35,6 +35,10 @@ class YandeError(ValueError):
     """A source error safe to return without exposing raw URLs or server text."""
 
 
+class YandeNotFound(YandeError):
+    """A missing public resource is distinct from an interrupted connection."""
+
+
 class _NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -120,9 +124,15 @@ def _verify_image(stream, post):
 
 
 class YandeSource:
-    def __init__(self):
+    def __init__(self, *, progress=None, original_opener=None):
         self._opener = build_opener(_NoRedirects())
+        self._original_opener = original_opener
         self._next_request = 0.0
+        self._progress = progress
+
+    def _notify(self, post, transferred):
+        if self._progress is not None:
+            self._progress(post, transferred)
 
     def _get(self, url, stream, *, post=None):
         """Retry only idempotent reads. Reset the sink after any partial response."""
@@ -134,9 +144,13 @@ class YandeSource:
         budget = max(120, min(600, limit / (192 * 1024))) if post else 60
         deadline = time.monotonic() + budget
         for attempt in range(3):
+            self._notify(post, 0)
             wait = self._next_request - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
+            while wait > 0:
+                delay = min(wait, .25) if self._progress is not None else wait
+                time.sleep(delay)
+                self._notify(post, 0)
+                wait -= delay
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise YandeError("yande.re 读取超时")
@@ -144,7 +158,8 @@ class YandeSource:
             stream.seek(0)
             stream.truncate()
             try:
-                with self._opener.open(request, timeout=min(15, remaining)) as response:
+                opener = self._original_opener if post and self._original_opener else self._opener
+                with opener.open(request, timeout=min(15, remaining)) as response:
                     if response.status != 200:
                         raise YandeError(f"yande.re 返回异常 HTTP {response.status}")
                     headers = response.headers
@@ -166,6 +181,7 @@ class YandeSource:
                             raise YandeError("yande.re 响应字节数超过限制")
                         stream.write(chunk)
                         digest.update(chunk)
+                        self._notify(post, stream.tell())
                     if (length is not None and int(length) != stream.tell()) or (post and stream.tell() != limit):
                         raise YandeError("yande.re 响应字节数不符")
                     if post and digest.hexdigest() != post["md5"]:
@@ -173,6 +189,8 @@ class YandeSource:
                     return
             except HTTPError as exc:
                 exc.close()
+                if exc.code == 404:
+                    raise YandeNotFound("yande.re 返回 HTTP 404，未找到资源") from None
                 retry = (exc.headers or {}).get("Retry-After", "")
                 if (attempt == 2 or exc.code not in (408, 429, 500, 502, 503, 504)
                         or (retry and (not re.fullmatch(r"[0-9]{1,2}", retry) or int(retry) > 10))):

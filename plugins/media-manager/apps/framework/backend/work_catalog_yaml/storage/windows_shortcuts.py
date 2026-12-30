@@ -27,17 +27,41 @@ function Get-MediaShortcut([string]$path) {
 }
 """
 
-_WRITE = _SHELL + r"""
-$path = [IO.Path]::GetFullPath($env:NIMDA_SHORTCUT_PATH)
-$target = [IO.Path]::GetFullPath($env:NIMDA_TARGET_PATH)
-# GetLink needs a folder item. Only initialize the private temporary file.
-[IO.File]::Open($path, [IO.FileMode]::CreateNew).Dispose()
-$link = Get-MediaShortcut $path
-$link.Path = $target
-$link.WorkingDirectory = $target
-$link.Save($path)
-$check = Get-MediaShortcut $path
-if ($check.Path -ne $target) { throw 'Saved shortcut target does not match' }
+_WRITER = _SHELL + r"""
+function New-MediaShortcut([string]$path, [string]$target) {
+    $path = [IO.Path]::GetFullPath($path)
+    $target = [IO.Path]::GetFullPath($target)
+    # GetLink needs a folder item. Only initialize the private temporary file.
+    [IO.File]::Open($path, [IO.FileMode]::CreateNew).Dispose()
+    $link = Get-MediaShortcut $path
+    $link.Path = $target
+    if ([IO.File]::Exists($target)) {
+        $link.WorkingDirectory = [IO.Path]::GetDirectoryName($target)
+    } else {
+        $link.WorkingDirectory = $target
+    }
+    $link.Save($path)
+    $check = Get-MediaShortcut $path
+    if ($check.Path -ne $target) { throw 'Saved shortcut target does not match' }
+}
+"""
+
+_WRITE = _WRITER + r"""
+New-MediaShortcut $env:NIMDA_SHORTCUT_PATH $env:NIMDA_TARGET_PATH
+"""
+
+_STAGE = _WRITER + r"""
+$requests = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$results = foreach ($item in $requests) {
+    try {
+        New-MediaShortcut $item.path $item.target
+        [pscustomobject]@{ path = $item.path; error = '' }
+    } catch {
+        [pscustomobject]@{ path = $item.path; error = $_.Exception.Message }
+    }
+}
+$json = ConvertTo-Json -InputObject @($results) -Compress
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
 """
 
 _READ = _SHELL + r"""
@@ -95,6 +119,35 @@ def create_windows_shortcut(shortcut_path: Path, target_path: Path) -> None:
         os.rename(temporary_path, shortcut_path)
     finally:
         temporary_path.unlink(missing_ok=True)
+
+
+def stage_windows_shortcuts(directory: Path, targets: list[Path]) -> list[tuple[Path, str]]:
+    """Build verified temporary .lnks in one shell. Caller owns the private
+    directory, exclusive publication and cleanup, including partial failures.
+    """
+    if os.name != "nt":
+        raise OSError(".lnk generation is only supported on Windows")
+    if not directory.is_absolute() or any(not target.is_absolute() for target in targets):
+        raise ValueError("创建快捷方式需要绝对路径")
+    if not targets:
+        return []
+    requests = [{"path": str(directory / f"{i}.lnk"), "target": str(t)} for i, t in enumerate(targets)]
+    try:
+        proc = _run_shell(_STAGE, timeout=60, input=json.dumps(requests, ensure_ascii=False))
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("生成快捷方式超时，请检查本地磁盘状态后重试") from exc
+    if proc.returncode:
+        detail = (proc.stderr or proc.stdout or "").strip() or f"PowerShell exited with code {proc.returncode}"
+        raise OSError(f"写入 .lnk 失败：{detail}")
+    try:
+        results = json.loads(base64.b64decode(proc.stdout.strip(), validate=True).decode("utf-8"))
+    except ValueError as exc:
+        raise OSError("写入 .lnk 失败：返回格式无效") from exc
+    if (not isinstance(results, list) or len(results) != len(requests)
+            or any(not isinstance(result, dict) or result.get("path") != request["path"]
+                   or not isinstance(result.get("error"), str) for request, result in zip(requests, results))):
+        raise OSError("写入 .lnk 失败：返回的快捷方式清单不完整")
+    return [(Path(result["path"]), result["error"]) for result in results]
 
 
 def windows_shortcut_targets(shortcut_paths: list[Path]) -> dict[str, dict[str, Any]]:

@@ -7,6 +7,10 @@ from typing import Any
 from starlette.responses import JSONResponse
 
 
+class RecordResponse(JSONResponse):
+    """Nested records describe past operations, not the current request's outcome."""
+
+
 def error_response(message: Any, *, status_code: int = 400, context: dict[str, Any] | None = None, **details: Any) -> JSONResponse:
     """Preserve the public error contract and the current exception traceback.
 

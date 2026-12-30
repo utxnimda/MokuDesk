@@ -284,7 +284,7 @@ def _validate_local_extensions(record: dict, work_key: str) -> None:
         if not isinstance(sources, dict) or any(not isinstance(value, dict) for value in sources.values()):
             raise ValueError("metadata.field_sources 必须是字段名到来源对象的映射")
     except (ValueError, TypeError) as exc:
-        raise ValueError(f"本地作品扩展数据无效（{work_key}）：{exc}；请先在作品数据中修复原记录，再同步来源") from None
+        raise ValueError(f"本地作品扩展数据无效（{work_key}）：{exc}；请先在作品库中修复原记录，再同步来源") from None
 
 
 def _check_version(item: dict, ref: dict) -> None:

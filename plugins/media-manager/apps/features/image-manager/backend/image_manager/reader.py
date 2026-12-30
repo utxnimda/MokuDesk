@@ -18,7 +18,7 @@ from threading import BoundedSemaphore, Lock, RLock
 from PIL import Image, ImageOps
 
 from work_catalog_yaml.persistence import atomic_write_bytes
-from . import service
+from . import model, service, yaml_store
 from .scan import _IMAGE_TYPES, _skip
 
 _MAX_FILES = 10_000
@@ -67,22 +67,34 @@ def list_files(variant: dict) -> list[Path]:
     root = Path(variant["path"])
     try:
         info = _local_stat(root)
-        if stat.S_ISREG(info.st_mode) and _supported(root):
+        if "fileNames" not in variant and stat.S_ISREG(info.st_mode) and _supported(root):
             return [root]
         if not stat.S_ISDIR(info.st_mode):
             raise ValueError("本地版本应为图片目录或受支持的图片文件")
         files = []
-        with os.scandir(root) as entries:
-            for entry in entries:
-                file = root / entry.name
-                if not _supported(file):
+        if "fileNames" in variant:
+            # A shared folder may have many more files than the reader limit.
+            # Resolve only this album's explicit, bounded membership.
+            for name in model.shared_file_names(variant["fileNames"]):
+                file = root / name
+                try:
+                    info = file.lstat()
+                except FileNotFoundError:
                     continue
-                info = entry.stat(follow_symlinks=False)
-                if _skip(info) or not stat.S_ISREG(info.st_mode):
-                    continue
-                files.append(file)
-                if len(files) > _MAX_FILES:
-                    raise ValueError(f"一个版本最多支持 {_MAX_FILES} 张图片，请分目录登记")
+                if not _skip(info) and stat.S_ISREG(info.st_mode):
+                    files.append(file)
+        else:
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    file = root / entry.name
+                    if not _supported(file):
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    if _skip(info) or not stat.S_ISREG(info.st_mode):
+                        continue
+                    files.append(file)
+                    if len(files) > _MAX_FILES:
+                        raise ValueError(f"一个版本最多支持 {_MAX_FILES} 张图片，请分目录登记")
         if not files:
             raise ValueError("版本目录下没有可读取的本地图片，请检查目录或切换版本")
         return sorted(files, key=_natural_key)
@@ -247,6 +259,7 @@ class _Page:
     version_path: str
     path: Path
     signature: tuple
+    shared: bool
 
 
 _pages: OrderedDict[str, _Page] = OrderedDict()
@@ -267,11 +280,26 @@ def _version_paths(catalog, digest):
 def _variant(catalog, album_id, index, revision):
     if not isinstance(album_id, str) or type(index) is not int or index < 0:
         raise ValueError("请指定有效的图集和版本")
-    try:
-        with catalog.open("rb") as stream:
-            digest = service._revision(stream.read(service._MAX_BYTES + 1))
-    except FileNotFoundError as exc:
-        raise ValueError(_STALE) from exc
+    marker = service._marker(catalog)
+    if marker is None:
+        raise ValueError(_STALE)
+    identities, _ = service._manifest(marker)
+    if identities is not None:
+        if album_id not in identities:
+            raise ValueError(_STALE)
+        if revision is None:
+            # Opaque page tokens recheck only the requested album on every
+            # thumbnail. Opening a reader or saving a cover checks the full revision.
+            row = yaml_store.read_member(catalog, album_id)
+        else:
+            state = service.list_albums({})
+            if state["revision"] != revision:
+                raise ValueError("图集列表已变更，请刷新后再试")
+            row = next((a for a in state["albums"] if a["id"] == album_id), None)
+        if not row or index >= len(row["variants"]):
+            raise ValueError(_STALE)
+        return row["variants"][index]
+    digest = service._revision(marker)
     if revision is not None and revision != digest:
         raise ValueError("图集列表已变更，请刷新后再试")
     path = _version_paths(catalog, digest).get((album_id, index))
@@ -287,13 +315,18 @@ def open_album(body):
     catalog = service._path()
     album_id, index = body["albumId"], body["variantIndex"]
     variant = _variant(catalog, album_id, index, body["revision"])
+    from . import fingerprints
+    details = fingerprints.read(catalog, album_id, variant)
     session, pages = {}, []
     for path in list_files(variant):
         key = secrets.token_hex(32)
         signature = _signature(path)
-        session[key] = _Page(catalog, album_id, index, variant["path"], path, signature)
+        session[key] = _Page(catalog, album_id, index, variant["path"], path, signature, "fileNames" in variant)
         prefix = f"/api/image-manager/page/{key}/"
         item = {"name": path.name, "thumbnailUrl": prefix + "thumb", "imageUrl": prefix + "original"}
+        info = details.get(path.name)
+        if info and (info["bytes"], info["mtimeNs"]) == signature[2:4]:
+            item.update({k: info[k] for k in ("md5", "format", "width", "height", "sameImageAs") if k in info})
         try:
             if _oversized(path, signature):
                 item["previewOnly"] = True
@@ -315,7 +348,9 @@ def _lookup(key, revision=None):
         raise ValueError(_STALE)
     variant = _variant(page.catalog, page.album_id, page.index, revision)
     try:
-        if variant["path"] != page.version_path or _signature(page.path) != page.signature:
+        if (variant["path"] != page.version_path or page.shared != ("fileNames" in variant)
+                or page.shared and page.path.name not in variant["fileNames"]
+                or _signature(page.path) != page.signature):
             raise ValueError(_STALE)
     except OSError as exc:
         raise ValueError(_STALE) from exc

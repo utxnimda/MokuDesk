@@ -398,7 +398,7 @@ class OrganizerService:
                 before_path = _binding_path(original, previous)
                 after_path = _binding_path({"record": item["record"]}, presses[index]) if index < len(presses) else ""
                 if before_path != after_path:
-                    issues.append(_issue("unselected-press-target", "作品根目录或压制行修改影响了未选中的其他压制记录；请保持其原有实际目标，或在收集列表单独修改", path=before_path))
+                    issues.append(_issue("unselected-press-target", "作品根目录或压制行修改影响了未选中的其他压制记录；请保持其原有实际目标，或在作品表格单独修改", path=before_path))
         if len(selected) == 1 and not completed and not any(issue["code"] == "group-unregistered" for issue in issues):
             _release_name(draft, by_key.get(_work_key(selected[0])), proposal, issues, typed_group)
         work_root = safe_target(absolute_path(draft["work_root"]))

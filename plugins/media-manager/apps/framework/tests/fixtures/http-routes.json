@@ -470,6 +470,18 @@
     ]
   },
   {
+    "path": "/image-manager/index/generate",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/index/preview",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/image-manager/list",
     "methods": [
       "POST"
@@ -490,6 +502,18 @@
   },
   {
     "path": "/image-manager/save",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/year-index/generate",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/image-manager/year-index/preview",
     "methods": [
       "POST"
     ]
@@ -532,6 +556,61 @@
   },
   {
     "path": "/operations/{operation_id}/log/search",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/site-collection/apply",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/download",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/download-status",
+    "methods": [
+      "GET",
+      "HEAD"
+    ]
+  },
+  {
+    "path": "/site-collection/inspect",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/plan",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/preview",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/sync-apply",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/sync-preview",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/thumbnail/{kind}/{number:int}",
     "methods": [
       "GET"
     ]
