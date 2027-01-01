@@ -3,7 +3,7 @@
   "catalogId": "mokudesk-official",
   "title": "MokuDesk 官方插件库",
   "description": "主仓库自动发布的 MokuDesk 宿主与公开页签插件",
-  "generatedAt": 1798636539,
+  "generatedAt": 1798834571,
   "app": {
     "latest": "1.9.3",
     "publishedAt": 1798301592,
@@ -38,6 +38,22 @@
       "homepage": "https://github.com/utxnimda/MokuDesk/blob/main/docs/media-manager.md",
       "repository": "https://github.com/utxnimda/MokuDesk.git",
       "versions": [
+        {
+          "version": "0.22.2",
+          "channel": "stable",
+          "publishedAt": 1798834554,
+          "hostApi": 2,
+          "webApp": true,
+          "dataSchema": 1,
+          "target": "windows-x64",
+          "fileName": "nimda-workspace-0.22.2.ndpkg",
+          "downloadUrl": "https://github.com/utxnimda/MokuDesk/releases/download/modules/nimda-workspace/v0.22.2/nimda-workspace-0.22.2.ndpkg",
+          "bytes": 26116375,
+          "sha256": "77d2e9dbf6f55a6eee2c30c95b31b67b8c18a829c4b8955127ff1bc94357d64d",
+          "releaseUrl": "https://github.com/utxnimda/MokuDesk/releases/tag/modules/nimda-workspace/v0.22.2",
+          "changelog": "## 作品管理器 0.22.2 · Windows x64\n### 作品库和站点收集\n- 作品库和 Albums 保留卡片和列表两种视图。此前选用表格的用户会回到卡片，作品详情可继续编辑，图集详情可查看版本、目录和来源。\n- 两处均可打开「yande.re 下载」，输入编号或粘贴 Pool、Post 详情链接。站点收集新增站点页签、号段定位和跨页多选，提交前可核对编号清单。\n- 在「图集 Pool」中可手动联网查看最新目录，切换列表和封面网格。缺少本地封面时可按需加载在线缩略图，浏览预览不会下载原图或写入作品库。\n### 下载修复\n- 原图传输时限随文件大小调整，避免慢速连接在两分钟后丢失进度。\n- 临时断线时，若服务器支持分段请求，单次下载可在校验续传位置和总长度后继续。手动暂停或退出后保留已收录的文件与编号进度，未完成的单张会重新下载。\n### 安装与兼容性\n在 MokuDesk「功能管理 → 插件库」检查更新，或手动导入…",
+          "yanked": false
+        },
         {
           "version": "0.20.1",
           "channel": "stable",
