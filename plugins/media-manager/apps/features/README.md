@@ -1,15 +1,15 @@
 # Browser Features
 
-The 0.20.1 development version has four top-level tabs.
+The 0.22.2 development version has four top-level tabs.
 
 | Tab | Feature | Scope |
 | --- | --- | --- |
-| 作品库 (default) | `catalog-library` | Cards, list and editable table, classification filters, album details, playback and source imports |
+| 作品库 (default) | `catalog-library` | Cards and list, classification filters, album details, playback and source imports |
 | 人物与组织 | `people-catalog` | People, characters, organizations and credits |
-| [站点收集](site-collection/README.md) | `site-collection` | Independent yande.re Pool and Post progress, review and confirmed sync |
+| [站点收集](site-collection/README.md) | `site-collection` | Site tabs with yande.re Pool discovery, list and grid views with optional online thumbnail previews, Pool and Post number maps, confirmed downloads and review |
 | 库管理 | `collection-detail` | Resource libraries (资源库目录), shortcut indexes (索引目录), shared configuration and enum settings |
 
-The composition root creates a single library session for the shared configuration and a single editable table. The two library layouts supply a mount point and ordered record identities. Opening 库管理 does not load the editable table. Older workspace settings keep their feature order and custom labels. The former default label 作品数据 maps to 库管理 on read.
+The composition root owns one library configuration session. Both the catalog and Albums open the same site download panel. These links only prepare a draft or display the existing job. Older workspace settings keep their feature order and custom labels. The former default label 作品数据 maps to 库管理 on read.
 
 The work library includes [image albums](image-manager/README.md) in its combined
 search, sorting and pagination. The album category uses the same navigation,
@@ -55,10 +55,8 @@ window.JpTvBrowseFeatureRegistry.register({
 The Vue shell starts from `apps/framework/frontend/src/main.js`. Shared
 `appearance.js` manages theme/font preferences and `feature-host.js` manages
 registration, tab switching and lifecycle callbacks. Feature directories own
-their page-specific state and behavior: the collection table controller lives in
-`collection-detail/frontend/table-controller.js`, while its sibling `index.js`
-owns shortcut and resource-library views. Shared modules receive explicit
-callbacks and do not import collection-table state.
+their page-specific state and behavior: `collection-detail/frontend/index.js` owns shortcut and resource-library views,
+and `site-collection/frontend/view.js` owns the download controls. Shared modules receive explicit callbacks.
 
 Reusable primitives belong to framework-owned `common`, not a sibling feature:
 `apps/framework/frontend/src/common/` and

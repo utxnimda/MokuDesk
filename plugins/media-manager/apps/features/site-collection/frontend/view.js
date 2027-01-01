@@ -1,3 +1,5 @@
+import { createPoolPreviews, PoolCover } from "./pool-covers.js?v=217";
+
 // This view never stores authoritative counts, scan cursors or write plans on disk.
 // Re-entering the tab or completing a plan always fetches a fresh workspace snapshot.
 const kinds = { pool: "Pool", post: "Post" };
@@ -46,6 +48,8 @@ function range(start, end, limit) {
 }
 
 function labelFor(row) {
+  if (row.undownloaded) return "未下载";
+  if (row.unlinked_pool || row.local_record === false) return "未登记 · 待核对";
   if (row.state && row.state !== "unknown") return states[row.state] || row.state;
   return row.checked ? "已检查" : states.unknown;
 }
@@ -76,6 +80,37 @@ const transferStates = {
   idle: "暂无下载", running: "下载中", pausing: "正在暂停", paused: "已暂停", failed: "下载中断", completed: "下载结束",
 };
 
+// A pasted source is only a shortcut for the numeric selector. The worker
+// chooses the actual network and filesystem targets.
+function downloadTarget(value, kind) {
+  const text = String(value ?? "").trim();
+  if (/^#?\d+$/.test(text)) return { kind, number: inputId(text.replace(/^#/, "")) };
+  const match = /^https?:\/\/(?:www\.)?yande\.re\/(pool|post)\/show\/(\d+)(?:\/[^?#\s]*)?(?:[?#]\S*)?$/i.exec(text);
+  if (!match) throw new Error("请输入编号，或粘贴 yande.re 的 Pool / Post 详情链接。");
+  return { kind: match[1].toLowerCase(), number: inputId(match[2]) };
+}
+
+function downloadScope(draft) {
+  if (draft.ids) {
+    if (!validIds(draft.ids)) throw new Error("请重新选择 1 至 100 个不重复的编号。");
+    return { kind: draft.kind, ids: [...draft.ids] };
+  }
+  const { kind, number: first } = downloadTarget(draft.start, draft.kind);
+  const last = draft.mode === "single" ? first : draft.mode === "all" ? 1 : inputId(draft.end);
+  if (last > first) throw new Error("按编号从大到小下载，结束编号不能大于起始编号。");
+  return { kind, start_id: first, end_id: last };
+}
+
+function validIds(ids) {
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= 100 &&
+    ids.every((id, i) => Number.isInteger(id) && id > 0 && id <= maxId && (!i || ids[i - 1] > id));
+}
+
+const blockStart = (number, size) => Math.floor(number / size) * size;
+const hundred = number => Math.max(1, blockStart(number, 100));
+const blocks = (start, size) => Array.from({ length: 10 }, (_, i) => start + i * size)
+  .filter(n => n <= maxId).map(n => ({ from: Math.max(1, n), to: Math.min(maxId, n + size - 1) }));
+
 function bytes(value) {
   if (!Number.isFinite(value) || value < 0) return "—";
   if (value < 1024) return value + " B";
@@ -87,8 +122,8 @@ function bytes(value) {
 // request, and an interrupted control is never replayed automatically.
 const DownloadPanel = {
   name: "SiteDownloadPanel",
-  props: ["post", "kind"],
-  emits: ["settled"],
+  props: ["post", "kind", "initialRequest"],
+  emits: ["settled", "accepted"],
   data() {
     return { kinds, transferStates, task: null, draft: null, control: "", fault: "", hint: "" };
   },
@@ -96,10 +131,17 @@ const DownloadPanel = {
     state() { return this.task?.state; },
     running() { return this.state === "running" || this.state === "pausing"; },
     resumable() { return this.state === "paused" || this.state === "failed"; },
+    showTask() { return this.task && this.state !== "idle" && !(this.draft && this.state === "completed"); },
     roots() { return this.task?.roots || []; },
+    scope() {
+      if (!this.draft?.ids && (!this.draft?.start || (this.draft.mode === "range" && !this.draft.end))) return null;
+      try { return downloadScope(this.draft); }
+      catch (error) { return { error: error.message }; }
+    },
   },
   mounted() {
     document.addEventListener("visibilitychange", this.visibility);
+    this._pendingOpen = this.initialRequest;
     this.update();
   },
   beforeUnmount() {
@@ -137,9 +179,17 @@ const DownloadPanel = {
               data.done > data.total || (data.state === "completed") !== (data.done === data.total)))) {
           throw new Error("下载进度不完整，请重新读取。");
         }
+        if (data.ids !== undefined && (!validIds(data.ids) || data.total !== data.ids.length ||
+            data.start_id !== data.ids[0] || data.end_id !== data.ids.at(-1))) {
+          throw new Error("下载清单不完整，请重新读取。");
+        }
         this.task = data;
         this.fault = "";
         if (this.running || writing) this.draft = null;
+        if (payload.action === "start" && payload.ids) this.$emit("accepted", payload.kind, payload.ids);
+        const requested = this._pendingOpen;
+        this._pendingOpen = null;
+        if (requested && !writing && (requested.number || requested.ids || (!this.running && !this.resumable))) this.open(requested);
         if ((priorActive || writing) && !this.running) this.$emit("settled");
       } catch (error) {
         if (this._disposed || this._ticket !== ticket) return;
@@ -154,8 +204,14 @@ const DownloadPanel = {
       }
     },
     open(row) {
-      if (!this.running && !this.control && !this.fault && this.task) {
-        this.draft = { kind: row?.kind || this.kind, mode: "single", start: row?.number || "", end: "",
+      if (this.control) return;
+      if (!this.task || this.fault) {
+        this._pendingOpen = row || { kind: this.kind };
+        if (this.fault) this.update();
+      } else if (!this.running) {
+        this.draft = { kind: row?.kind || this.kind, mode: row?.end_id ? "range" : "single",
+          ids: row?.ids ? [...row.ids] : null,
+          start: row?.number || "", end: row?.end_id || "",
           root: this.roots.includes(this.task.root) ? this.task.root : this.roots[0] || "", replace: false };
         this.hint = "";
       } else if (this.running) this.hint = "已有任务在运行。请先暂停当前下载，再设置新任务。";
@@ -164,32 +220,47 @@ const DownloadPanel = {
         this.$refs.start?.focus({ preventScroll: true });
       });
     },
+    invalidateSelection(kind) {
+      if (this._pendingOpen?.ids && this._pendingOpen.kind === kind) this._pendingOpen = null;
+      if (this.draft?.ids && this.draft.kind === kind && !this.control) this.draft = null;
+    },
+    readSource() {
+      this.hint = "";
+      if (!this.draft.start || /^\d+$/.test(this.draft.start)) return;
+      try {
+        const target = downloadTarget(this.draft.start, this.draft.kind);
+        if (target.kind !== this.draft.kind) this.draft.end = "";
+        this.draft.kind = target.kind;
+        this.draft.start = String(target.number);
+      } catch (error) { this.hint = error.message; }
+    },
     launch() {
       if (!this.draft || this.control || this.running || this.fault) return;
-      const { kind, mode, start, end, root, replace } = this.draft;
+      const { root, replace } = this.draft;
       this.hint = "";
       try {
         if (!this.roots.includes(root)) throw new Error("请选择可用的收藏根目录。");
-        const first = inputId(start);
-        const last = mode === "single" ? first : mode === "all" ? 1 : inputId(end);
-        if (last > first) throw new Error("按编号从大到小下载，结束编号不能大于起始编号。");
+        this.readSource();
+        const scope = downloadScope(this.draft);
         if (this.resumable && !replace) throw new Error("请确认是否替换上次下载进度。");
-        return this.update({ action: "start", kind, root, start_id: first, end_id: last,
+        return this.update({ action: "start", root, ...scope,
           ...(this.resumable ? { replace: true } : {}) });
       } catch (error) { this.hint = error.message; }
     },
   },
   template: `
-    <section class="sc-panel sc-transfer" aria-label="自动下载">
+    <section class="sc-panel sc-transfer" aria-label="yande.re 资源下载">
       <div class="sc-line">
         <div class="sc-actions">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-          <h2>自动下载</h2>
+          <h2>资源下载</h2>
           <span class="sc-sub" v-if="!task">{{ fault ? '状态未知' : '正在读取下载状态…' }}</span>
-          <span v-else-if="state==='idle'" class="sc-sub">按 Pool 或 Post 编号下载原图并登记</span>
+          <span v-else-if="!showTask && !draft" class="sc-sub">输入 Pool、Post 编号或粘贴详情链接</span>
+          <span v-else-if="!showTask" class="sc-sub">yande.re · 原图下载与登记</span>
           <template v-else>
-            <strong role="status">{{ transferStates[state] }}</strong>
-            <span class="sc-sub">{{ kinds[task.kind] }} #{{ task.start_id }}<template v-if="task.start_id!==task.end_id"> → #{{ task.end_id }}</template></span>
+            <strong role="status">{{ state==='completed' && task.failed ? '已结束，存在失败记录' : transferStates[state] }}</strong>
+            <span v-if="task.ids" class="sc-sub">{{ kinds[task.kind] }} · 自选 {{ task.ids.length }} 个编号</span>
+            <span v-else class="sc-sub">{{ kinds[task.kind] }} #{{ task.start_id }}<template v-if="task.start_id!==task.end_id"> → #{{ task.end_id }}</template></span>
           </template>
         </div>
         <div class="sc-actions">
@@ -205,15 +276,16 @@ const DownloadPanel = {
       </div>
       <p class="sc-error" v-if="fault" role="alert">{{ fault }}</p>
       <p class="sc-sub" v-if="running && hint && !draft" role="status">{{ hint }}</p>
-      <div v-if="task && state!=='idle'" class="sc-meter">
+      <div v-if="showTask" class="sc-meter">
+        <details v-if="task.ids"><summary>查看任务编号</summary>{{ task.ids.join(' · ') }}</details>
         <div class="sc-line">
           <b>{{ numberText(task.done) }} / {{ numberText(task.total) }} 个编号</b>
           <span class="sc-sub">下载 {{ numberText(task.downloaded) }} 张　跳过 {{ numberText(task.skipped) }}　失败 {{ numberText(task.failed) }}</span>
         </div>
         <progress aria-label="编号处理进度" :max="Math.max(task.total,1)" :value="task.done"></progress>
         <div class="sc-line" v-if="task.current_id || task.file_id">
-          <span v-if="task.current_id">{{ kinds[task.kind] }} #{{ task.current_id }}　{{ task.title }}</span>
-          <span class="sc-sub" v-if="task.file_id">Post #{{ task.file_id }} · {{ bytes(task.file_bytes) }} / {{ task.file_total ? bytes(task.file_total) : '大小未知' }}</span>
+          <span v-if="task.current_id">{{ kinds[task.kind] }} #{{ task.current_id }}<template v-if="task.title && task.title !== kinds[task.kind] + ' #' + task.current_id"> · {{ task.title }}</template></span>
+          <span class="sc-sub" v-if="task.file_id"><template v-if="task.kind==='pool'">Post #{{ task.file_id }} · </template>{{ bytes(task.file_bytes) }} / {{ task.file_total ? bytes(task.file_total) : '大小未知' }}</span>
         </div>
         <progress v-if="task.file_id" aria-label="单图下载进度" :max="task.file_total || 1"
           :value="task.file_total ? task.file_bytes : undefined"></progress>
@@ -224,28 +296,39 @@ const DownloadPanel = {
       </div>
       <form v-if="draft" @submit.prevent="launch" class="sc-row">
         <fieldset :disabled="!!control || !!fault">
-          <div class="sc-tools">
-            <select aria-label="下载类型" v-model="draft.kind" @change="draft.start=draft.end='';hint=''">
+          <div class="sc-download-fields">
+            <div class="sc-pick-preview" v-if="draft.ids">
+              <b>{{ kinds[draft.kind] }} · 仅下载下列 {{ draft.ids.length }} 个编号</b>
+              <p>{{ draft.ids.join(' · ') }}</p>
+            </div>
+            <template v-else>
+            <label>资源类型<select aria-label="下载类型" v-model="draft.kind" @change="draft.start=draft.end='';hint=''">
               <option value="pool">图集 Pool</option><option value="post">图片 Post</option>
-            </select>
-            <select aria-label="下载范围" v-model="draft.mode" @change="hint=''">
+            </select></label>
+            <label>下载范围<select aria-label="下载范围" v-model="draft.mode" @change="hint=''">
               <option value="single">单个编号</option><option value="range">指定范围 ↓</option><option value="all">从指定编号到 1 ↓</option>
-            </select>
-            <span class="sc-range">
-              <input ref="start" v-model.trim="draft.start" :placeholder="draft.mode==='single'?'编号':'起始编号'" aria-label="下载起始编号" inputmode="numeric" maxlength="10" required>
-              <template v-if="draft.mode==='range'">→ <input v-model.trim="draft.end" aria-label="下载结束编号" placeholder="结束编号" inputmode="numeric" maxlength="10" required></template>
-            </span>
-            <select v-if="roots.length" v-model="draft.root" aria-label="收藏根目录" :title="draft.root">
+            </select></label>
+            <label class="sc-source-input">{{ draft.mode==='single'?'编号或详情链接':'起始编号或详情链接' }}
+              <input ref="start" v-model.trim="draft.start" placeholder="编号或 yande.re 链接" aria-label="下载起始编号"
+                @input="hint=''" @change="readSource" maxlength="2048" autocomplete="off" required>
+            </label>
+            <label v-if="draft.mode==='range'">结束编号<input v-model.trim="draft.end" aria-label="下载结束编号" @input="hint=''" placeholder="含此编号" inputmode="numeric" maxlength="10" required></label>
+            </template>
+            <label class="sc-root-input" v-if="roots.length">收藏根目录<select v-model="draft.root" aria-label="收藏根目录" :title="draft.root">
               <option v-for="root in roots" :key="root" :value="root">{{ root }}</option>
-            </select>
-            <span v-else class="sc-error">未找到可用的图库目录，请检查收藏盘及图集登记。</span>
+            </select></label>
           </div>
-          <small>仅下载站点标为安全的原图并自动登记。新 Pool 先存入 Incoming 待核实，目标不明时跳过。暂停后保留已完成图片，未完成的单张可重新下载。</small>
+          <p v-if="!roots.length" class="sc-error">没有可用的图库目录。请检查磁盘，或先在作品库登记 Albums 或 Packages 下的图集，再刷新。</p>
+          <small>
+            {{ draft.kind === 'post' ? 'Post 按编号归入散图。要补到特定图集，请在站点详情选择版本并预览补收。' : 'Pool 优先补到已关联的单一版本，新图集先标记为待核实。' }}
+            仅收录站点标为安全的原图，跳过已核验的图片。
+          </small>
           <label v-if="resumable"><input type="checkbox" v-model="draft.replace"> 替换上次任务的续传进度，保留已收录的图片</label>
-          <span v-if="hint" class="sc-error" role="alert">{{ hint }}</span>
-          <div class="sc-actions">
-            <button type="submit" class="is-primary" :disabled="!roots.length || (resumable && !draft.replace)">{{ control==='start'?'正在启动…':'开始下载并登记' }}</button>
+          <span v-if="hint || scope?.error" class="sc-error" role="alert">{{ hint || scope.error }}</span>
+          <div class="sc-actions sc-download-confirm">
+            <strong v-if="scope && !scope.error && !scope.ids" role="status">{{ kinds[scope.kind] }} #{{ scope.start_id }}<template v-if="scope.start_id !== scope.end_id"> → #{{ scope.end_id }} · 共 {{ numberText(scope.start_id - scope.end_id + 1) }} 个编号</template></strong>
             <button type="button" @click="draft=null;hint=''">取消</button>
+            <button type="submit" class="is-primary" :disabled="!roots.length || !scope || !!scope.error || (resumable && !draft.replace)">{{ control==='start'?'正在启动…':'开始下载并登记' }}</button>
           </div>
         </fieldset>
       </form>
@@ -276,13 +359,16 @@ const dimensions = [
 
 export default {
   name: "SiteCollectionView",
-  components: { SectionPager, DownloadPanel },
+  components: { SectionPager, DownloadPanel, PoolCover },
   data() {
     return {
       kinds, tabs, states, decisions, actions, imageStates, planStates, itemActions, maxId,
       active: false, current: route(), parents: [], filters: {}, result: null, busy: false, error: "", notice: "",
       form: null, preview: null, modalError: "", version: "", position: "", coverErrors: {}, selection: null,
-      dimensions, tiles: true, density: 1, rows: 20, descending: true, session: 0,
+      dimensions, tiles: true, density: 1, rows: 20, descending: true, session: 0, downloadRequest: null,
+      directory: null, directoryBusy: false, directoryError: "", directoryPage: 1,
+      localCovers: false, directoryCovers: false,
+      picked: { pool: [], post: [] }, pickMode: false, focusNumber: null, pickError: "",
     };
   },
   computed: {
@@ -290,7 +376,12 @@ export default {
     kind() { return this.current.kind; },
     stats() { return this.result?.stats || {}; },
     progress() { return this.result?.progress?.[this.kind] || {}; },
-    record() { return this.result?.resource; },
+    record() {
+      const row = this.result?.resource;
+      if (!row || row.kind !== "pool" || row.title) return row;
+      const source = this.directory?.items.find(entry => entry.number === row.number);
+      return source ? { ...row, ...source } : row;
+    },
     versions() {
       return (this.record?.albums || []).flatMap(album =>
         album.variants.map(variant => ({ ...variant, album_id: album.album_id, title: album.title,
@@ -307,21 +398,75 @@ export default {
       return this.form.action === "decision" ? 100 : 1000000;
     },
     listView() { return ["pool", "post", "pending"].includes(this.tab); },
+    online() { return this.tab === "pool" && !!this.current.directory; },
+    previewEnabled() { return this.online ? this.directoryCovers : this.localCovers; },
+    previews() {
+      // Tied to this tab session, never shared between workspaces.
+      return this.active && this.session ? createPoolPreviews() : null;
+    },
+    thousand() { return blockStart(this.result?.start_id || 1, 1000); },
+    segments() { return blocks(this.thousand, 100); },
+    cells() {
+      const first = this.result?.start_id || 1;
+      return (this.result?.items || []).filter(row => row.number <= blockStart(first, 100) + 99);
+    },
+    segmentEnd() { return Math.min(maxId, blockStart(this.result?.start_id || 1, 100) + 99); },
+    mapCounts() {
+      const counts = {};
+      for (const cell of this.cells) {
+        const key = this.markOf(cell);
+        counts[key] = (counts[key] || 0) + 1;
+      }
+      return counts;
+    },
+    selectedIds() { return this.picked[this.kind]; },
+    poolFilters() {
+      return [
+        { key: "", label: this.online ? "整页" : "全部记录" },
+        { key: "undownloaded", label: "未下载", count: this.online ? null : this.stats.undownloaded_pools },
+        { key: "unlinked_pool", label: "未登记待核对", count: this.online ? null : this.stats.unlinked_pools },
+      ];
+    },
+    pageIds() {
+      return (this.tab === "progress" ? this.cells : this.result?.items || []).map(row => row.number);
+    },
+    pagePicked() { return this.pageIds.length > 0 && this.pageIds.every(n => this.selectedIds.includes(n)); },
+    missingIds() { return this.cells.filter(row => this.markOf(row) === "missing").map(row => row.number); },
     grid() { return dimensions[this.density]; },
     pageSize() { return this.tiles ? this.grid.cols * this.grid.rows : this.rows; },
     navTab() { return this.parents[0]?.current.tab || this.tab; },
   },
   methods: {
     labelFor, numberText, formattedTime, coverOf,
+    localCover(row) { return coverOf(row) && !this.coverErrors[row.cover_url]; },
+    previewPool(row) {
+      return this.active && this.listView && this.tiles && this.previewEnabled && this.kind === "pool" &&
+        row.kind === "pool" && row.directory_total !== 0 && !this.localCover(row);
+    },
+    togglePreviews() {
+      if (this.online) this.directoryCovers = !this.directoryCovers;
+      else this.localCovers = !this.localCovers;
+    },
+    closePreviews() {
+      this.previews?.dispose();
+      this.localCovers = this.directoryCovers = false;
+    },
     changes(row) {
       return [["新增", row.added], ["移出", row.removed], ["原图更换", row.changed]]
         .filter(([, count]) => count > 0).map(([label, count]) => label + " " + count).join(" · ");
     },
     feature() {
       const load = ctx => {
+        if (this.active) this.closePreviews();
         this._ctx = ctx;
         this.session++;
         this.active = true;
+        this.downloadRequest = this._downloadRequest || null;
+        this._downloadRequest = null;
+        if (this.downloadRequest) {
+          this.parents = [];
+          return this.reload(route("overview", this.downloadRequest.kind), 0);
+        }
         if (this._request) {
           const { kind, number } = this._request;
           this._request = null;
@@ -334,16 +479,23 @@ export default {
         if (!this.busy) return this.reload(this.current, this._scroll || 0, this.notice);
       };
       return {
-        id: "site-collection", tabId: "tab-site-collection", viewId: "site-collection-view", label: "站点收集", order: 8,
         requestRecord: (kind, number) => { this._request = { kind, number }; },
+        requestDownload: (kind = "pool", number) => {
+          if (!Object.hasOwn(kinds, kind)) throw new Error("请选择 Pool 或 Post。");
+          this._downloadRequest = { kind, number: number == null ? null : inputId(number) };
+        },
         activate: load,
         refreshAfterConfig: load,
         deactivate: () => {
+          this.closePreviews();
           this._scroll = globalThis.scrollY || 0;
           this.active = false;
+          this.directoryBusy = false;
+          this._directoryTicket = null;
           this.closeForm();
         },
         dispose: () => {
+          this.closePreviews();
           this.active = false;
           this._ctx = null;
           this.closeForm();
@@ -356,7 +508,7 @@ export default {
         method: "POST", headers: { "Content-Type": "application/json" },
         operationTitle: "站点收集 · " + (actions[payload.action] || ({
           download: { start: "启动下载", pause: "暂停下载", resume: "继续下载" }[payload.action],
-          inspect: "读取记录", plan: "查看明细", apply: "保存核对结果", "sync-preview": "预览补收", "sync-apply": "补收原图",
+          inspect: "读取记录", "pool-directory": "联网读取 Pool 目录", plan: "查看明细", apply: "保存核对结果", "sync-preview": "预览补收", "sync-apply": "补收原图",
         })[endpoint]),
         body: JSON.stringify(payload),
       });
@@ -366,6 +518,10 @@ export default {
       return data;
     },
     inspectPayload() {
+      if (this.online) {
+        const numbers = this.directory.items.map(item => item.number);
+        return numbers.length ? { view: "resources", kind: "pool", numbers, page_size: 20 } : { view: "overview" };
+      }
       const payload = requestFor(this.current);
       if (this.listView) {
         payload.page_size = this.pageSize;
@@ -373,11 +529,55 @@ export default {
       }
       return payload;
     },
+    async browseDirectory(page) {
+      if (this.directoryBusy || this.busy || !this.active) return;
+      const ticket = this._directoryTicket = Symbol();
+      this.directoryBusy = true;
+      this.directoryError = "";
+      try {
+        page = inputId(page);
+        const data = await this.post("pool-directory", { page });
+        if (ticket !== this._directoryTicket || !this.active) return;
+        if (data.status !== "ok" || data.page !== page || !Array.isArray(data.items) ||
+            data.items.length > 20 || typeof data.has_more !== "boolean" ||
+            data.items.some(item => item.kind !== "pool" || inputId(item.number) !== item.number)) {
+          throw new Error("Pool 目录响应不完整。");
+        }
+        // Keep only the requested page of metadata, never a second collection ledger.
+        this.directory = { page, has_more: data.has_more, items: data.items.map(
+          ({ number, title, directory_total }) => ({ number, title, directory_total })) };
+        this.directoryPage = page;
+        if (!this.online) this.directoryCovers = true;
+        const state = this.online ? this.current.state : "";
+        await this.go("pool", "pool", { directory: true, state });
+      } catch (error) {
+        if (this._directoryTicket === ticket && this.active) this.directoryError = error.message;
+      } finally {
+        if (this._directoryTicket === ticket) this.directoryBusy = false;
+      }
+    },
+    async readSnapshot() {
+      const current = this.current, directory = this.online && this.directory;
+      const result = await this.post("inspect", this.inspectPayload());
+      if (!directory || current !== this.current) return result;
+      const known = new Map(result.items.map(item => [item.number, item]));
+      let items = directory.items.map(source => {
+        const local = known.get(source.number);
+        return { kind: "pool", state: "unknown", decision: "undecided", registered: false,
+          ...local, ...source, local_record: !!local };
+      });
+      if (current.state === "unlinked_pool") items = items.filter(row => row.unlinked_pool || !row.local_record);
+      if (current.state === "undownloaded") items = items.filter(row => row.undownloaded);
+      if (!this.descending) items.reverse();
+      const start = (current.page - 1) * this.pageSize;
+      return { ...result, items: items.slice(start, start + this.pageSize), total: items.length,
+        page: current.page, page_size: this.pageSize };
+    },
     async settled() {
       if (!this.active || this.busy || this.form || !this.result) return;
       const ticket = this._ticket;
       try {
-        const result = await this.post("inspect", this.inspectPayload());
+        const result = await this.readSnapshot();
         if (this.active && this._ticket === ticket && !this.form) {
           if (!Array.isArray(result.items) || !result.stats || !result.progress) throw new Error("站点记录不完整。");
           if (this.current.page > 1 && !result.items.length) return this.reload({ ...this.current, page: 1 });
@@ -406,6 +606,9 @@ export default {
     },
     async reload(next = this.current, scroll = globalThis.scrollY || 0, notice = "") {
       const ticket = this._ticket = (this._ticket || 0) + 1;
+      this._directoryTicket = null;
+      this.directoryBusy = false;
+      this.directoryError = this.pickError = "";
       this.busy = true;
       this.error = "";
       this.notice = notice;
@@ -415,7 +618,7 @@ export default {
         start_id: next.start_id || "", end_id: next.end_id || "" };
       this.result = null;
       try {
-        const result = await this.post("inspect", this.inspectPayload());
+        const result = await this.readSnapshot();
         if (ticket !== this._ticket || !this._ctx) return;
         if (result.status !== "ok" || !Array.isArray(result.items) || !result.stats || !result.progress ||
             (next.tab === "detail" && !result.resource)) {
@@ -423,10 +626,16 @@ export default {
         }
         if (next.page > 1 && !result.items.length) return this.reload({ ...next, page: 1 }, 0, notice);
         this.result = result;
-        this.position = result.start_id || 1;
+        this.position = next.tab === "progress" && this.focusNumber && hundred(this.focusNumber) === result.start_id
+          ? this.focusNumber : result.start_id || 1;
         this.version = this.versions.length === 1 ? 0 : "";
         await this.$nextTick();
-        if (this.active && ticket === this._ticket) globalThis.scrollTo?.(0, scroll);
+        if (this.active && ticket === this._ticket) {
+          if (next.tab === "progress" && !scroll) {
+            this.$refs.kindSelector?.scrollIntoView({ block: "start" });
+            this.$refs.focusCell?.[0]?.scrollIntoView({ block: "nearest" });
+          } else globalThis.scrollTo?.(0, scroll);
+        }
       } catch (error) {
         if (ticket === this._ticket) this.error = error.message;
       } finally {
@@ -435,7 +644,19 @@ export default {
     },
     go(tab, kind = this.kind, params = {}) {
       this.parents = [];
+      if (tab === "progress") {
+        const progress = this.result?.progress?.[kind] || {};
+        this.focusNumber = params.start_id || progress.last || progress.first || 1;
+        params = { ...params, start_id: hundred(this.focusNumber) };
+      }
       return this.reload(route(tab, kind, params), 0);
+    },
+    filterPool(state) {
+      if (this.online) return this.go("pool", "pool", { directory: true, state });
+      const { page, tab, kind, ...filters } = this.current;
+      if (state) filters.state = state;
+      else delete filters.state;
+      return this.go("pool", "pool", filters);
     },
     detail(row) {
       this.parents.push({ current: this.current, scroll: globalThis.scrollY || 0 });
@@ -467,6 +688,36 @@ export default {
       try { return this.go("progress", this.kind, { start_id: inputId(start) }); }
       catch (error) { this.error = error.message; }
     },
+    toggleIds(ids) {
+      const selected = new Set(this.selectedIds);
+      const remove = ids.every(n => selected.has(n));
+      for (const n of ids) {
+        if (remove) selected.delete(n);
+        else selected.add(n);
+      }
+      if (selected.size > 100) {
+        this.pickError = "一次最多选择 100 个编号。请先取消部分选择或分批处理。";
+        return;
+      }
+      this.pickError = "";
+      this.$refs.downloads?.invalidateSelection(this.kind);
+      this.picked[this.kind] = [...selected].sort((a, b) => b - a);
+      this.selection = null;
+    },
+    accepted(kind, ids) {
+      this.picked[kind] = this.picked[kind].filter(id => !ids.includes(id));
+      if (this.kind === kind) this.pickError = "";
+    },
+    addRange() {
+      const { number, end } = this.selection;
+      const ids = this.cells.map(cell => cell.number).filter(n => n >= number && n <= end);
+      this.toggleIds(ids.filter(n => !this.selectedIds.includes(n)));
+    },
+    clearPicks() {
+      this.$refs.downloads?.invalidateSelection(this.kind);
+      this.picked[this.kind] = [];
+      this.pickError = "";
+    },
     startDrag(event, row) {
       if (event.button !== 0) return;
       this._drag = event.shiftKey ? null : row.number;
@@ -484,11 +735,13 @@ export default {
       this._drag = null;
       if (event.shiftKey) return this.selectRange(this.selection?.number || this.result.start_id, row.number);
       if (event.detail && start && start !== row.number) return this.selectRange(start, row.number);
+      if (this.pickMode || event.ctrlKey || event.metaKey) return this.toggleIds([row.number]);
       return this.detail(row);
     },
     markOf(row) {
-      if (row.decision === "ignore") return "ignored";
+      if (row.decision === "ignore" || row.decision === "later") return "ignored";
       if (["failed", "offline", "conflict", "unavailable"].includes(row.state)) return "abnormal";
+      if (row.undownloaded) return "missing";
       if (["partial", "missing", "unregistered"].includes(row.state)) return "partial";
       if (row.state === "complete") return "complete";
       if (row.checked) return "checked";
@@ -582,14 +835,9 @@ export default {
     },
   },
   template: `
-    <main class="sc" v-if="active" :aria-busy="busy">
+    <main class="sc" v-if="active" :aria-busy="busy || directoryBusy">
       <header class="sc-top">
-        <div class="sc-brand">
-          <span class="sc-icon">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.25"/><ellipse cx="12" cy="12" rx="4" ry="9.25"/><path d="M3 10h18M3 14h18"/></svg>
-          </span>
-          <div><h1>yande.re</h1><span>站点收集 · 图集与单图</span></div>
-        </div>
+        <slot name="sites"><h1>yande.re</h1></slot>
         <div class="sc-actions">
           <button type="button" :disabled="busy" @click="refresh">刷新</button>
           <button type="button" :disabled="busy || !result" @click="openForm('import_legacy')">导入旧台账</button>
@@ -598,7 +846,8 @@ export default {
             @click="openForm('scan',kind,record)">{{ record ? '核对当前编号' : '继续核对' }} →</button>
         </div>
       </header>
-      <DownloadPanel :key="session" ref="downloads" :kind="kind" :post="post" @settled="settled" />
+      <DownloadPanel :key="session" ref="downloads" :initial-request="downloadRequest" :kind="kind" :post="post"
+        @accepted="accepted" @settled="settled" />
       <nav class="sc-tabs" aria-label="站点收集分区">
         <button v-for="(label,key) in tabs" :key="key" type="button" data-ui-custom
           :aria-current="navTab === key ? 'page' : undefined" @click="go(key)">
@@ -607,6 +856,8 @@ export default {
       </nav>
       <div v-if="error" class="sc-message sc-error" role="alert">{{ error }} <button type="button" @click="reload()">重新加载</button></div>
       <div v-if="notice" class="sc-message" role="status">{{ notice }}</div>
+      <p v-if="directoryBusy" class="sc-message" role="status">正在联网读取 Pool 目录，仅获取标题、编号和图片数量…</p>
+      <p v-if="directoryError" class="sc-message sc-error" role="alert">{{ directoryError }} 本地台账未更改。</p>
       <p v-if="busy && !result" class="sc-empty" role="status">正在读取站点记录…</p>
       <template v-if="result">
         <template v-if="tab === 'overview'">
@@ -615,6 +866,17 @@ export default {
             <div><span>唯一 Post</span><strong>{{ numberText(stats.unique_posts) }}</strong></div>
             <div><span>登记图片文件</span><strong>{{ numberText(stats.files) }}</strong></div>
             <div><span>跨版本重复编号</span><strong>{{ numberText(stats.duplicate_ids) }}</strong></div>
+          </section>
+          <section class="sc-pool-entry sc-line" aria-label="Pool 收集">
+            <div class="sc-actions">
+              <h2>图集 Pool</h2>
+              <button type="button" data-ui-custom class="sc-link" @click="go('pool','pool',{state:'undownloaded'})">未下载 {{ numberText(stats.undownloaded_pools) }} ›</button>
+              <button type="button" data-ui-custom class="sc-link" @click="go('pool','pool',{state:'unlinked_pool'})">未登记待核对 {{ numberText(stats.unlinked_pools) }} ›</button>
+            </div>
+            <div class="sc-actions">
+              <button type="button" @click="go('progress','pool')">按编号选择</button>
+              <button type="button" :disabled="directoryBusy" @click="browseDirectory(1)">联网浏览最新 Pool</button>
+            </div>
           </section>
           <div class="sc-message sc-line" v-if="stats.updates">
             <strong>最近两次核对间有变化的记录 · {{ numberText(stats.updates) }}</strong>
@@ -677,15 +939,41 @@ export default {
         </section>
 
         <template v-if="listView || tab === 'progress'">
-          <div class="sc-tools" v-if="['progress','pending'].includes(tab)">
+          <div class="sc-tools" ref="kindSelector" v-if="['progress','pending'].includes(tab)">
             <button type="button" v-for="(name,key) in kinds" :key="key" :aria-pressed="kind === key" @click="go(tab,key)">{{ name }}</button>
             <span class="sc-sub">{{ tab === 'progress' ? '按编号展示检查与收集情况' : kinds[kind] + ' 待处理 ' + numberText(result.total) + ' 项' }}</span>
           </div>
           <template v-if="listView">
-            <form class="sc-tools sc-search" @submit.prevent="search">
+            <div v-if="tab==='pool'" class="sc-line sc-pool-tools">
+              <div class="sc-mode" role="group" aria-label="Pool 收集筛选">
+                <button v-for="filter in poolFilters" :key="filter.key" type="button" data-ui-custom
+                  :aria-pressed="(current.state || '') === filter.key" @click="filterPool(filter.key)">
+                  {{ filter.label }}<span v-if="filter.count != null">{{ numberText(filter.count) }}</span>
+                </button>
+              </div>
+              <div class="sc-actions">
+                <button v-if="online" type="button" @click="go('pool')">返回本地台账</button>
+                <button type="button" @click="go('progress','pool',{start_id:result.items[0]?.number})">按编号选择</button>
+                <button v-if="!online" type="button" :disabled="directoryBusy" @click="browseDirectory(1)">联网浏览最新 Pool</button>
+              </div>
+            </div>
+            <form v-if="online" class="sc-directory sc-line" @submit.prevent="browseDirectory(directoryPage)">
+              <div><strong>yande.re 目录 · 第 {{ directory.page }} 页</strong>
+                <p class="sc-sub">本页 {{ directory.items.length }} 个 Pool。翻页会联网读取目录，{{ tiles && previewEnabled ? '缺少本地封面时仅加载在线缩略图。' : '在线封面已关闭。' }}</p>
+              </div>
+              <div class="sc-actions">
+                <button type="button" :disabled="directoryBusy || directory.page<=1" @click="browseDirectory(directory.page-1)">上一页目录</button>
+                <input aria-label="站点目录页码" v-model.trim="directoryPage" inputmode="numeric" maxlength="9" required>
+                <button type="submit" :disabled="directoryBusy">联网读取</button>
+                <button type="button" :disabled="directoryBusy || !directory.has_more" @click="browseDirectory(directory.page+1)">下一页目录</button>
+              </div>
+            </form>
+            <form v-else class="sc-tools sc-search" @submit.prevent="search">
               <input v-model="filters.query" type="search" placeholder="搜索标题或编号" aria-label="搜索标题或编号" maxlength="100">
               <select v-model="filters.state" aria-label="收集状态">
                 <option value="">全部状态</option>
+                <option v-if="kind==='pool'" value="undownloaded">已核对未下载</option>
+                <option v-if="kind==='pool'" value="unlinked_pool">未登记待核对</option>
                 <option v-for="(label,key) in states" :key="key" :value="key">{{ label }}</option>
                 <option value="unchecked">未检查</option>
                 <option v-if="kind === 'pool'" value="legacy_only">仅旧台账</option>
@@ -703,12 +991,19 @@ export default {
               </span>
               <button type="submit">筛选</button><button type="button" @click="go(tab)">清空</button>
             </form>
+            <p v-if="current.state==='undownloaded'" class="sc-sub">仅显示上次核对全部缺失、尚未登记的 Pool。要发现台账外的新条目，请联网浏览目录。</p>
+            <p v-else-if="current.state==='unlinked_pool'" class="sc-sub">这些 Pool 尚无作品库关联和核对结果。可先核对编号，再决定是否下载。</p>
             <div class="sc-line sc-tools">
               <div class="sc-actions">
                 <strong>{{ kinds[kind] }} · {{ numberText(result.total) }}</strong>
-                <button type="button" class="sc-link" data-ui-custom @click="openForm('decision')">批量设置意愿</button>
+                <button type="button" v-if="pageIds.length" @click="toggleIds(pageIds)">{{ pagePicked ? '取消本页' : '全选本页' }}</button>
+                <button type="button" class="sc-link" data-ui-custom @click="openForm('decision')">按区间设置意愿</button>
               </div>
               <div class="sc-actions">
+                <button v-if="tiles && kind==='pool'" type="button" class="sc-preview-toggle" :aria-pressed="previewEnabled"
+                  title="优先使用本地封面，缺少时联网加载安全缩略图，不下载原图" @click="togglePreviews">
+                  <span aria-hidden="true"></span>在线封面
+                </button>
                 <button type="button" @click="descending=!descending;reload({...current,page:1})">{{ descending ? '编号 ↓' : '编号 ↑' }}</button>
                 <span class="sc-mode" role="group" aria-label="显示方式">
                   <button type="button" data-ui-custom :aria-pressed="!tiles" @click="changeLayout(false)">
@@ -728,13 +1023,21 @@ export default {
             </div>
             <section :class="tiles ? 'sc-thumbs' : 'sc-panel sc-list'" :style="{'--sc-cols':grid.cols}" aria-label="资源列表">
               <div v-if="!tiles" class="sc-list-row sc-head"><span>作品名称</span><span>{{ kinds[kind] }} ID ↗</span><span>收集情况</span><span>意愿</span><span>最近核对</span><span>操作</span></div>
-              <article v-for="row in result.items" :key="row.number" :class="tiles ? 'sc-tile' : 'sc-list-row'">
+              <article v-for="row in result.items" :key="row.number"
+                :class="[tiles ? 'sc-tile' : 'sc-list-row', {'sc-picked':selectedIds.includes(row.number)}]">
+                <input class="sc-pick" type="checkbox" :aria-label="'选择 '+kinds[kind]+' #'+row.number"
+                  :checked="selectedIds.includes(row.number)" @change="toggleIds([row.number]); $event.target.checked=selectedIds.includes(row.number)">
                 <button type="button" data-ui-custom class="sc-record" @click="detail(row)">
-                  <img v-if="coverOf(row) && !coverErrors[row.cover_url]" :src="row.cover_url" alt="" loading="lazy" decoding="async"
+                  <img v-if="localCover(row)" :src="row.cover_url" alt="" loading="lazy" decoding="async"
                     :title="kind==='post'?'Post 图片':'图集封面'" @error="coverErrors[row.cover_url]=true">
-                  <span v-else class="sc-code">
-                    <svg v-if="tiles" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M4 18l5-5 3 3 4-5 5 6"/></svg>
-                    {{ tiles ? '暂无封面' : row.kind === 'pool' ? '集' : '图' }}
+                  <PoolCover v-else-if="previewPool(row)" :number="row.number" :previews="previews" />
+                  <span v-else class="sc-code" :data-tone="row.number % 4">
+                    <template v-if="tiles">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M4 18l5-5 3 3 4-5 5 6"/></svg>
+                      <b>#{{ row.number }}</b>
+                      <span>{{ row.directory_total != null ? '站点 · ' + row.directory_total + ' 张' : row.total ? '上次核对 · ' + row.total + ' 张' : '暂无本地封面' }}</span>
+                    </template>
+                    <template v-else>{{ row.kind === 'pool' ? '集' : '图' }}</template>
                   </span>
                   <span class="sc-name"><strong :title="row.title">{{ row.title || kinds[kind] + ' #' + row.number }}</strong>
                     <small v-if="!tiles && (row.legacy || row.variants)">{{ [row.legacy && '旧台账', row.variants && '有版本候选'].filter(Boolean).join(' · ') }}</small>
@@ -743,63 +1046,94 @@ export default {
                 <a v-if="siteLink(row)" :href="siteLink(row)" class="sc-source" :title="siteLink(row)"
                   target="_blank" rel="noopener noreferrer">{{ kinds[kind] }} #{{ row.number }} ↗</a>
                 <div class="sc-check"><span class="sc-pill" :data-mark="markOf(row)">{{ labelFor(row) }}</span>
-                  <small v-if="row.total">{{ row.verified }} / {{ row.total }} 已核验</small>
+                  <small v-if="row.total" :title="row.missing ? '上次核对缺少 ' + row.missing + ' 张' : ''">{{ row.verified }} / {{ row.total }} 已核验</small>
+                  <small v-if="row.directory_total != null && (!tiles || localCover(row) || previewPool(row)) && row.directory_total !== row.total">站点 {{ row.directory_total }} 张</small>
                 </div>
                 <span v-if="!tiles || row.decision!=='undecided'" class="sc-wish">{{ decisions[row.decision] || '未决定' }}</span>
                 <time v-if="!tiles">{{ formattedTime(row.checked_at) }}</time>
                 <div class="sc-actions">
                   <button type="button" @click="openForm('decision',kind,row)">意愿</button>
                   <button type="button" @click="openForm('scan',kind,row)">核对</button>
-                  <button type="button" :aria-label="'从 '+kinds[kind]+' #'+row.number+' 设置下载'" @click="$refs.downloads.open(row)">下载</button>
+                  <button type="button" :aria-label="'从 '+kinds[kind]+' #'+row.number+' 设置下载'" @click="$refs.downloads.open({ kind, number: row.number })">下载</button>
                 </div>
                 <p v-if="!tiles && (row.reason || row.note || changes(row))" class="sc-row-note">{{ [changes(row),row.reason,row.note].filter(Boolean).join(' · ') }}</p>
               </article>
-              <p class="sc-empty" v-if="!result.items.length">{{ tab === 'pending' ? '当前筛选下没有待处理事项。' : '没有符合条件的记录，可清空筛选或按编号核对。' }}</p>
+              <p class="sc-empty" v-if="!result.items.length">{{ online ? '这页没有符合条件的 Pool。可切换筛选或查看其他目录页。' : tab === 'pending' ? '当前筛选下没有待处理事项。' : '没有符合条件的记录，可清空筛选或按编号核对。' }}</p>
             </section>
           </template>
-          <section class="sc-panel" v-else>
+          <section class="sc-panel sc-map" v-else>
             <div class="sc-line">
-              <h2>{{ kinds[kind] }} #{{ result.start_id }} — #{{ result.end_id }}</h2>
+              <h2>{{ kinds[kind] }} 编号地图</h2>
               <div class="sc-actions">
-                <button type="button" @click="openForm('mark_checked',kind,{number:result.start_id})">标记已检查</button>
-                <button type="button" @click="openForm('reset_checked',kind,{number:result.start_id})">撤销人工标记</button>
+                <button type="button" @click="openForm('mark_checked',kind,{number:result.start_id,end:segmentEnd})">标记本段已检查</button>
+                <button type="button" @click="openForm('reset_checked',kind,{number:result.start_id,end:segmentEnd})">撤销本段人工标记</button>
               </div>
             </div>
-            <dl class="sc-values">
-              <div><dt>起始编号</dt><dd>{{ numberText(progress.first) }}</dd></div>
-              <div><dt>连续检查至</dt><dd>{{ numberText(progress.continuous) }}</dd></div>
-              <div><dt>上次位置</dt><dd>{{ numberText(progress.last) }}</dd></div>
-            </dl>
-            <form class="sc-tools" @submit.prevent="jump(position)">
-              <button type="button" :disabled="result.start_id <= 1" @click="jump(Math.max(1,result.start_id - 100))">上一段</button>
-              <button type="button" :disabled="result.end_id >= maxId" @click="jump(result.end_id + 1)">下一段</button>
-              <input v-model="position" aria-label="定位编号" inputmode="numeric" maxlength="10" required>
-              <button type="submit">定位</button>
-              <button type="button" v-if="progress.next" @click="jump(progress.next)">下一个未检查编号</button>
-            </form>
-            <div class="sc-selection sc-line" v-if="selection">
-              <span>#{{ selection.number }} — #{{ selection.end }} · 已选 {{ selection.end - selection.number + 1 }} 个</span>
+            <div class="sc-line sc-block-nav">
               <div class="sc-actions">
-                <button type="button" @click="selection=null">取消选择</button>
+                <button type="button" :disabled="thousand===0" @click="jump(Math.max(1,thousand-1000))" aria-label="上一千号段">‹</button>
+                <strong>#{{ Math.max(1,thousand) }} – {{ Math.min(maxId,thousand+999) }}</strong>
+                <button type="button" :disabled="thousand+1000>maxId" @click="jump(thousand+1000)" aria-label="下一千号段">›</button>
+              </div>
+              <form class="sc-tools" @submit.prevent="jump(position)">
+                <input v-model.trim="position" aria-label="定位编号" inputmode="numeric" maxlength="10" required>
+                <button type="submit">定位</button>
+                <button type="button" v-if="progress.last" @click="jump(progress.last)">上次 #{{ progress.last }}</button>
+                <button type="button" v-if="progress.next" @click="jump(progress.next)">下一个未检查 #{{ progress.next }}</button>
+              </form>
+            </div>
+            <nav class="sc-blocks" aria-label="百号段">
+              <button type="button" data-ui-custom v-for="block in segments" :key="block.from"
+                :aria-current="result.start_id===block.from ? 'page' : undefined"
+                :aria-label="'编号 '+block.from+' 至 '+block.to" :title="block.from+' – '+block.to" @click="jump(block.from)">
+                {{ block.from }}<small>– {{ block.to }}</small>
+              </button>
+            </nav>
+            <div class="sc-line sc-map-actions">
+              <div class="sc-actions">
+                <button type="button" :disabled="result.start_id<=1" @click="jump(Math.max(1,result.start_id-100))">上一段</button>
+                <button type="button" :disabled="segmentEnd>=maxId" @click="jump(segmentEnd+1)">下一段</button>
+                <button type="button" data-ui-custom class="sc-link" @click="go(kind,kind,{start_id:result.start_id,end_id:segmentEnd})">查看本段记录 ›</button>
+              </div>
+              <div class="sc-actions">
+                <button type="button" @click="toggleIds(pageIds)">{{ pagePicked ? '取消本段' : '全选本段' }}</button>
+                <button type="button" v-if="missingIds.length" @click="toggleIds(missingIds)">
+                  {{ missingIds.every(n=>selectedIds.includes(n)) ? '取消未下载' : '选取未下载' }} {{ missingIds.length }}
+                </button>
+                <button type="button" :aria-pressed="pickMode" @click="pickMode=!pickMode;selection=null">{{ pickMode ? '退出多选' : '多选编号' }}</button>
+              </div>
+            </div>
+            <div class="sc-selection sc-line" v-if="selection">
+              <span>区间 #{{ selection.number }} — #{{ selection.end }} · {{ selection.end - selection.number + 1 }} 个</span>
+              <div class="sc-actions">
+                <button type="button" @click="selection=null">撤销区间</button>
+                <button type="button" @click="addRange">加入多选</button>
                 <button type="button" @click="openForm('decision',kind,selection)">收集意愿</button>
                 <button type="button" @click="openForm('mark_checked',kind,selection)">标记所选</button>
                 <button type="button" @click="openForm('reset_checked',kind,selection)">撤销标记</button>
+                <button type="button" @click="$refs.downloads.open({ kind, number: selection.end, end_id: selection.end === selection.number ? null : selection.number })">下载此区间</button>
                 <button v-if="kind === 'post' || selection.number === selection.end" type="button"
                   @click="openForm('scan',kind,selection)">核对所选</button>
               </div>
             </div>
-            <p v-else class="sc-selection sc-sub">点击查看详情，按住鼠标拖选编号段。按住 Shift 点击可从本段开头选择。</p>
+            <p v-else class="sc-selection sc-sub">{{ pickMode ? '点击编号可加入或移出清单，翻页保留选择。' : '点击查看详情，Ctrl + 点击多选，拖动选择连续区间。' }} 空白编号尚未核对。</p>
             <div class="sc-grid" @mouseleave="endDrag">
-              <button type="button" data-ui-custom v-for="row in result.items" :key="row.number"
+              <span v-if="result.start_id===1" aria-hidden="true"></span>
+              <button type="button" data-ui-custom v-for="row in cells" :key="row.number"
+                :ref="row.number===focusNumber ? 'focusCell' : null"
                 :data-mark="markOf(row)" :title="kinds[kind] + ' #' + row.number + ' · ' + labelFor(row) + ' · ' + decisions[row.decision]"
-                :class="{ 'sc-selected': selection && row.number >= selection.number && row.number <= selection.end }"
+                :aria-pressed="selectedIds.includes(row.number)" :aria-label="kinds[kind]+' #'+row.number+' · '+labelFor(row)"
+                :class="{ 'sc-selected': selection && row.number >= selection.number && row.number <= selection.end,
+                  'sc-focused':row.number===focusNumber, 'sc-picked':selectedIds.includes(row.number) }"
                 @mousedown="startDrag($event,row)" @mouseenter="extendDrag($event,row)"
                 @click="selectCell($event,row)">{{ row.number }}</button>
             </div>
             <div class="sc-legend">
-              <span v-for="(label,key) in {unknown:'待核对',registered:'已登记',checked:'已检查',complete:'已收齐',partial:'待补收',abnormal:'异常',ignored:'已忽略'}"
-                :key="key"><i :data-mark="key"></i>{{ label }}</span>
+              <template v-for="(label,key) in {unknown:'待核对',registered:'已登记',checked:'已检查',complete:'已收齐',missing:'未下载',partial:'待补收',abnormal:'异常',ignored:'忽略或暂缓'}" :key="key">
+                <span v-if="mapCounts[key]"><i :data-mark="key"></i>{{ label }} {{ mapCounts[key] }}</span>
+              </template>
             </div>
+            <p class="sc-sub">起始编号 {{ progress.first || '—' }}　连续检查至 {{ progress.continuous || '—' }}</p>
           </section>
         </template>
 
@@ -858,6 +1192,19 @@ export default {
         </section>
         <SectionPager v-if="!['overview','progress'].includes(tab)" :response="result" :busy="busy"
           @turn="page => reload({...current,page},0)" />
+        <aside v-if="(listView || tab==='progress') && (selectedIds.length || pickError)" class="sc-basket" aria-label="所选编号">
+          <div class="sc-line">
+            <strong>{{ kinds[kind] }} · 已选 {{ selectedIds.length }} / 100</strong>
+            <div class="sc-actions">
+              <button type="button" @click="clearPicks">清空所选</button>
+              <button type="button" class="is-primary" :disabled="!selectedIds.length" @click="$refs.downloads.open({kind, ids:selectedIds})">下载所选</button>
+            </div>
+          </div>
+          <p v-if="pickError" class="sc-error" role="alert">{{ pickError }}</p>
+          <div class="sc-basket-items">
+            <button v-for="id in selectedIds" :key="id" type="button" data-ui-custom :aria-label="'移除 #'+id" @click="toggleIds([id])">#{{ id }} ×</button>
+          </div>
+        </aside>
       </template>
 
       <dialog ref="dialog" aria-labelledby="sc-plan-heading" class="sc-dialog" @cancel.prevent="!busy && closeForm()">

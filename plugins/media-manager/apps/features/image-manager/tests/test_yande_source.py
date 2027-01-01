@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -42,8 +42,30 @@ def response(payload, mime="application/json", status=200, **headers):
     return stream
 
 
+def interrupted(prefix, mime="image/png"):
+    first = response(prefix, mime)
+    first.read1 = Mock(side_effect=[prefix, TimeoutError()])
+    return first
+
+
+def partial_png(offset, payload=None, **headers):
+    expected = {"Content-Range": f"bytes {offset}-{len(PNG) - 1}/{len(PNG)}",
+                "Content-Length": str(len(PNG) - offset)}
+    return response(PNG[offset:] if payload is None else payload, "image/png", 206, **(expected | headers))
+
+
 def pool(*ids, **overrides):
     return {"id": 8, "post_count": 3, "name": "Test", "posts": [row(i) for i in ids], **overrides}
+
+
+def preview_row(post_id=5, **overrides):
+    item = row(post_id, data=PNG + str(post_id).encode())
+    digest = item["md5"]
+    return {
+        **item, "preview_width": 3, "preview_height": 2, "actual_preview_width": 5, "actual_preview_height": 4,
+        "preview_url": f"https://assets.yande.re/data/preview/{digest[:2]}/{digest[2:4]}/{digest}.jpg",
+        "sample_url": "https://files.yande.re/sample/forbidden.jpg", **overrides,
+    }
 
 
 class SourceTests(unittest.TestCase):
@@ -67,6 +89,132 @@ class SourceTests(unittest.TestCase):
         for page, call in enumerate(self.open.call_args_list, 1):
             self.assertEqual(call.args[0].full_url, f"https://yande.re/pool/show.json?id=8&page={page}")
         self.sleep.assert_called_once()
+
+    def test_workspace_route_is_lazy_and_used_only_for_originals(self):
+        route = Mock(return_value=None)
+        client = source.YandeSource(original_opener_factory=route)
+        with patch.object(client._opener, "open", side_effect=[response([row()]), response(PNG, "image/png")]) as direct:
+            post = client.post(5)
+            route.assert_not_called()
+            client.download(post, self.dest)
+            route.assert_called_once_with()
+            self.assertEqual(direct.call_count, 2)
+            self.assertEqual(self.dest.read_bytes(), PNG)
+
+    def test_pool_cover_preserves_order_skips_unsafe_and_strips_metadata(self):
+        data = io.BytesIO()
+        Image.new("RGB", (5, 4), "green").save(data, format="JPEG", comment=b"remove-me", icc_profile=b"profile")
+        first = preview_row(21)
+        rows = [preview_row(18, rating="q"), first, preview_row(3)]
+        self.open.side_effect = [response(pool(posts=rows)), response(data.getvalue(), "image/jpeg")]
+        result = self.client.pool_cover(8)
+        self.assertEqual([c.args[0].full_url for c in self.open.call_args_list],
+                         ["https://yande.re/pool/show.json?id=8&page=1", first["preview_url"]])
+        self.assertEqual(self.open.call_args.args[0].get_header("Accept"), "image/jpeg")
+        self.assertTrue(all(c.kwargs["timeout"] <= 8 for c in self.open.call_args_list))
+        self.sleep.assert_called_once()
+        with Image.open(io.BytesIO(result)) as image:
+            image.load()
+            self.assertEqual((image.format, image.size, image.mode), ("JPEG", (5, 4), "RGB"))
+            self.assertNotIn("comment", image.info)
+            self.assertNotIn("icc_profile", image.info)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_pool_cover_no_safe_preview_never_requests_images_or_another_page(self):
+        unavailable = [{"rating": value} for value in ("q", "e", None, "safe")]
+        unavailable += [{"status": "deleted"}, {"status": "pending"}, {"is_held": True}, {"is_pending": True},
+                        {"unavailable": "blocked"}, {"preview_url": None}]
+        rows = [preview_row(index, **fields) for index, fields in enumerate(unavailable, 1)]
+        for data in [pool(posts=rows, post_count=100), pool(post_count=0),
+                     pool(posts=[preview_row()], is_public=False)]:
+            self.open.reset_mock()
+            self.open.return_value = response(data)
+            self.assertIsNone(self.client.pool_cover(8))
+            self.open.assert_called_once()
+
+    def test_pool_cover_does_not_require_a_pool_revision_or_original_fields(self):
+        item = preview_row(is_held=False, is_shown_in_index=False)
+        for field in ("file_size", "file_url", "file_ext"):
+            del item[field]
+        data = {"id": 8, "post_count": 123, "is_public": True, "posts": [item]}
+        self.open.side_effect = [response(data), response(picture("JPEG"), "image/jpeg")]
+        self.assertTrue(self.client.pool_cover(8))
+        self.assertEqual(self.open.call_args.args[0].full_url, item["preview_url"])
+
+    def test_pool_cover_refuses_wrong_numbers_and_invalid_metadata(self):
+        for invalid in (0, True, "8", 2**31):
+            with self.assertRaises(source.YandeError):
+                self.client.pool_cover(invalid)
+        self.open.assert_not_called()
+        invalid_rows = [preview_row(True), preview_row(pool_id=9), preview_row(md5=""),
+                        preview_row(id=6), preview_row(file_url=preview_row(6)["file_url"]),
+                        preview_row(actual_preview_width=True), preview_row(actual_preview_height=513)]
+        for data in ([None, pool(id=9), pool(post_count=True), pool(1, post_count=0), pool(posts={}),
+                      pool(posts=[preview_row()] * 2)] + [pool(posts=[item]) for item in invalid_rows]):
+            self.open.reset_mock()
+            self.open.return_value = response(data)
+            with self.assertRaises(source.YandeError):
+                self.client.pool_cover(8)
+            self.open.assert_called_once()
+
+    def test_pool_cover_checks_exact_thumbnail_path_and_digest_before_request(self):
+        item = preview_row()
+        url = item["preview_url"]
+        for invalid in [url.replace("https:", "http:"), url.replace("assets.", "user@assets."),
+                        url.replace("assets.", "files."), url.replace(".re/", ".re.fake/"),
+                        url.replace(".re/", ".re:443/"), url.replace("/preview/", "/preview/a/../"),
+                        url.replace("/preview/", "/image/"), url + "#x", url + "?a",
+                        url.replace(item["md5"], "0" * 32), preview_row(7)["preview_url"],
+                        item["sample_url"], item["file_url"]]:
+            self.open.reset_mock()
+            self.open.return_value = response(pool(posts=[preview_row(preview_url=invalid)]))
+            with self.assertRaises(source.YandeError):
+                self.client.pool_cover(8)
+            self.open.assert_called_once()
+
+    def test_pool_cover_refuses_redirects_wrong_types_oversize_and_corruption(self):
+        jpg = picture("JPEG")
+        redirected = response(jpg, "image/jpeg")
+        redirected.url = "https://bad.example"
+        for invalid in [HTTPError("url", 302, "", {"Location": "https://bad.example"}, None),
+                        redirected,
+                        response(jpg, "image/jpeg", status=206), response(jpg, "text/html"),
+                        response(PNG, "image/jpeg"), response(jpg[:-8], "image/jpeg"),
+                        response(jpg, "image/jpeg", **{"Content-Length": str(source._PREVIEW_BYTES + 1)}),
+                        response(b"x" * (source._PREVIEW_BYTES + 1), "image/jpeg")]:
+            self.open.reset_mock()
+            self.open.side_effect = [response(pool(posts=[preview_row()])), invalid]
+            with self.assertRaises(source.YandeError):
+                self.client.pool_cover(8)
+            self.assertEqual(self.open.call_count, 2)
+        self.open.side_effect = [response(pool(posts=[preview_row(actual_preview_width=6)])),
+                                 response(jpg, "image/jpeg")]
+        with self.assertRaises(source.YandeError):
+            self.client.pool_cover(8)
+
+    def test_pool_cover_preview_opener_is_lazy_and_isolated_from_originals_and_metadata(self):
+        original = Mock()
+        route = Mock()
+        client = source.YandeSource(original_opener_factory=original, preview_opener_factory=route)
+        preview = preview_row()
+        route.return_value.open.return_value = response(picture("JPEG"), "image/jpeg")
+        with patch.object(client._opener, "open", side_effect=[
+            response(pool(posts=[preview_row(rating="q")])), response(pool(posts=[preview]))
+        ]) as metadata:
+            self.assertIsNone(client.pool_cover(8))
+            route.assert_not_called()
+            self.assertTrue(client.pool_cover(8))
+            self.assertEqual(metadata.call_count, 2)
+        original.assert_not_called()
+        route.assert_called_once_with()
+        route.return_value.open.assert_called_once()
+        self.assertEqual(route.return_value.open.call_args.args[0].full_url, preview["preview_url"])
+
+    def test_pool_cover_timeout_is_bounded_and_does_not_return_a_missing_preview(self):
+        self.open.side_effect = [response(pool(posts=[preview_row()])), TimeoutError(), TimeoutError()]
+        with self.assertRaisesRegex(source.YandeError, "assets.yande.re"):
+            self.client.pool_cover(8)
+        self.assertEqual(self.open.call_count, 3)
 
     def test_pool_rejects_incomplete_duplicate_or_changed_pages(self):
         for second in (pool(), pool(6, 7), pool(7, 8, 9), pool(7, 8, name="new"),
@@ -248,11 +396,92 @@ class SourceTests(unittest.TestCase):
                 self.client.download(row(), dest)
             self.assertEqual(dest.read_bytes(), data)
 
-    def test_partial_retry_restarts_and_does_not_clobber_racing_writer(self):
-        first = response(PNG, "image/png")
-        self.enterContext(patch.object(first, "read1", side_effect=[PNG[:8], TimeoutError()]))
-        self.open.side_effect = [first, response(PNG, "image/png")]
+    def test_slow_original_progress_can_pass_two_minutes(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (960, 680), "blue").save(buf, format="PNG", compress_level=0)
+        data = buf.getvalue()
+        stream = response(data, "image/png")
+        self.open.return_value = stream
+        with patch.object(source.time, "monotonic", return_value=0) as clock:
+            def read_slowly(size):
+                block = stream.read(min(size, 16 * 1024))
+                clock.return_value += len(block) / (10 * 1024)
+                return block
+
+            stream.read1 = read_slowly
+            self.client.download(row(data=data, width=960, height=680), self.dest)
+            self.assertGreater(clock.return_value, 190)
+        self.open.assert_called_once()
+        self.assertEqual(self.open.call_args.kwargs["timeout"], 45)
+        self.assertEqual(self.dest.read_bytes(), data)
+
+    def test_original_still_has_a_total_deadline_despite_small_progress(self):
+        stream = response(PNG, "image/png")
+        self.open.return_value = stream
+        with patch.object(source.time, "monotonic", return_value=0) as clock:
+            def trickle(size):
+                clock.return_value += 30
+                return stream.read(1)
+
+            stream.read1 = trickle
+            with self.assertRaisesRegex(source.YandeError, "超时"):
+                self.client.download(row(), self.dest)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_partial_original_resumes_from_received_offset_and_keeps_progress(self):
+        progress = []
+        self.client._progress = lambda post, done: progress.append(done)
+        # The second connection ends early without raising a socket error.
+        self.open.side_effect = [interrupted(PNG[:8]), partial_png(8, PNG[8:25]), partial_png(25)]
         self.client.download(row(), self.dest)
+        self.assertEqual([c.args[0].get_header("Range") for c in self.open.call_args_list],
+                         [None, "bytes=8-", "bytes=25-"])
+        self.assertIn(8, progress)
+        self.assertIn(25, progress)
+        self.assertEqual(progress, sorted(progress))
+        self.assertEqual(progress[-1], len(PNG))
+        self.assertEqual(self.dest.read_bytes(), PNG)
+
+    def test_unsolicited_range_cannot_publish_even_a_complete_png(self):
+        for invalid in [partial_png(0), response(PNG, "image/png", **{"Content-Range": "bytes 0-7/8"})]:
+            self.open.return_value = invalid
+            with self.assertRaises(source.YandeError):
+                self.client.download(row(), self.dest)
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_bad_partial_response_never_publishes_an_original(self):
+        size = len(PNG)
+        for changes in [{"Content-Range": ""}, {"Content-Range": f"bytes 7-{size - 1}/{size}"},
+                        {"Content-Range": f"bytes 8-{size - 2}/{size}"},
+                        {"Content-Range": f"bytes 8-{size - 1}/{size + 1}"},
+                        {"Content-Length": str(size)}, {"Content-Type": "text/html"}]:
+            with self.subTest(changes=changes):
+                self.open.side_effect = [interrupted(PNG[:8]), partial_png(8, **changes)]
+                with self.assertRaises(source.YandeError):
+                    self.client.download(row(), self.dest)
+                self.assertFalse(list(self.root.iterdir()))
+        self.open.side_effect = [interrupted(PNG[:8]), partial_png(8, b"x" * (size - 8))]
+        with self.assertRaisesRegex(source.YandeError, "MD5"):
+            self.client.download(row(), self.dest)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_unsatisfiable_range_retries_whole_original(self):
+        self.open.side_effect = [interrupted(PNG[:8]), HTTPError("url", 416, "", {}, None),
+                                 response(PNG, "image/png")]
+        self.client.download(row(), self.dest)
+        self.assertEqual([c.args[0].get_header("Range") for c in self.open.call_args_list], [None, "bytes=8-", None])
+        self.assertEqual(self.dest.read_bytes(), PNG)
+
+    def test_partial_metadata_always_restarts_without_range(self):
+        self.open.side_effect = [interrupted(b"[", "application/json"), response([row()])]
+        self.assertEqual(self.client.post(5)["id"], 5)
+        self.assertEqual([c.kwargs["timeout"] for c in self.open.call_args_list], [15, 15])
+        self.assertFalse(any(c.args[0].has_header("Range") for c in self.open.call_args_list))
+
+    def test_ignored_range_restarts_and_does_not_clobber_racing_writer(self):
+        self.open.side_effect = [interrupted(PNG[:8]), response(PNG, "image/png")]
+        self.client.download(row(), self.dest)
+        self.assertEqual(self.open.call_args.args[0].get_header("Range"), "bytes=8-")
         self.assertEqual(self.dest.read_bytes(), PNG)
         other = self.root / "another.png"
 

@@ -574,16 +574,12 @@ const AlbumReader = {
 
 export default {
   name: "ImageManagerView",
-  props: { dataMode: Boolean },
-  emits: ["album-library-change"],
   components: { AlbumCover, AlbumReader, SourcePage },
   mounted() {
-    if (this.dataMode) return;
     this._narrowQuery = globalThis.matchMedia?.("(max-width: 760px)");
     this._narrowQuery?.addEventListener("change", this.restoreDisplay);
   },
   beforeUnmount() {
-    this.releaseTable();
     this.closeReading();
     this._narrowQuery?.removeEventListener("change", this.restoreDisplay);
   },
@@ -603,14 +599,6 @@ export default {
   },
   computed: {
     busy() { return this.loading || this.saving || this.importing; },
-    // Inventory candidates have no persisted IDs. Preview them as cards without
-    // changing the preferred view of the actual library.
-    displayMode() { return this.preview && this.mode === "table" ? "cards" : this.mode; },
-    tableScope() {
-      if (this.dataMode || !this.active || this.displayMode !== "table" || this.inDetail || !this.revision) return null;
-      return { kind: "albums", ids: this.filtered.map(row => row.key), rows: this._albumRows, sort: this.sort };
-    },
-    prefix() { return this.dataMode ? "im-data-" : "im-"; },
     missingCovers() { return this.filtered.map(row => row.album).filter(row => row.variants.length && !row.coverUrl); },
     library() { return this.albums.map(album => ({ key: album.id, album })); },
     rows() { return this.preview ? this.candidates : this.library; },
@@ -668,10 +656,6 @@ export default {
     },
     visible() { return this.filtered.slice((this.page - 1) * PAGE_SIZE, this.page * PAGE_SIZE); },
     current() {
-      if (this.dataMode) {
-        const album = this.albums.find(item => item.id === this.selected);
-        return album && { key: album.id, album };
-      }
       return this.visible.find(item => item.key === this.selected) || this.visible[0];
     },
     detail() { return this.current?.album; },
@@ -699,27 +683,11 @@ export default {
       return text ? this.albums.filter(row => !sharedAlbum(row) && searchable(row).includes(text)).slice(0, 12) : [];
     },
   },
-  watch: {
-    tableScope: {
-      flush: "post",
-      handler(scope) {
-        if (!scope) return this.releaseTable();
-        this._context.collectionTable.show(this.$refs.sheet, scope);
-        this._tableAttached = true;
-      },
-    },
-  },
   methods: {
-    releaseTable() {
-      if (!this._tableAttached) return;
-      this._tableAttached = false;
-      this._context.collectionTable.hide(this.$refs.sheet);
-    },
-    applyLibraryChange({ albums, albumRows, revision }) {
-      this._albumRows = albumRows;
+    applyLibraryChange({ albums, revision }) {
       this.albums = albums;
       this.revision = revision;
-      if (!this.dataMode) this.page = Math.min(this.page, this.pages);
+      this.page = Math.min(this.page, this.pages);
     },
     feature() {
       return {
@@ -729,16 +697,7 @@ export default {
           this.active = true;
           this._context = ctx;
           this._backToWorks = ctx.backToWorks;
-          if (this.dataMode && this.draft) {
-            return this.$nextTick().then(() => {
-              if (this.active && this.draft && !this.$refs.editor.open) this.$refs.editor.showModal();
-            });
-          }
           this._requestedId = ctx.openAlbumId || "";
-          if (this.dataMode) {
-            this.panel = ctx.openAlbumVersions ? "resources" : "overview";
-            return this.reload();
-          }
           this.workDomains = ctx.workDomains || [];
           this.fromWorks = !!this._requestedId;
           if (this.fromWorks) this.showPreview(false);
@@ -747,12 +706,10 @@ export default {
         },
         refreshAfterConfig: ctx => { this.closeReading(); this._context = ctx; this.reload(); },
         deactivate: () => {
-          this.releaseTable();
           this.closeReading();
-          if (this.dataMode && this.draft) this.$refs.editor.close();
           this.active = false;
         },
-        dispose: () => { this.releaseTable(); this.closeReading(); this.active = false; this._context = this._backToWorks = this._returnFocus = null; },
+        dispose: () => { this.closeReading(); this.active = false; this._context = this._backToWorks = this._returnFocus = null; },
       };
     },
     safeLink,
@@ -762,13 +719,17 @@ export default {
     openSite(record) {
       this._context.openSiteRecord(record.kind, Number(record.externalId));
     },
+    openDownload(record) {
+      if (!record) return this._context.openSiteDownload();
+      this._context.openSiteDownload(record.kind, Number(record.externalId));
+    },
     selectWorkDomain(value) {
       return this._context.selectWorkDomain(value);
     },
     restoreDisplay() {
       const read = key => globalThis.NimdaCommon?.readPreference?.("nimda.catalog-library." + key);
       const mode = read("view");
-      this.mode = mode === "table" && this._context?.collectionTable ? "table" : mode === "list" ? "list" : "cards";
+      this.mode = mode === "list" ? "list" : "cards";
       const size = read("card-size");
       this.cardSize = Object.hasOwn(SIZES, size) ? size : "medium";
       this.restoreSidebar(read);
@@ -804,7 +765,7 @@ export default {
     },
     async openDetail(key, trigger) {
       this.selected = key;
-      if (!this.dataMode) this.panel = "overview";
+      this.panel = "overview";
       this.existingQuery = "";
       this._returnFocus = trigger;
       this._returnY = globalThis.scrollY || 0;
@@ -815,7 +776,7 @@ export default {
     },
     async back() {
       this.selected = this.existingQuery = "";
-      if ((this.dataMode || this.fromWorks) && this._backToWorks) {
+      if (this.fromWorks && this._backToWorks) {
         this.fromWorks = false;
         this._requestedId = "";
         return this._backToWorks();
@@ -831,10 +792,8 @@ export default {
         this.error = "已登记图集不在当前列表中，请刷新后重试。";
         return;
       }
-      if (!this.dataMode) {
-        if (this.preview || !this.filtered.some(row => row.key === id)) this.showPreview(false);
-        this.page = 1 + Math.floor(this.filtered.findIndex(row => row.key === id) / PAGE_SIZE);
-      }
+      if (this.preview || !this.filtered.some(row => row.key === id)) this.showPreview(false);
+      this.page = 1 + Math.floor(this.filtered.findIndex(row => row.key === id) / PAGE_SIZE);
       if (this.selected !== id) this.openDetail(id);
     },
     async changePanel(event) {
@@ -960,9 +919,6 @@ export default {
               "封面保存结果不完整，请刷新后核对。");
             this.revision = result.revision;
             row.coverUrl = result.coverUrl;
-            if (this.dataMode && result.changed) {
-              this.$emit("album-library-change", { albums: this.albums, albumRows: this._albumRows, revision: this.revision });
-            }
             if (result.changed) changed++;
           } catch (error) {
             if (!batch) throw error;
@@ -1005,7 +961,7 @@ export default {
       check(typeof data.revision === "string" && data.revision && Array.isArray(data.albums)
         && data.albums.every(item => item?.id && item.title && Array.isArray(item.sources) && Array.isArray(item.variants)),
         "图集服务返回的数据不完整，请刷新核对。");
-      // Reuse the sheet projection. album() only accepts stored fields when editing or saving.
+      // Keep display-only metadata out of album() when editing or saving.
       const summaries = new Map((data.album_rows || []).map(row => [row.album_id, row]));
       const albums = data.albums.map(input => {
         const row = album(input);
@@ -1017,24 +973,22 @@ export default {
         }
         return row;
       });
-      return { revision: data.revision, albums, albumRows: data.album_rows };
+      return { revision: data.revision, albums };
     },
     async reload() {
       if (this.busy || this.draft || !this.active) return;
-      if (this.dataMode) this.selected = "";
       this.loading = true;
       this.error = this.message = "";
       try {
-        check(!this.dataMode || this._requestedId, "缺少图集编号，请返回表格重新选择。");
         const result = await this.request("list", {});
         if (!this._context) return;
         this.applyLibraryChange(result);
         if (this.active && this._requestedId) {
           const id = this._requestedId;
           if (this.albums.some(item => item.id === id)) {
-            if (!this.dataMode) this._requestedId = "";
+            this._requestedId = "";
             this.openSaved(id);
-          } else this.error = this.dataMode ? "未找到这部图集，请返回表格刷新本地列表。" : "未找到这部图集，请返回作品库刷新本地列表。";
+          } else this.error = "未找到这部图集，请返回作品库刷新本地列表。";
         }
       } catch (error) {
         this.revision = "";
@@ -1141,27 +1095,15 @@ export default {
         this.message = "已保存《" + displayTitle(saved) + "》";
         this.saving = false;
         this.closeEditor();
-        try {
-          if (this.dataMode) this.$emit("album-library-change", result);
-          await this._context.onAlbumsChanged?.(result.albumRows);
-        } catch (error) {
-          this.error = "图集已保存，表格刷新失败，请刷新本地列表。" + error.message;
-        }
       } catch (error) {
         this.editError = error.message;
       } finally { this.saving = false; }
     },
   },
   template: `
-    <section :id="dataMode ? 'album-collection-view' : 'image-manager-view'" class="catalog-library-view im-view"
-      :class="{ 'im-data': dataMode }" :hidden="!active"
-      @keydown.esc="!reader && !prompt && !draft && (inDetail || dataMode) && back()">
-      <input v-if="!dataMode" type="file" ref="file" hidden accept=".json,application/json" @change="loadFile($event.target)">
-      <div v-if="dataMode && !inDetail" class="library-detail-toolbar">
-        <button type="button" class="library-button" @click="back">← 返回表格</button>
-        <span v-if="loading" class="library-meta" role="status">正在读取图集…</span>
-        <button v-else-if="error" type="button" class="library-button" @click="reload">重新读取</button>
-      </div>
+    <section id="image-manager-view" class="catalog-library-view im-view" :hidden="!active"
+      @keydown.esc="!reader && !prompt && !draft && inDetail && back()">
+      <input type="file" ref="file" hidden accept=".json,application/json" @change="loadFile($event.target)">
       <p v-if="error" class="library-error" role="alert">{{ error }}</p>
       <p v-if="message" class="library-meta" role="status">{{ message }}</p>
       <div v-if="batch" class="im-batch im-line" role="status">
@@ -1173,11 +1115,12 @@ export default {
         <summary>查看封面处理失败记录 · {{ coverFailures.length }}</summary>
         <p v-for="(failure, i) in coverFailures" :key="i">{{ failure }}</p>
       </details>
-      <section v-if="!dataMode" v-show="!inDetail" class="library-browse" :data-view-mode="displayMode">
+      <section v-show="!inDetail" class="library-browse">
         <header class="library-header">
           <h1>我的作品库</h1>
           <div class="library-actions">
             <button v-if="fromWorks" type="button" class="library-button" @click="back">← 返回作品库</button>
+            <button v-if="!preview" type="button" class="library-button" :disabled="busy" @click="openDownload()">yande.re 下载</button>
             <button v-if="!preview && missingCovers.length" class="library-button" type="button" :disabled="busy || !revision"
               title="从当前筛选结果的本地版本中选择图片，保留已有封面" @click="askCover('batch')">补齐封面 · {{ missingCovers.length }}</button>
             <button type="button" class="library-button" @click="$refs.file.click()" :disabled="busy || !revision"
@@ -1224,18 +1167,17 @@ export default {
                 </select>
               </label>
               <div class="library-view-modes" role="group" aria-label="展示方式">
-                <button type="button" class="library-button" :aria-pressed="displayMode === 'cards'" @click="display('mode', 'cards')">卡片</button>
-                <button type="button" class="library-button" :aria-pressed="displayMode === 'list'" @click="display('mode', 'list')">列表</button>
-                <button v-if="!preview" type="button" class="library-button" :aria-pressed="displayMode === 'table'" @click="display('mode', 'table')">表格</button>
+                <button type="button" class="library-button" :aria-pressed="mode === 'cards'" @click="display('mode', 'cards')">卡片</button>
+                <button type="button" class="library-button" :aria-pressed="mode === 'list'" @click="display('mode', 'list')">列表</button>
+
               </div>
-              <div v-if="displayMode === 'cards'" class="library-card-sizes" role="group" aria-label="卡片大小">
+              <div v-if="mode === 'cards'" class="library-card-sizes" role="group" aria-label="卡片大小">
                 <button v-for="(label, key) in sizes" :key="key" type="button" class="library-button"
                   :aria-label="key === 'auto' ? '自动适配卡片大小' : label + '号卡片'"
                   :aria-pressed="cardSize === key" @click="display('cardSize', key)">{{ label }}</button>
               </div>
             </div>
-            <div ref="sheet" class="library-table-host" :hidden="!tableScope" :aria-busy="loading" :inert="loading"></div>
-            <div v-if="!tableScope" ref="results" class="library-results" :aria-busy="loading">
+            <div ref="results" class="library-results" :aria-busy="loading">
               <div v-if="!visible.length || !revision && !preview" class="library-empty">
                 <template v-if="loading">正在读取本地图集…</template>
                 <template v-else-if="!revision">尚未读取图集，请刷新重试。</template>
@@ -1253,7 +1195,7 @@ export default {
                   </div>
                 </template>
               </div>
-              <div v-else class="library-grid" :class="{ 'is-list': displayMode === 'list' }" :data-card-size="cardSize">
+              <div v-else class="library-grid" :class="{ 'is-list': mode === 'list' }" :data-card-size="cardSize">
                 <article v-for="row in visible" :key="row.key" class="library-card">
                   <button type="button" class="library-card-cover-link" data-ui-custom :aria-label="'查看' + (displayTitle(row.album) || '未命名图集') + ' ' + (row.album.postRange || '')"
                     @click="openDetail(row.key, $event.currentTarget)">
@@ -1279,7 +1221,7 @@ export default {
                 </article>
               </div>
             </div>
-            <nav v-if="!tableScope && filtered.length" class="library-pagination" aria-label="图集分页">
+            <nav v-if="filtered.length" class="library-pagination" aria-label="图集分页">
               <button type="button" class="library-button" :disabled="page === 1" @click="turnPage(page - 1)">‹ 上一页</button>
               <template v-for="(number, i) in pageNumbers" :key="number">
                 <span v-if="i && number > pageNumbers[i - 1] + 1" class="library-page-gap">…</span>
@@ -1290,7 +1232,7 @@ export default {
             </nav>
           </div>
           <aside class="library-browse-sidebar" aria-label="筛选图集">
-            <div class="library-sidebar-content" :id="prefix + 'sidebar'" :hidden="collapsed" @change="choosePage(1)">
+            <div class="library-sidebar-content" id="im-sidebar" :hidden="collapsed" @change="choosePage(1)">
               <header class="library-sidebar-header">
                 <h2 class="library-section-title">筛选图集</h2>
                 <button type="button" class="library-button library-text-button" :disabled="!filters.length && !searchDraft" @click="reset">清除筛选</button>
@@ -1341,7 +1283,7 @@ export default {
               <div v-if="!preview" class="library-meta">已收集 {{ collected }} 部 · 待收集 {{ albums.length - collected }} 部<br>共 {{ variantCount }} 个版本</div>
             </div>
             <div class="library-sidebar-rail">
-              <button type="button" class="library-button library-sidebar-toggle" :aria-controls="prefix + 'sidebar'"
+              <button type="button" class="library-button library-sidebar-toggle" aria-controls="im-sidebar"
                 :aria-label="collapsed ? '展开筛选栏' : '收起筛选栏'" :aria-expanded="!collapsed" :data-filter-active="!!filters.length"
                 @click="display('collapsed', !collapsed)">
                 <span class="library-sidebar-toggle-icon" aria-hidden="true">{{ narrow ? (collapsed ? '▾' : '▴') : (collapsed ? '‹' : '›') }}</span>
@@ -1354,7 +1296,7 @@ export default {
       </section>
       <article v-if="inDetail" ref="detail" class="library-detail" :key="current.key">
         <div class="library-detail-toolbar">
-          <button type="button" class="library-button" @click="back">{{ preview ? '← 返回盘点预览' : dataMode || displayMode === 'table' && !fromWorks ? '← 返回表格' : '← 返回作品库' }}</button>
+          <button type="button" class="library-button" @click="back">{{ preview ? '← 返回盘点预览' : '← 返回作品库' }}</button>
         </div>
         <header class="library-detail-hero">
           <div>
@@ -1364,6 +1306,10 @@ export default {
           <div class="library-detail-actions">
             <button v-if="siteRecords.length" class="library-button" type="button" :disabled="busy"
               @click="openSite(siteRecords[0])">站点收集</button>
+            <button v-if="siteRecords.length === 1 && detail.sources.includes(siteRecords[0]) && detail.variants.length <= 1"
+              class="library-button" type="button" :disabled="busy" @click="openDownload(siteRecords[0])">
+              下载 {{ siteRecords[0].kind === 'pool' ? 'Pool' : '散图 Post' }} #{{ siteRecords[0].externalId }}
+            </button>
             <button v-if="!preview && detail.variants.length" type="button" class="library-button is-primary"
               @click="read(0)" :disabled="busy || !revision">开始阅读</button>
             <button v-if="!preview" type="button" class="library-button" @click="edit(detail)" :disabled="busy || !revision">编辑图集</button>
@@ -1392,8 +1338,8 @@ export default {
           </aside>
           <div class="library-detail-content">
             <nav class="library-detail-tabs" ref="tablist" role="tablist" aria-label="图集详情分区" @keydown="changePanel">
-              <button type="button" v-for="(label, key) in panels" :key="key" :id="prefix + 'tab-' + key" class="library-button"
-                role="tab" :aria-selected="panel === key" :tabindex="panel === key ? 0 : -1" :aria-controls="prefix + 'detail-panel'"
+              <button type="button" v-for="(label, key) in panels" :key="key" :id="'im-tab-' + key" class="library-button"
+                role="tab" :aria-selected="panel === key" :tabindex="panel === key ? 0 : -1" aria-controls="im-detail-panel"
                 @click="panel = key">{{ label }}</button>
             </nav>
             <section v-if="preview" class="im-review">
@@ -1420,7 +1366,7 @@ export default {
                 </div>
               </details>
             </section>
-            <section class="library-detail-panel" :id="prefix + 'detail-panel'" role="tabpanel" tabindex="0" :aria-labelledby="prefix + 'tab-' + panel">
+            <section class="library-detail-panel" id="im-detail-panel" role="tabpanel" tabindex="0" :aria-labelledby="'im-tab-' + panel">
               <template v-if="panel === 'overview'">
                 <h2 class="library-section-title">图集资料</h2>
                 <dl class="library-facts">
@@ -1514,7 +1460,9 @@ export default {
                   <h3>{{ sourceName(item) }}</h3>
                   <p class="library-meta">{{ sourceVersions(detail, item).join(' / ') || '仅关联图集，未指定版本' }}</p>
                   <button v-if="siteRecords.includes(item)" type="button" :disabled="busy"
-                    @click="openSite(item)">查看站点收集</button>
+                    @click="openSite(item)">{{ detail.variants.length > 1 ? '选择版本补收' : '查看站点收集' }}</button>
+                  <button v-if="siteRecords.includes(item) && detail.variants.length <= 1" type="button"
+                    :disabled="busy" @click="openDownload(item)">{{ item.kind === 'pool' ? '下载此 Pool' : '下载为散图' }}</button>
                   <a class="library-source-link" v-if="safeLink(item.url)" :href="safeLink(item.url)" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
                   <span v-else>{{ item.url }}</span>
                 </section>
@@ -1526,10 +1474,10 @@ export default {
       </article>
       <AlbumReader v-if="reader" :language="language" :record="reader.record" :start="reader.start" :request-pages="requestPages"
         :busy="busy" :notice="readerNotice" @exit="closeReading" @cover="askCover('page', $event)" />
-      <dialog class="im-editor im-confirm" ref="confirmCover" :aria-labelledby="prefix + 'confirm-title'" @cancel.prevent="dismissCover">
+      <dialog class="im-editor im-confirm" ref="confirmCover" aria-labelledby="im-confirm-title" @cancel.prevent="dismissCover">
         <template v-if="prompt">
           <header>
-            <h2 :id="prefix + 'confirm-title'">{{ prompt.batch ? '补齐图集封面' : '替换当前封面？' }}</h2>
+            <h2 id="im-confirm-title">{{ prompt.batch ? '补齐图集封面' : '替换当前封面？' }}</h2>
           </header>
           <p v-if="prompt.batch">将从当前筛选结果中为 {{ prompt.rows.length }} 部图集自动选取封面。已有封面和本地原图全部保留。</p>
           <p v-else>将{{ prompt.page ? '使用当前页' : '从本地版本自动选取图片' }}替换《{{ displayTitle(prompt.rows[0]) }}》的已有封面。原图保持不变。</p>
@@ -1539,10 +1487,10 @@ export default {
           </footer>
         </template>
       </dialog>
-      <dialog ref="editor" class="im-editor" :aria-labelledby="prefix + 'edit-title'" @cancel.prevent="closeEditor">
+      <dialog ref="editor" class="im-editor" aria-labelledby="im-edit-title" @cancel.prevent="closeEditor">
         <form v-if="draft" @submit.prevent="save" @keydown.enter="preventImplicitSave">
           <header class="im-line">
-            <h2 :id="prefix + 'edit-title'">{{ draft.id ? (review ? '补充已有图集' : '编辑图集') : '新增图集' }}</h2>
+            <h2 id="im-edit-title">{{ draft.id ? (review ? '补充已有图集' : '编辑图集') : '新增图集' }}</h2>
             <span class="im-label">{{ draft.variants.length ? '已收集' : '待收集' }}</span>
           </header>
           <div class="im-scroll">

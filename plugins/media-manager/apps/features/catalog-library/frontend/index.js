@@ -155,14 +155,14 @@
   }
 
   function viewMode(value) {
-    return value === "list" || value === "table" ? value : "cards";
+    return value === "list" ? "list" : "cards";
   }
 
   function createController(options) {
     options = options || {};
     var state = { active: false, disposed: false, loaded: false, loading: false, error: "", busy: false, resourceOpening: false, playbackSelecting: false, searchDraft: "",
       filters: { query: "", domain: "", year: "", classification_id: "", country: "", release_type: "", press_group: "", press_format: "", page: 1, page_size: 24, sort: "name" },
-      mode: viewMode(options.mode), items: [], tableRows: null, total: 0, facets: {}, classifications: [], classificationRevision: "", detail: null, detailLoading: false,
+      mode: viewMode(options.mode), items: [], total: 0, facets: {}, classifications: [], classificationRevision: "", detail: null, detailLoading: false,
       detailError: "", detailSelector: null, detailTab: "overview", identityPreview: null,
       provider: providerState(), people: peopleState(), peopleRetrying: false, retryingSnapshotId: "", playbackNumberingDrafts: {} };
     var browseSerial = 0, detailSerial = 0, providerSerial = 0, peopleSerial = 0, lifecycle = 0;
@@ -191,34 +191,19 @@
       if (!data || data.ok === false || response && response.res && !response.res.ok) throw new Error(data && (data.error || data.message) || "作品库请求失败");
       return data;
     }
-    async function writeWork(route, payload) {
-      var result = await request(route, payload);
-      // A commit can outlive the initiating tab. Invalidate the shared sheet
-      // even if it is too late to refresh the detail that submitted the write.
-      if (!state.disposed && options.onSaved) options.onSaved();
-      return result;
-    }
     async function browse() {
       if (state.disposed || !state.active) return;
       var serial = ++browseSerial, epoch = lifecycle;
       state.loading = true; state.error = ""; changed("loading");
       try {
-        var payload = copy(state.filters);
-        if (state.mode === "table") payload.table = true;
-        var data = await request("browse", payload);
+        var data = await request("browse", state.filters);
         if (serial !== browseSerial || epoch !== lifecycle || state.disposed) return;
-        // The page of cards is never a substitute for the full, ordered set
-        // of matching rows. Never expose an unfiltered table on API failure.
-        if (state.mode === "table" && (!Array.isArray(data.table_rows) || data.table_rows.length !== Number(data.total))) {
-          throw new Error("作品表格的筛选结果不完整，请刷新本地列表。");
-        }
-        state.tableRows = state.mode === "table" ? data.table_rows : null;
         state.items = array(data.items); state.total = Number(data.total) || 0; state.facets = data.facets || {};
         state.albumError = text(data.album_error);
         state.filters.page = Math.max(1, Number(data.page) || state.filters.page); state.loaded = true;
         state.identityMissing = Number(data.legacy_count) || 0; state.classificationRevision = data.classification_revision || "";
         state.classifications = array(state.facets.classifications);
-      } catch (error) { if (serial === browseSerial && epoch === lifecycle) { state.tableRows = null; state.error = errorText(error); notice(state.error, true); } }
+      } catch (error) { if (serial === browseSerial && epoch === lifecycle) { state.error = errorText(error); notice(state.error, true); } }
       finally { if (serial === browseSerial && epoch === lifecycle) { state.loading = false; changed("browse"); } }
     }
     function setFilters(values) {
@@ -334,7 +319,7 @@
           try {
             var selection = { ref: currentRef(), resource_index: index };
             if (mode !== undefined) selection.numbering_mode = mode;
-            var result = await writeWork("playback/select", selection);
+            var result = await request("playback/select", selection);
             if (epoch !== lifecycle || state.detail !== detail) return;
             delete state.playbackNumberingDrafts[index];
             notice(result.message || "已设置当前播放资源。");
@@ -375,7 +360,7 @@
         var blocked = array(preview.issues).filter(function (issue) { return issue.blocking !== false; });
         if (blocked.length) throw new Error(blocked.map(function (issue) { return issue.message || issue.reason; }).join("；"));
         if (epoch !== lifecycle || state.disposed) throw new Error("页面已变化，请重新打开编辑窗口。");
-        var result = await writeWork("edits/apply", { edits: preview.edits || edits });
+        var result = await request("edits/apply", { edits: preview.edits || edits });
         if (epoch === lifecycle) {
           notice("作品已保存。"); await refreshAfterWrite(result, epoch, false);
         }
@@ -395,7 +380,7 @@
       return mutation(async function (epoch) {
         var issues = array(preview.issues).filter(function (issue) { return issue.blocking !== false; });
         if (issues.length) throw new Error(issues.map(function (issue) { return issue.message; }).join("；"));
-        var result = await writeWork("edits/apply", { edits: preview.edits });
+        var result = await request("edits/apply", { edits: preview.edits });
         if (epoch === lifecycle) { state.identityPreview = null; notice("本地标识已初始化。"); await refreshAfterWrite(result, epoch, false); }
         return result;
       });
@@ -562,7 +547,7 @@
       if (role) payload.role = binding.provider === "douban" ? "supplement" : role;
       resetProvider();
       return mutation(async function (epoch) {
-        var result = await writeWork("provider/binding-update", payload);
+        var result = await request("provider/binding-update", payload);
         if (epoch === lifecycle) { notice(action === "remove" ? "来源关联已移除，已有作品资料保留。" : "来源设置已保存。"); await refreshAfterWrite(result, epoch, false); }
         return result;
       });
@@ -663,7 +648,7 @@
           if (Object.keys(choices).length) applyBody.field_choices = choices;
         }
         else if (preview.provider && preview.provider !== "bangumi") applyBody.provider = preview.provider;
-        var result = await writeWork(combined ? "provider/sync-apply" : "provider/apply", applyBody);
+        var result = await request(combined ? "provider/sync-apply" : "provider/apply", applyBody);
         if (epoch === lifecycle) {
           var addedAliases = array(result.automatic_aliases_added).filter(function (alias) { return typeof alias === "string" && alias.trim(); });
           var message = fields.length ? "所选来源字段已写入本地作品。" : addedAliases.length ? "来源关联已保存。" : "来源关联已保存，未修改作品字段。";
@@ -763,7 +748,7 @@
         if (preview.provider) payload.provider = preview.provider;
         if (preview.binding_id) payload.binding_id = preview.binding_id;
         if (Object.keys(peopleSelections).length) payload.people_selections = peopleSelections;
-        var result = await writeWork("people/apply", payload);
+        var result = await request("people/apply", payload);
         if (epoch === lifecycle) {
           notice((result.people_updated === false ? "人物检查完成，现有资料已保留。" : "人物资料与作品关联已保存。") +
             (array(result.warnings).length ? "部分资料未完整获取，详情见处理记录。" : ""));
@@ -778,7 +763,7 @@
         var issues = array(preview.issues).filter(function (issue) { return issue.blocking !== false; });
         if (issues.length) throw new Error(issues.map(function (issue) { return issue.message; }).join("；"));
         if (epoch !== lifecycle) throw new Error("页面已变化，请重新打开分类页。");
-        var result = await writeWork("edits/apply", { edits: preview.edits });
+        var result = await request("edits/apply", { edits: preview.edits });
         if (epoch === lifecycle) { notice("分类已保存。"); await refreshAfterWrite(result, epoch, false); }
         return result;
       });
@@ -788,7 +773,7 @@
         if (!text(name).trim()) throw new Error("请输入系列名称。");
         var payload = { revision: state.classificationRevision, type: "series", name: text(name).trim() };
         if (id) payload.id = id;
-        var result = await writeWork("classifications", payload);
+        var result = await request("classifications", payload);
         if (epoch === lifecycle) { notice(id ? "系列名称已保存。" : "系列已创建，可在下方关联当前作品。"); await browse(); }
         return result;
       });
@@ -809,7 +794,6 @@
     function deactivate() {
       cancelPeopleRetry(false); cancelRatingBrowser();
       state.active = false; lifecycle += 1; browseSerial += 1; detailSerial += 1; providerSerial += 1; peopleSerial += 1;
-      state.tableRows = null;
       if (state.playbackSelecting) { state.detailSelector = null; state.detail = null; state.detailError = ""; state.items = []; state.loaded = false; }
       state.loading = false; state.detailLoading = false; state.provider.loading = false; state.provider.preview = null; state.provider.selected = []; state.identityPreview = null;
       state.people = peopleState();
@@ -820,14 +804,14 @@
       previewRoles: function () { return request("characters/materialize/preview", { ref: currentRef() }); },
       applyRoles: function (preview, ids) {
         return mutation(async function (epoch) {
-          var result = await writeWork("characters/materialize/apply", { ref: preview.ref, preview_token: preview.preview_token, character_ids: ids });
+          var result = await request("characters/materialize/apply", { ref: preview.ref, preview_token: preview.preview_token, character_ids: ids });
           if (epoch === lifecycle) { notice("所选角色档案已保存；相似角色仅提示候选，不自动合并。"); await refreshAfterWrite(result, epoch, false); }
           return result;
         });
       },
       applyClear: function (preview, groups) {
         return mutation(async function (epoch) {
-          var result = await writeWork("work-details/clear-apply", { ref: preview.ref, preview_token: preview.preview_token, groups: groups });
+          var result = await request("work-details/clear-apply", { ref: preview.ref, preview_token: preview.preview_token, groups: groups });
           if (epoch === lifecycle) { notice("所选作品资料已清空；公共人物库和媒体文件未修改。"); await refreshAfterWrite(result, epoch, false); }
           return result;
         });
@@ -852,10 +836,7 @@
       setMode: function (mode) {
         var next = viewMode(mode);
         if (state.disposed || next === state.mode) return;
-        var wasTable = state.mode === "table";
         state.mode = next;
-        state.tableRows = null;
-        if (state.active && (next === "table" || (wasTable && state.error))) return browse();
         changed("mode");
       },
       setDetailTab: function (tab) { if (!state.playbackSelecting) { if (state.detailTab !== tab) { cancelPeopleRetry(false); cancelRatingBrowser(); } state.detailTab = tab; changed("detail-tab"); } },
@@ -1162,59 +1143,19 @@
     ui.resetFilters.disabled = !hasBrowseFilters(state);
     syncSidebar();
   }
-  function invalidateTable() {
-    if (context.collectionTable) context.collectionTable.invalidate();
-  }
-  function hideTable() {
-    if (!ui.tableRows) return;
-    context.collectionTable.hide(ui.tableHost);
-    ui.tableRows = null;
-    ui.tableHost.hidden = true;
-  }
-  function renderTable(state) {
-    disposeCardLayout();
-    ui.cardGrid = null;
-    ui.cardButtons = Object.create(null);
-    clear(ui.results);
-    if (!state.active || state.detailSelector) return hideTable();
-    if (state.error || !context.collectionTable) {
-      hideTable();
-      ui.results.appendChild(el("p", "library-error", state.error || "表格组件未加载，请重新打开作品管理器。"));
-      if (state.error) ui.results.appendChild(button("重试", controller.browse, state.loading));
-      return;
-    }
-    // Keep the mounted sheet and its drafts while a replacement filter is
-    // pending. Old rows must not accept edits under the new search criteria.
-    ui.tableHost.inert = state.loading;
-    ui.tableHost.setAttribute("aria-busy", String(state.loading));
-    if (state.loading || !state.tableRows) {
-      if (!ui.tableRows) ui.results.appendChild(el("p", "library-empty", "正在读取作品表格…"));
-      return;
-    }
-    if (state.tableRows === ui.tableRows) return;
-    ui.tableRows = state.tableRows;
-    ui.tableHost.hidden = false;
-    context.collectionTable.show(ui.tableHost, { kind: "works", items: state.tableRows, sort: state.filters.sort, onSaved: controller.browse });
-  }
   function renderBrowse(state) {
-    var table = state.mode === "table";
-    ui.browse.setAttribute("data-view-mode", state.mode);
-    ui.count.textContent = state.loading && (!state.loaded || table) ? "加载中…" : state.total + " 部作品";
+    ui.count.textContent = state.loading && !state.loaded ? "加载中…" : state.total + " 部作品";
     ui.results.setAttribute("aria-busy", state.loading ? "true" : "false");
     // The input is a draft, while filters.query is the last submitted query.
     // Async loading/detail updates must not discard text being typed meanwhile.
     if (ui.search.value !== state.searchDraft) ui.search.value = state.searchDraft;
     ui.sort.value = state.filters.sort;
     ui.refresh.disabled = state.loading || state.busy; ui.add.disabled = state.busy;
-    ui.add.hidden = table;
     ui.initialize.disabled = state.busy; ui.maintenance.hidden = !state.identityMissing;
     ui.cards.setAttribute("aria-pressed", state.mode === "cards" ? "true" : "false"); ui.list.setAttribute("aria-pressed", state.mode === "list" ? "true" : "false");
-    ui.table.setAttribute("aria-pressed", String(table));
     ui.cardSizes.hidden = state.mode !== "cards";
-    ui.pagination.hidden = table;
     refreshFacets(state); clear(ui.pagination); clear(ui.identity);
-    if (table) renderTable(state);
-    else { hideTable(); renderCards(state); }
+    renderCards(state);
     if (state.identityPreview) {
       var preview = state.identityPreview, count = preview.count == null ? array(preview.edits).length : preview.count;
       array(preview.issues).forEach(function (issue) { ui.identity.appendChild(el("p", "library-error", issue.message || issue.reason)); });
@@ -1347,7 +1288,6 @@
         setStatus: context.setStatus,
         onChooseResource: function () { if (controller === owner && ui.chapterPlayer === player) owner.setDetailTab("resources"); },
         onSaved: function (result) {
-          invalidateTable();
           if (controller === owner && ui.chapterPlayer === player) return owner.acceptPlaybackSave(detail, result);
         } });
       ui.chapterPlayer = player;
@@ -1655,7 +1595,7 @@
     var selectionStart = (reason === "provider-range" || reason === "provider-query") && focusedElement ? focusedElement.selectionStart : null;
     var selectionEnd = (reason === "provider-range" || reason === "provider-query") && focusedElement ? focusedElement.selectionEnd : null;
     ui.browse.hidden = !!state.detailSelector; ui.detail.hidden = !state.detailSelector;
-    if (state.detailSelector) { disposeCardLayout(); hideTable(); }
+    if (state.detailSelector) disposeCardLayout();
     ui.detail.setAttribute("aria-busy", state.detailLoading || state.provider.loading || state.people.loading || state.busy ? "true" : "false");
     // Provider typing and detail updates never replace browse controls/cards.
     if (!state.detailSelector || reason === "browse") renderBrowse(state);
@@ -1762,7 +1702,7 @@
     view.classList.add("catalog-library-view"); clear(view);
     controller = createController({ request: function (url, options) { return (context.fetchJson || global.NimdaCommon.fetchJson)(url, options); },
       setStatus: function (value, error) { if (context.setStatus) context.setStatus(value, error); }, onChange: render,
-      onSaved: invalidateTable, mode: global.NimdaCommon.readPreference ? global.NimdaCommon.readPreference(VIEW_PREFERENCE) : "cards" });
+      mode: global.NimdaCommon.readPreference ? global.NimdaCommon.readPreference(VIEW_PREFERENCE) : "cards" });
     ui.cardSize = global.NimdaLibraryCardLayout.normalizeSize(global.NimdaCommon.readPreference && global.NimdaCommon.readPreference("nimda.catalog-library.card-size"));
     ui.browse = el("section", "library-browse"); ui.detail = el("section", "library-detail"); ui.detail.hidden = true;
     var header = el("header", "library-header"), title = el("div"); ui.count = el("span", "library-total", "本地作品");
@@ -1770,21 +1710,27 @@
     var actions = el("div", "library-actions");
     ui.maintenance = el("details", "library-maintenance"); ui.maintenance.hidden = true; ui.maintenance.appendChild(el("summary", "", "维护"));
     ui.initialize = button("初始化本地标识…", function () { return controller.previewIdentities(); }); ui.maintenance.appendChild(ui.initialize);
-    ui.refresh = button("刷新本地列表", function () { invalidateTable(); return controller.browse(); }); ui.add = button("＋ 新增作品", function () { openEditor(null); }, false, "is-primary");
+    ui.refresh = button("刷新本地列表", controller.browse); ui.add = button("＋ 新增作品", function () { openEditor(null); }, false, "is-primary");
     ui.displaySettings = button("显示设置", function () {
       if (global.NimdaLibraryDisplaySettings) global.NimdaLibraryDisplaySettings.open({
         load: controller.readDisplaySettings, save: controller.saveDisplaySettings,
         albumLanguage: context.albumLanguage,
         setAlbumLanguage: context.albumFeature && function (value) {
           if (!context.albumFeature.setLanguage(value)) return false;
-          context.syncAlbumRows?.();
           renderBrowse(controller.state);
           return true;
         },
         setStatus: function (message, error) { if (context.setStatus) context.setStatus(message, error); }
       });
     });
-    append(actions, ui.maintenance, ui.displaySettings, ui.refresh, ui.add); append(header, title, actions); ui.browse.appendChild(header);
+    actions.appendChild(ui.maintenance);
+    if (typeof context.openSiteDownload === "function") {
+      actions.appendChild(button("yande.re 下载", async function () {
+        try { await context.openSiteDownload(); }
+        catch (error) { context.setStatus("打开下载中心失败：" + errorText(error), true); }
+      }));
+    }
+    append(actions, ui.displaySettings, ui.refresh, ui.add); append(header, title, actions); ui.browse.appendChild(header);
     ui.domains = el("nav", "library-domain-nav"); ui.domains.setAttribute("aria-label", "作品品类"); ui.browse.appendChild(ui.domains);
     ui.albumWarning = el("p", "status err"); ui.albumWarning.setAttribute("role", "alert"); ui.albumWarning.hidden = true; ui.browse.appendChild(ui.albumWarning);
     var columns = el("div", "library-browse-layout"), mainColumn = el("div", "library-browse-main"), sidebar = el("aside", "library-browse-sidebar");
@@ -1808,8 +1754,8 @@
         return result;
       });
     }
-    ui.cards = modeButton("卡片", "cards"); ui.list = modeButton("列表", "list"); ui.table = modeButton("表格", "table");
-    append(modes, ui.cards, ui.list, ui.table); layout.appendChild(modes);
+    ui.cards = modeButton("卡片", "cards"); ui.list = modeButton("列表", "list");
+    append(modes, ui.cards, ui.list); layout.appendChild(modes);
     ui.cardSizes = el("div", "library-card-sizes"); ui.cardSizes.setAttribute("role", "group"); ui.cardSizes.setAttribute("aria-label", "卡片大小"); ui.cardSizeButtons = {};
     [["small", "小"], ["medium", "中"], ["large", "大"], ["auto", "自动"]].forEach(function (pair) {
       var sizeButton = button(pair[1], function () {
@@ -1821,8 +1767,7 @@
       ui.cardSizeButtons[pair[0]] = sizeButton; ui.cardSizes.appendChild(sizeButton);
     }); layout.appendChild(ui.cardSizes); mainColumn.appendChild(layout);
     ui.identity = el("section", "library-identity-preview"); ui.results = el("div", "library-results"); ui.pagination = el("nav", "library-pagination"); ui.pagination.setAttribute("aria-label", "作品分页");
-    ui.tableHost = el("div", "library-table-host"); ui.tableHost.hidden = true;
-    append(mainColumn, ui.identity, ui.results, ui.tableHost, ui.pagination); append(view, ui.browse, ui.detail); document.addEventListener("keydown", keydown); render();
+    append(mainColumn, ui.identity, ui.results, ui.pagination); append(view, ui.browse, ui.detail); document.addEventListener("keydown", keydown); render();
   }
   function disposeChapterPlayer() {
     if (ui.chapterPlayer) { ui.chapterPlayer.dispose(); ui.chapterPlayer = null; }
@@ -1847,7 +1792,6 @@
     if (global.NimdaPeoplePanel && global.NimdaPeoplePanel.dispose) global.NimdaPeoplePanel.dispose();
   }
   function deactivateWorks() {
-    hideTable();
     disposeChapterPlayer(); disposePeoplePanel(); disposeCardLayout();
     if (global.NimdaPersonProfile) global.NimdaPersonProfile.close();
     if (ui.clearDialog) ui.clearDialog.closePanel();
@@ -1898,7 +1842,6 @@
     } else if (global.scrollTo) global.scrollTo(0, 0);
   }
   function dispose() {
-    hideTable();
     if (context.albumFeature) context.albumFeature.dispose();
     albumMode = null;
     if (ui.narrowBrowse) ui.narrowBrowse.removeEventListener("change", restoreSidebar);

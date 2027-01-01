@@ -140,7 +140,8 @@ _TOOLS = {
                "query": _text("按标题或编号搜索", 120),
                "state": {**_text("核对状态或筛选条件"), "enum": [
                    "registered", "unknown", "complete", "partial", "missing", "unavailable", "offline",
-                   "conflict", "unregistered", "failed", "legacy_only", "variants", "updated", "unchecked", "pending"]},
+                   "conflict", "unregistered", "failed", "legacy_only", "variants", "updated", "unchecked", "pending",
+                   "undownloaded", "unlinked_pool"]},
                "page": _PAGE, "page_size": {**_PAGE, "maximum": 50}}, []),
         _tool("preview_site_change", "预览站点收集变更", "仅 scan 联网核对 1 个 Pool 或至多 100 个 Post。不下载图片，不保存。decision 最多 100 项，标记或撤销人工核对最多 100 万项。导入只读工作区固定台账。",
               {**_SITE_RANGE,

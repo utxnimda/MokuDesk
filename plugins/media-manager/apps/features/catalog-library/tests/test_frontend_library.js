@@ -476,10 +476,9 @@ test("cover gate rejects remote, data, encoded, traversal and scheme-relative UR
 
 test("page grids and detail panels use one main scroll, with narrow and theme styles", () => {
   assert.match(CSS, /max-height:\s*none;\s*overflow:\s*visible/);
-  // The wide sheet and the floating popover may scroll independently.
-  // Cards, the results column and detail panels still use the page scrollbar.
-  assert.match(CSS, /\.library-table-host \.sheet-wrap\s*\{[^}]*overflow:\s*auto/);
-  assert.doesNotMatch(CSS.replace(/(?:\.library-card-popover|\.library-table-host \.sheet-wrap)\s*\{[^}]*\}/g, ""), /overflow(?:-y)?:\s*(?:auto|scroll)/);
+  // Only the floating card popover may scroll independently.
+  assert.doesNotMatch(CSS, /\.library-table-host/);
+  assert.doesNotMatch(CSS.replace(/\.library-card-popover\s*\{[^}]*\}/g, ""), /overflow(?:-y)?:\s*(?:auto|scroll)/);
   assert.match(CSS, /max-width: 480px/); assert.match(CSS, /var\(--text/); assert.match(CSS, /:focus-visible/);
   assert.doesNotMatch(SOURCE, /innerHTML\s*=/);
 });
@@ -710,122 +709,78 @@ function domFixture(handler) {
   return { ...f, feature, context, document, nodes, findButton, editor: () => editor };
 }
 
-function sheetFixture(handler, mode = "cards") {
-  const preferences = new Map([["nimda.catalog-library.view", mode]]);
-  const shows = [], hides = [], invalidations = [];
-  const f = domFixture((route, body) => handler?.(route, body) || (route === "browse" && body.table ?
-    { ...browse(), table_rows: [{ id: item.id, ref }] } : undefined));
-  f.window.NimdaCommon.readPreference = key => preferences.get(key);
-  f.window.NimdaCommon.writePreference = (key, value) => preferences.set(key, value);
-  f.context.collectionTable = {
-    show(container, scope) { shows.push({ container, scope }); },
-    hide(container) { hides.push(container); },
-    invalidate() { invalidations.push(true); }
-  };
+test("a retired table preference opens cards and switching display keeps filters, sort and input draft", async () => {
+  const key = "nimda.catalog-library.view", preferences = new Map([[key, "table"]]);
+  const f = domFixture();
+  f.window.NimdaCommon.readPreference = k => preferences.get(k);
+  f.window.NimdaCommon.writePreference = (k, value) => preferences.set(k, value);
   f.feature.init(f.context);
-  return { ...f, preferences, shows, hides, invalidations };
-}
-
-test("the library sheet receives all matching work and album references, preserving sort, query and the input draft", async () => {
-  const rows = Array.from({ length: 26 }, (_, index) => ({ id: String(index), ref: { yaml_source_rel: "2026.yaml", index_in_file: index } }));
-  rows.push({ id: "album:1", album_id: "1" });
-  const f = sheetFixture((route, body) => route === "browse" && body.table ? { ...browse(), total: rows.length, table_rows: rows } : undefined);
   assert.equal(f.calls.length, 0);
   await f.feature.activate(f.context);
+  assert.equal(f.findButton("表格"), undefined);
+  assert.equal(f.findButton("卡片").getAttribute("aria-pressed"), "true");
+  assert.equal(preferences.get(key), "table", "restoring an old preference does not rewrite it");
+  assert.ok(f.nodes().some(node => node.className.includes("library-card-link")));
   const input = f.nodes().find(node => node.type === "search");
   input.value = "test"; input.emit("input"); f.nodes().find(node => node.className === "library-filters").emit("submit");
   const sort = f.nodes().find(node => node.tagName === "select" && node.children.some(option => option.value === "date_asc"));
   sort.value = "date_asc"; sort.emit("change"); await flush();
   input.value = "unsubmitted"; input.emit("input");
-  assert.ok(f.calls.every(call => !Object.hasOwn(call.body, "table")));
-  f.findButton("表格").emit("click"); await flush();
-  const { container, scope } = f.shows[0];
-  assert.deepEqual(plain(scope.items), rows);
-  assert.equal(scope.kind, "works"); assert.equal(scope.sort, "date_asc");
-  assert.equal(f.calls.at(-1).body.query, "test");
-  assert.equal(input.value, "unsubmitted"); assert.equal(container.hidden, false);
-  assert.equal(f.findButton("表格").getAttribute("aria-pressed"), "true");
-  assert.equal(f.nodes().find(node => node.className === "library-pagination").hidden, true);
-  assert.equal(f.nodes().some(node => node.className.includes("library-card-link")), false);
-  assert.equal(f.preferences.get("nimda.catalog-library.view"), "table");
-  f.findButton("动画 1").emit("click"); await flush();
-  assert.equal(f.calls.at(-1).body.domain, "animation"); assert.equal(f.calls.at(-1).body.table, true);
-  const beforeSave = f.calls.length;
-  await scope.onSaved();
-  assert.equal(f.calls.length, beforeSave + 1);
-  assert.equal(f.calls.at(-1).body.domain, "animation"); assert.equal(f.invalidations.length, 0);
+  const before = f.calls.length;
   f.findButton("列表").emit("click"); await flush();
-  assert.equal(f.hides.length, 1); assert.equal(f.hides[0], container);
-  assert.equal(container.hidden, true); assert.equal(input.value, "unsubmitted");
+  assert.equal(f.calls.length, before);
+  assert.equal(input.value, "unsubmitted");
   assert.equal(f.nodes().some(node => node.className === "library-grid is-list"), true);
-  assert.equal(f.preferences.get("nimda.catalog-library.view"), "list");
+  assert.equal(preferences.get(key), "list");
+  f.findButton("动画 1").emit("click"); await flush();
+  assert.equal(f.calls.at(-1).body.domain, "animation");
+  assert.equal(f.calls.at(-1).body.query, "test");
+  assert.equal(f.calls.at(-1).body.sort, "date_asc");
+  assert.ok(f.calls.every(call => !Object.hasOwn(call.body, "table")));
   f.feature.dispose();
 });
 
-test("late table responses cannot claim the sheet after navigation or a newer filter", async () => {
-  const delayed = deferred(), retired = deferred();
-  const f = sheetFixture((route, body) => route === "browse" && body.query === "delayed" ? delayed.promise :
-    body.query === "retired" ? retired.promise : undefined, "table");
-  await f.feature.activate(f.context);
-  const search = f.nodes().find(node => node.type === "search");
-  const submit = value => { search.value = value; search.emit("input"); f.nodes().find(node => node.className === "library-filters").emit("submit"); };
-  submit("delayed"); assert.equal(f.shows[0].container.inert, true);
-  submit("current"); await flush(); assert.equal(f.shows[0].container.inert, false);
-  delayed.resolve({ ...browse(), total: 0, table_rows: [] }); await flush();
-  assert.equal(f.shows.length, 2); assert.equal(f.shows.at(-1).scope.items.length, 1);
-  submit("retired"); f.feature.deactivate();
-  retired.resolve({ ...browse(), total: 0, table_rows: [] }); await flush();
-  assert.equal(f.hides.length, 1); assert.equal(f.shows.length, 2);
-  await f.feature.activate(f.context);
-  assert.equal(f.shows.length, 3); assert.equal(f.shows.at(-1).scope.items.length, 0);
-  f.feature.dispose(); assert.equal(f.hides.length, 2);
-});
-
-test("incomplete table responses never fall back to all records or just the first page", async () => {
-  let valid = false;
-  const f = sheetFixture(route => route === "browse" && !valid ? { ...browse(), total: 10, table_rows: [] } : undefined, "table");
-  await f.feature.activate(f.context);
-  assert.equal(f.shows.length, 0); assert.ok(f.notices.at(-1).error);
-  assert.match(f.notices.at(-1).value, /不完整/);
-  valid = true; f.findButton("重试").emit("click"); await flush();
-  assert.equal(f.shows.length, 1); assert.equal(f.shows[0].scope.items.length, 1);
-  f.feature.dispose();
-});
-
-test("opening albums or a linked work releases the shared sheet and returning restores the preferred mode", async () => {
-  const f = sheetFixture(null, "table");
+test("returning from an album or linked work restores the shared cards or list preference", async () => {
+  const f = domFixture();
+  const key = "nimda.catalog-library.view", preferences = new Map([[key, "list"]]);
+  f.window.NimdaCommon.readPreference = k => preferences.get(k);
   let albums, requested = "";
   f.context.albumFeature = { activate(ctx) { albums = ctx; }, deactivate() {}, dispose() {} };
   f.context.takeSiteAlbum = () => requested;
+  f.feature.init(f.context);
   await f.feature.activate(f.context);
+  assert.equal(f.findButton("列表").getAttribute("aria-pressed"), "true");
   f.findButton("Albums").emit("click"); await flush();
-  assert.equal(f.hides.length, 1); assert.equal(albums.collectionTable, f.context.collectionTable);
+  preferences.set(key, "table");
   await albums.selectWorkDomain("animation");
-  assert.equal(f.shows.length, 2); assert.equal(f.calls.at(-1).body.domain, "animation");
+  assert.equal(f.calls.at(-1).body.domain, "animation");
+  assert.equal(f.findButton("卡片").getAttribute("aria-pressed"), "true");
   const tab = f.document.getElementById("tab-catalog-library"); tab.click = () => tab.emit("click");
   await f.window.NimdaCatalogLibrary.openWork(ref);
-  assert.equal(f.hides.length, 2);
+  assert.equal(f.calls.at(-1).route, "detail");
   f.document.listeners.keydown[0]({ key: "Escape", preventDefault() {} });
-  assert.equal(f.shows.length, 3);
+  assert.equal(f.findButton("卡片").getAttribute("aria-pressed"), "true");
   f.feature.deactivate(); requested = "album-id"; await f.feature.activate(f.context);
-  assert.equal(albums.openAlbumId, "album-id"); assert.equal(f.shows.length, 3);
-  f.preferences.set("nimda.catalog-library.view", "list");
+  assert.equal(albums.openAlbumId, "album-id");
+  preferences.set(key, "list");
   await albums.backToWorks();
   assert.equal(f.findButton("列表").getAttribute("aria-pressed"), "true");
-  assert.equal(Object.hasOwn(f.calls.at(-1).body, "table"), false);
+  assert.ok(f.calls.every(call => !Object.hasOwn(call.body, "table")));
   f.feature.dispose();
 });
 
-test("a successful catalog edit invalidates the shared sheet even if the tab closed while saving", async () => {
+test("closing the tab during a catalog commit does not retry the write or open stale details", async () => {
   const pending = deferred(), f = fixture(route => route === "edits/apply" ? pending.promise : undefined);
-  let invalidated = 0;
-  const owner = f.window.NimdaCatalogLibrary.createController({ request: f.request, onSaved() { invalidated++; } });
-  await owner.activate();
-  const saving = owner.saveRecord(record, ref); await flush();
-  assert.equal(invalidated, 0); owner.deactivate();
+  await f.controller.activate();
+  const saving = f.controller.saveRecord(record, ref); await flush();
+  f.controller.deactivate();
   pending.resolve({ ok: true, db_committed: true, records: [{ ref, record }] });
   await saving;
-  assert.equal(invalidated, 1); assert.equal(f.calls.at(-1).route, "edits/apply");
+  assert.equal(f.calls.at(-1).route, "edits/apply");
+  await f.controller.activate();
+  assert.equal(f.calls.at(-1).route, "browse");
+  assert.equal(f.calls.filter(call => call.route === "edits/apply").length, 1);
+  assert.equal(f.controller.state.detail, null);
 });
 
 test("mixed library album cards show credit, year and type without a specification row", async () => {

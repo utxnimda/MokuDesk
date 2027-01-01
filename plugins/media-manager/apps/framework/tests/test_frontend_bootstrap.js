@@ -67,12 +67,8 @@ async function setup(options = {}) {
       } };
       if (url === "/api/collection-detail/resource-libraries/cache")
         return { res: { ok: true }, data: { ok: true, config: {}, libraries: [] } };
-      if (url === "/api/catalog-library/browse" && JSON.parse(init.body).table) {
-        const table_rows = [...(options.groups || []).flatMap(group => group.rows.map(row => ({
-          ref: { yaml_source_rel: row.yaml_source_rel, index_in_file: row.index_in_file }
-        }))), ...albumRows.map(row => ({ album_id: row.album_id }))];
-        return { res: { ok: true }, data: { ok: true, total: table_rows.length, items: [], table_rows } };
-      }
+      if (url === "/api/catalog-library/browse" && options.albumError)
+        return { res: { ok: true }, data: { ok: true, total: 1, items: [{ name: "Video", id: "v1" }], album_error: options.albumError } };
       if (url === "/api/catalog-library/browse" && options.albums)
         return { res: { ok: true }, data: { ok: true, total: options.albums.length,
           items: options.albums.map(a => ({ name: a.title, id: "album:" + a.id, album_id: a.id, domain_label: "图集" })),
@@ -86,9 +82,6 @@ async function setup(options = {}) {
       }
       if (url === "/api/image-manager/list")
         return { res: { ok: true, status: 200 }, data: { ok: true, revision: "v1", albums: options.albums || [], album_rows: albumRows } };
-      if (url === "/api/browse/default") return { res: { ok: true, status: 200 }, data: {
-        ok: true, profile_groups: options.groups || [], album_rows: albumRows, album_error: options.albumError,
-      } };
       throw new Error("Unexpected request: " + url);
     },
   };
@@ -117,7 +110,9 @@ async function setup(options = {}) {
     }
     const moduleSource = fs.readFileSync(actual, "utf8");
     if (withoutVersion === "/features/site-collection/view.js") {
-      vm.runInContext("(() => {" + moduleSource.replace("export default {", "window.SiteCollectionView = {") + "})();", context, { filename: actual });
+      const covers = fs.readFileSync(path.join(path.dirname(actual), "pool-covers.js"), "utf8");
+      const entry = moduleSource.replace(/^import .* from "\.\/pool-covers\.js\?v=\d+";/m, () => covers.replace(/^export /gm, ""));
+      vm.runInContext("(() => {" + entry.replace("export default {", "window.SiteCollectionView = {") + "})();", context, { filename: actual });
       return { default: window.SiteCollectionView };
     }
     if (withoutVersion === "/features/image-manager/view.js") {
@@ -136,7 +131,7 @@ async function setup(options = {}) {
   };
   const filename = path.join(ROOT, "framework/frontend/src/App.js");
   const originalApp = fs.readFileSync(filename, "utf8");
-  const viewImport = originalApp.match(/^import CollectionDetailView, \{ CollectionTableView, createTableDetail \} from "([^"]+)";/m);
+  const viewImport = originalApp.match(/^import CollectionDetailView from "([^"]+)";/m);
   assert.ok(viewImport, "the real App must statically import its feature view");
   const importedView = await window.testImport(viewImport[1]);
   assert.equal(importedView.default, window.ImportedCollectionDetailView);
@@ -158,23 +153,19 @@ async function setup(options = {}) {
     }
   }
   for (const match of window.App.template.matchAll(/\bid="(tab-[^"]+)"/g)) nav.appendChild(elements.get(match[1]));
-  function imageView(dataMode) {
-    const view = { ...images.data(), ...images.methods, $nextTick: tick, $refs: {}, dataMode };
-    for (const [name, get] of Object.entries(images.computed)) Object.defineProperty(view, name, { get });
-    return view;
-  }
-  const imageManager = imageView(false), albumData = imageView(true);
+  const imageManager = { ...images.data(), ...images.methods, $nextTick: tick, $refs: {} };
+  for (const [name, get] of Object.entries(images.computed)) Object.defineProperty(imageManager, name, { get });
   const libraryContent = new Element();
   elements.get("catalog-library-view").appendChild(libraryContent);
   const siteCollection = { ...sites.data(), ...sites.methods, $nextTick: tick, $refs: {} };
   for (const [name, get] of Object.entries(sites.computed)) Object.defineProperty(siteCollection, name, { get });
   elements.get("enum-editor-panel").hidden = true;
-  const libraryView = elements.get("catalog-library-view");
-  const collectionTable = { $el: elements.get("collection-detail-list-panel") };
-  collectionTable.$el.hidden = true;
   const librarySettings = { $el: elements.get("collection-detail-view") };
-  const app = { ...window.App.data(), $refs: { imageManager, albumData, libraryContent, siteCollection,
-    libraryView, librarySettings, collectionTable } };
+  const app = { ...window.App.data(), $refs: { imageManager, libraryContent, siteCollection, librarySettings } };
+  if (options.otherSite) {
+    app.siteTabs = [...app.siteTabs, { key: "fixture", label: "Fixture", ref: "other" }];
+    app.$refs.other = [{ feature: () => options.otherSite }];
+  }
   await window.App.methods.mountFeatureRuntime.call(app);
   await tick();
   return { app, window, document, elements, nav, imports, requests, notices };
@@ -183,12 +174,14 @@ async function setup(options = {}) {
 test("bootstrap opens the library once and offers site collection even with old settings", async () => {
   const fixture = await setup();
   assert.equal(fixture.app.featureError, "");
-  assert.ok(fixture.app._nimdaRuntime.table);
-  assert.ok(fixture.imports.some((url) => url.includes("table-controller.js?v=214")));
-  assert.ok(fixture.imports.some((url) => /appearance\.js\?v=\d+$/.test(url)));
-  assert.ok(fixture.imports.some((url) => url.includes("feature-host.js?v=198")));
+  assert.ok(fixture.app._nimdaRuntime.library);
+  assert.doesNotMatch(fixture.imports.join("\n"), /table-controller\.js|work-detail-dialog\.js/);
+  const assets = fixture.imports.map(url => url.split("?")[0]);
+  assert.ok(fixture.imports.every(url => /\?v=\d+$/.test(url)), "frontend entry points use versioned assets");
+  assert.ok(assets.includes("./appearance.js"));
+  assert.ok(assets.includes("./feature-host.js"));
   const commonIndex = fixture.imports.findIndex((url) => url.includes("common/runtime.js"));
-  const featureIndex = fixture.imports.indexOf("/features/collection-detail/index.js?v=214");
+  const featureIndex = assets.indexOf("/features/collection-detail/index.js");
   assert.ok(commonIndex >= 0 && commonIndex < featureIndex);
   assert.ok(fixture.imports.some((url) => url.includes("common/operation-result.js")));
   assert.doesNotMatch(fixture.imports.join("\n"), /collection-info|directory-organizer/);
@@ -218,16 +211,25 @@ test("bootstrap opens the library once and offers site collection even with old 
   assert.ok(numberFormatIndex > commonIndex && numberFormatIndex < chapterPlayerIndex);
   assert.equal(typeof fixture.window.NimdaChapterNumbers.label, "function");
   assert.equal(typeof fixture.window.NimdaChapterPlayer.mount, "function");
-  for (const asset of ["/features/catalog-library/chapter-number-format.js?v=164", "/features/catalog-library/chapter-title-format.js?v=171", "/features/catalog-library/chapter-batch-dialog.js?v=168", "/features/catalog-library/chapter-player.js?v=168", "/features/catalog-library/people-panel.js?v=194", "/features/catalog-library/display-settings.js?v=213", "/features/catalog-library/batch-resource-dialog.js?v=168", "/features/catalog-library/index.js?v=214", "/features/people-catalog/profile-images.js?v=195", "/features/people-catalog/profile-dialog.js?v=204", "/features/people-catalog/index.js?v=204", "/features/people-catalog/taxonomy.js?v=180", "/features/catalog-library/people-retry.js?v=190", "/features/catalog-library/people-selection.js?v=199", "./common/press-summary.js?v=213", "./common/operation-result.js?v=188", "./operation-center.js?v=205"]) assert.ok(fixture.imports.includes(asset));
-  assert.ok(fixture.imports.indexOf("/features/people-catalog/profile-images.js?v=195") < fixture.imports.indexOf("/features/people-catalog/profile-dialog.js?v=204"));
+  for (const asset of [
+    "/features/catalog-library/chapter-number-format.js", "/features/catalog-library/chapter-title-format.js",
+    "/features/catalog-library/chapter-batch-dialog.js", "/features/catalog-library/chapter-player.js",
+    "/features/catalog-library/people-panel.js", "/features/catalog-library/display-settings.js",
+    "/features/catalog-library/batch-resource-dialog.js", "/features/catalog-library/index.js",
+    "/features/people-catalog/profile-images.js", "/features/people-catalog/profile-dialog.js",
+    "/features/people-catalog/index.js", "/features/people-catalog/taxonomy.js",
+    "/features/catalog-library/people-retry.js", "/features/catalog-library/people-selection.js",
+    "./common/press-summary.js", "./common/operation-result.js", "./operation-center.js",
+  ]) assert.ok(assets.includes(asset), asset);
+  assert.ok(assets.indexOf("/features/people-catalog/profile-images.js") < assets.indexOf("/features/people-catalog/profile-dialog.js"));
   assert.equal(typeof fixture.window.NimdaPeopleImages.render, "function");
   assert.ok(fixture.imports.every((url) => !url.includes("browser-capture")), "removed source capture must not be loaded");
   assert.equal(fixture.window.NimdaBrowserCapture, undefined);
-  assert.ok(fixture.imports.includes("/features/catalog-library/rating-browser.js?v=188"));
+  assert.ok(assets.includes("/features/catalog-library/rating-browser.js"));
   assert.equal(typeof fixture.window.NimdaRatingBrowser.create, "function");
-  assert.ok(fixture.imports.indexOf("/features/catalog-library/people-retry.js?v=190") < fixture.imports.indexOf("/features/catalog-library/people-selection.js?v=199"));
+  assert.ok(assets.indexOf("/features/catalog-library/people-retry.js") < assets.indexOf("/features/catalog-library/people-selection.js"));
   for (const asset of ["card-layout.js", "card-popover.js"]) {
-    const index = fixture.imports.indexOf("/features/catalog-library/" + asset + "?v=183");
+    const index = assets.indexOf("/features/catalog-library/" + asset);
     assert.ok(index > commonIndex && index < libraryIndex);
   }
   for (const helper of ["chapter-title-format.js", "chapter-batch-dialog.js"]) {
@@ -304,6 +306,82 @@ test("all works opens a typed album detail and returns to the same library witho
   fixture.window.App.beforeUnmount.call(fixture.app);
 });
 
+test("the library download action opens a fresh yande.re Pool draft without submitting it", async () => {
+  const fixture = await setup();
+  const { libraryContent, siteCollection } = fixture.app.$refs;
+  const button = childMatching(libraryContent, node => node.textContent === "yande.re 下载");
+  assert.ok(button);
+  button.click();
+  await tick();
+  assert.equal(fixture.app._nimdaRuntime.host.getActiveId(), "site-collection");
+  assert.equal(siteCollection.active, true);
+  assert.deepEqual({ ...siteCollection.downloadRequest }, { kind: "pool", number: null });
+  assert.deepEqual(fixture.requests, ["/api/config", "/api/catalog-library/browse", "/api/site-collection/inspect"]);
+  fixture.elements.get("tab-catalog-library").click();
+  await tick();
+  fixture.elements.get("tab-site-collection").click();
+  await tick();
+  assert.equal(siteCollection.downloadRequest, null, "normal navigation must not replay a previous download request");
+  assert.equal(fixture.requests.includes("/api/site-collection/download"), false);
+  fixture.window.App.beforeUnmount.call(fixture.app);
+});
+
+test("an album source preselects its exact Pool or Post and returning reloads that album", async () => {
+  const sources = [
+    { platform: "yande.re", kind: "pool", externalId: "42" },
+    { platform: "yande.re", kind: "post", externalId: "1729" },
+  ];
+  const fixture = await setup({ albums: [{ id: "a1", title: "Summer", variants: [], sources }] });
+  const { imageManager, libraryContent, siteCollection } = fixture.app.$refs;
+  childMatching(libraryContent, n => n.className?.includes("library-card-link")).click();
+  await tick();
+  for (const { kind, externalId } of sources) {
+    assert.equal(imageManager.selected, "a1");
+    const record = imageManager.siteRecords.find(item => item.kind === kind);
+    imageManager.openDownload(record);
+    await tick();
+    assert.equal(fixture.app._nimdaRuntime.host.getActiveId(), "site-collection");
+    assert.deepEqual({ ...siteCollection.downloadRequest }, { kind, number: Number(externalId) });
+    assert.equal(fixture.requests.at(-1), "/api/site-collection/inspect");
+    fixture.elements.get("tab-catalog-library").click();
+    await tick();
+    assert.equal(fixture.requests.at(-1), "/api/image-manager/list");
+    assert.equal(imageManager.detail.id, "a1");
+  }
+  assert.equal(fixture.requests.includes("/api/site-collection/download"), false);
+  fixture.window.App.beforeUnmount.call(fixture.app);
+});
+
+test("site tabs activate only their own page and library requests target yande.re after switching", async () => {
+  const events = [];
+  const fixture = await setup({ otherSite: {
+    activate() { events.push("activate"); },
+    deactivate() { events.push("deactivate"); },
+    dispose() { events.push("dispose"); },
+  } });
+  const { siteCollection } = fixture.app.$refs;
+  fixture.elements.get("tab-site-collection").click();
+  await tick();
+  const runtime = fixture.app._nimdaRuntime;
+  assert.equal(siteCollection.active, true);
+  assert.deepEqual(events, []);
+  runtime.switchSite("fixture");
+  runtime.switchSite("fixture");
+  runtime.switchSite("absent");
+  assert.equal(siteCollection.active, false);
+  assert.deepEqual(events, ["activate"]);
+  fixture.elements.get("tab-catalog-library").click();
+  await tick();
+  siteCollection._ctx.openSiteDownload("pool", 11);
+  await tick();
+  assert.equal(fixture.app.activeSite, "yande");
+  assert.equal(siteCollection.active, true);
+  assert.equal(siteCollection.downloadRequest.number, 11);
+  assert.equal(fixture.requests.includes("/api/site-collection/download"), false);
+  fixture.window.App.beforeUnmount.call(fixture.app);
+  assert.deepEqual(events, ["activate", "deactivate", "dispose"]);
+});
+
 test("site collection loads on demand and opens an album through the library without losing site filters", async () => {
   const fixture = await setup({ albums: [{ id: "a1", title: "Summer", variants: [],
     sources: [{ platform: "yande.re", kind: "pool", externalId: "24" }] }] });
@@ -369,7 +447,7 @@ test("feature context exposes the same canonical enum config used by work-data f
   fixture.window.App.beforeUnmount.call(fixture.app);
 });
 
-test("unmounting during module imports never starts the table or API work afterwards", async () => {
+test("unmounting during module imports never starts API work afterwards", async () => {
   const fixture = await setup({ unmountDuringImport: true });
   assert.equal(fixture.app.featureError, "");
   assert.equal(fixture.app._nimdaRuntime, undefined);
@@ -378,7 +456,7 @@ test("unmounting during module imports never starts the table or API work afterw
   assert.equal(fixture.document.listeners.size, 0);
 });
 
-test("unmounting during config prevents activation and removes the table listeners", async () => {
+test("unmounting during config prevents activation and removes settings listeners", async () => {
   const fixture = await setup({ unmountDuringConfig: true, restoreDb: true });
   assert.equal(fixture.app._nimdaRuntime, null);
   assert.deepEqual(fixture.requests, ["/api/config"]);
@@ -398,8 +476,9 @@ test("App composes the feature view without owning its collection configuration 
   const component = fixture.window.App.components.CollectionDetailView;
   assert.equal(component, fixture.window.ImportedCollectionDetailView);
   assert.equal(component.name, "CollectionDetailView");
-  assert.ok(fixture.imports.includes("/features/collection-detail/view.js?v=214"));
-  assert.match(fixture.window.App.template, /<CollectionTableView ref="collectionTable" hidden>\s*<ImageManagerView ref="albumData" data-mode/);
+  assert.ok(fixture.imports.some(url => url.startsWith("/features/collection-detail/view.js?")));
+  assert.doesNotMatch(fixture.window.App.template, /CollectionTableView|data-mode|albumData/);
+  assert.match(fixture.window.App.template, /<ImageManagerView ref="imageManager"/);
   assert.match(fixture.window.App.template, /<CollectionDetailView ref="librarySettings" hidden \/>/);
   assert.doesNotMatch(fixture.window.App.template, /id="(?:config-panel|cfg-fs-root|viewport|collection-detail-view)"|collection-detail-subtabs/);
   assert.deepEqual(Array.from(fixture.window.App.template.matchAll(/\bdata-tab="([^"]+)"/g), (match) => match[1]),
@@ -407,138 +486,54 @@ test("App composes the feature view without owning its collection configuration 
   fixture.window.App.beforeUnmount.call(fixture.app);
 });
 
-async function showTable(fixture) {
-  const tab = childMatching(fixture.app.$refs.libraryContent, n => n.textContent === "表格");
-  assert.ok(tab);
-  tab.click();
-  await tick();
-}
-
-test("only the table loads editable data, even with a previously saved DB preference", async () => {
+test("library management loads only the resource cache, preserving a legacy DB preference", async () => {
   const fixture = await setup({ restoreDb: true });
   const management = fixture.elements.get("tab-collection-detail");
+  const key = "nimda.collectionDetail.lastDbCatalogLoad.v2";
+  const saved = fixture.window.localStorage.getItem(key);
   management.click();
   await tick();
-  assert.ok(fixture.requests.includes("/api/collection-detail/resource-libraries/cache"));
-  assert.equal(fixture.requests.includes("/api/browse/default"), false);
+  assert.deepEqual(fixture.requests, ["/api/config", "/api/catalog-library/browse", "/api/collection-detail/resource-libraries/cache"]);
   assert.equal(fixture.elements.get("btn-enum-editor").disabled, false);
   fixture.elements.get("btn-reload-cfg").click();
   await tick();
   fixture.elements.get("tab-catalog-library").click();
   await tick();
-  await showTable(fixture);
-  assert.equal(fixture.requests.at(-1), "/api/browse/default");
-  management.click();
-  fixture.elements.get("tab-catalog-library").click();
-  await tick();
-  assert.equal(fixture.requests.filter(url => url === "/api/browse/default").length, 1);
+  assert.equal(fixture.requests.filter(url => url === "/api/config").length, 2);
+  assert.equal(fixture.requests.includes("/api/browse/default"), false);
+  assert.equal(fixture.requests.at(-1), "/api/catalog-library/browse");
+  assert.equal(fixture.window.localStorage.getItem(key), saved);
   fixture.window.App.beforeUnmount.call(fixture.app);
   assert.equal(management.listeners.get("click").size, 0);
 });
 
-test("the shared sheet returns to work drafts after an album-only projection without a second DB request", async () => {
-  const fixture = await setup({ restoreDb: true, groups: [
-    { rows: [{ name: "Video", domain: "animation", index_in_file: 0, date: {} }] },
-  ] });
-  const port = fixture.app._nimdaRuntime.collectionTable;
-  const host = fixture.document.createElement("div");
-  const other = fixture.document.createElement("div");
-  const viewport = fixture.elements.get("viewport");
-  const works = {kind: "works", items: [{ ref: { index_in_file: 0 } }]};
-  port.show(host, works);
-  await tick();
-  assert.match(viewport.innerHTML, /Video/);
-  port.hide(host);
-  port.show(other, {kind: "albums", ids: ["b", "a"], rows: [
-    { album_id: "a", name: "Alpha" }, { album_id: "b", name: "Beta" }, { album_id: "c", name: "Excluded" },
-  ]});
-  port.hide(host);
-  assert.equal(fixture.app.$refs.collectionTable.$el.hidden, false);
-  assert.match(viewport.innerHTML, /Beta[\s\S]+Alpha/);
-  assert.doesNotMatch(viewport.innerHTML, /Video|Excluded|data-col-key="date_end"|data-col-key="country"/);
-  port.hide(other);
-  port.show(host, works);
-  assert.match(viewport.innerHTML, /Video/);
-  assert.equal(fixture.requests.filter(url => url === "/api/browse/default").length, 1);
-  fixture.window.App.beforeUnmount.call(fixture.app);
-});
-
-test("the DB sheet displays albums and opens a version in place without losing the other records", async () => {
-  const fixture = await setup({ restoreDb: true, albums: [{ id: "a1", title: "Summer", variants: [], sources: [] }],
-    groups: [{ rows: [{ name: "Video", domain: "animation", country: "japan", index_in_file: 0, date: {} }] }],
-  });
-  const { albumData, imageManager } = fixture.app.$refs;
-  await showTable(fixture);
-  assert.equal(albumData.active, false);
-  const sheet = fixture.elements.get("viewport");
-  assert.equal((sheet.innerHTML.match(/<table /g) || []).length, 1);
-  assert.match(sheet.innerHTML, /data-filter-key="domain" value="image"[^>]*>[\s\S]*图片/);
-  assert.match(sheet.innerHTML, /Video/);
-  assert.match(sheet.innerHTML, /data-action="album-versions"/);
-  assert.match(sheet.innerHTML, /Summer/);
-  const btn = fixture.document.createElement("button");
-  btn.setAttribute("data-action", "album-versions");
-  btn.setAttribute("data-album-id", "a1");
-  btn.closest = selector => selector.includes('data-action="album-versions"') ? btn : null;
-  sheet.appendChild(btn);
-  fixture.app.$refs.collectionTable.$el.emit("click", { target: btn });
-  await tick();
-  assert.equal(imageManager.active, false);
-  assert.equal(albumData.active, true);
-  assert.equal(albumData.prefix, "im-data-");
-  assert.equal(albumData.detail.title, "Summer");
-  assert.equal(albumData.panel, "resources");
-  assert.equal(fixture.elements.get("collection-detail-table-tools").hidden, true);
-  assert.equal(sheet.hidden, true);
-  assert.deepEqual(fixture.requests, ["/api/config", "/api/catalog-library/browse", "/api/catalog-library/browse", "/api/browse/default", "/api/image-manager/list"]);
-  fixture.elements.get("tab-collection-detail").click();
-  assert.equal(albumData.active, false);
-  fixture.elements.get("tab-catalog-library").click();
-  await tick();
-  assert.equal(albumData.active, true);
-  albumData._context.onAlbumsChanged([{ album_id: "a1", name: "New title", variant_count: 1, source_count: 2 }]);
-  await albumData.back();
-  assert.equal(albumData.active, false);
-  assert.equal(sheet.hidden, false);
-  assert.match(sheet.innerHTML, /New title/);
-  assert.match(sheet.innerHTML, /Video/);
-  assert.equal(fixture.requests.filter(url => url === "/api/browse/default").length, 1);
-  assert.equal(fixture.elements.get("collection-detail-table-tools").hidden, false);
-  assert.equal(fixture.elements.get("collection-detail-list-panel").hidden, false);
-  assert.equal(fixture.elements.get("collection-detail-album-detail").hidden, true);
-  fixture.window.App.beforeUnmount.call(fixture.app);
-});
-
-test("no prior video selection is required to see images and add a first video work", async () => {
+test("an album-only library still offers both display modes and the first video work action", async () => {
   const fixture = await setup({ albums: [{ id: "a1", title: "Summer", variants: [], sources: [] }] });
-  await showTable(fixture);
-  assert.match(fixture.elements.get("viewport").innerHTML, /Summer/);
-  assert.equal(fixture.elements.get("btn-sheet-add-row").disabled, false);
-  assert.equal(fixture.elements.get("btn-sheet-save").disabled, true);
-  assert.equal(fixture.app.$refs.albumData.active, false);
+  const content = fixture.app.$refs.libraryContent;
+  const find = label => childMatching(content, node => node.textContent === label);
+  assert.ok(find("Summer"));
+  assert.equal(find("＋ 新增作品").disabled, false);
+  assert.equal(find("表格"), undefined);
+  for (const label of ["列表", "卡片"]) {
+    find(label).click();
+    await tick();
+    assert.equal(find(label).getAttribute("aria-pressed"), "true");
+    assert.ok(find("Summer"));
+  }
+  assert.deepEqual(fixture.requests, ["/api/config", "/api/catalog-library/browse"]);
   fixture.window.App.beforeUnmount.call(fixture.app);
 });
 
-test("failed album reads are visible alongside working video rows", async () => {
-  const fixture = await setup({ restoreDb: true, albumError: "图集读取失败 <test>", groups: [
-    { rows: [{ name: "Video", domain: "animation", index_in_file: 0 }] },
-  ] });
-  await showTable(fixture);
-  const html = fixture.elements.get("viewport").innerHTML;
-  assert.match(html, /图集读取失败 &lt;test&gt;/);
-  assert.match(html, /Video/);
+test("failed album reads are reported as text alongside working video cards", async () => {
+  const fixture = await setup({ albumError: "图集读取失败 <test>" });
+  const content = fixture.app.$refs.libraryContent;
+  const warning = childMatching(content, node => node.getAttribute("role") === "alert" && node.textContent.includes("图集读取失败"));
+  assert.ok(warning);
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /图集读取失败 <test>/);
+  assert.equal(warning.innerHTML, "");
+  assert.ok(childMatching(content, node => node.textContent === "Video"));
   fixture.window.App.beforeUnmount.call(fixture.app);
-});
-
-test("closing the plugin before a DB restore finishes does not update saved preferences", async () => {
-  const fixture = await setup({ restoreDb: true });
-  const key = "nimda.collectionDetail.lastDbCatalogLoad.v2";
-  const saved = fixture.window.localStorage.getItem(key);
-  fixture.app._nimdaRuntime.collectionTable.show(fixture.document.createElement("div"), {kind:"works", items:[]});
-  assert.equal(fixture.requests.at(-1), "/api/browse/default");
-  fixture.window.App.beforeUnmount.call(fixture.app);
-  await tick();
-  assert.equal(fixture.window.localStorage.getItem(key), saved);
 });
 
 test("feature status messages are displayed only through the shared operation center", async () => {
@@ -563,23 +558,16 @@ test("bootstrap errors are centralized with an inline fallback only if the opera
   assert.equal(centerFailure.notices.length, 0);
 });
 
-test("the collection view preserves every toolbar, popup and subpanel node required by the real controller", async () => {
+test("library management contains the settings, resource and index controls without sheet tools", async () => {
   const fixture = await setup();
-  const management = fixture.window.App.components.CollectionDetailView.template;
-  const collectionList = fixture.window.App.components.CollectionTableView.template;
-  const template = management + collectionList;
-  assert.doesNotMatch(management, /收集列表|id="viewport"|id="collection-detail-list-panel"/);
-  assert.doesNotMatch(collectionList, /id="config-panel"|id="btn-enum-editor"/);
+  const template = fixture.window.App.components.CollectionDetailView.template;
+  assert.doesNotMatch(template, /收集列表|id="viewport"|id="collection-detail-list-panel"/);
   const expected = `
     collection-detail-view collection-detail-config-slot config-panel
     cfg-used-path cfg-fs-root cfg-history-root cfg-link-shortcut-root cfg-link-layout cfg-link-name
-    btn-reload-cfg yaml-file file-meta btn-load-default db-catalog-popover db-catalog-total
-    btn-db-catalog-all btn-db-catalog-none db-catalog-load-mode btn-db-catalog-run db-catalog-list
-    btn-sheet-save btn-sheet-add-row btn-enum-editor yaml-pick-panel yaml-pick-count
-    btn-yaml-pick-all btn-yaml-pick-none btn-yaml-pick-load yaml-pick-list
-    enum-editor-panel enum-editor-body btn-enum-save btn-enum-close chk-sheet-edit
-    collection-detail-list-panel collection-detail-table-tools viewport collection-detail-index-panel collection-detail-album-index-slot collection-detail-link-index-slot
-    collection-detail-resource-panel collection-detail-resource-slot collection-detail-album-detail
+    btn-reload-cfg btn-enum-editor enum-editor-panel enum-editor-body btn-enum-save btn-enum-close
+    collection-detail-index-panel collection-detail-album-index-slot collection-detail-link-index-slot
+    collection-detail-resource-panel collection-detail-resource-slot
   `.trim().split(/\s+/).sort();
   const actual = Array.from(template.matchAll(/\bid="([^"]+)"/g), (match) => match[1]).sort();
   assert.deepEqual(actual, expected);
@@ -587,10 +575,9 @@ test("the collection view preserves every toolbar, popup and subpanel node requi
   assert.deepEqual(Array.from(template.matchAll(/\bdata-collection-detail-subtab="([^"]+)"/g), (match) => match[1]),
     ["resource", "index"]);
   assert.doesNotMatch(template, /data-collection-kind|收集类型/);
-  assert.match(collectionList, /id="viewport"[\s\S]*id="collection-detail-album-detail"[\s\S]*<slot \/>/);
   assert.match(template, /<main id="collection-detail-view" class="feature-view" aria-label="库管理">/);
   assert.equal(fixture.app.featureError, "");
   assert.equal(fixture.elements.get("btn-reload-cfg").listeners.get("click").size, 1);
-  assert.equal(fixture.elements.get("yaml-file").listeners.get("change").size, 1);
+  assert.equal(fixture.elements.get("btn-enum-editor").listeners.get("click").size, 1);
   fixture.window.App.beforeUnmount.call(fixture.app);
 });

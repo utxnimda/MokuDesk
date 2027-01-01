@@ -21,8 +21,8 @@ function enumEdits(draft) {
 }
 
 // The session owns persisted options. Keep only an explicit edit draft here:
-// loading the table or switching tabs must never overwrite unsaved enum edits.
-export function createLibrarySettings({ root, library, canSave, onSaved, setStatus, fetchJson, enumFields, esc }) {
+// switching tabs must never overwrite unsaved enum edits.
+export function createLibrarySettings({ root, library, setStatus, fetchJson, enumFields, esc }) {
   const node = id => root.querySelector("#" + id);
   const reload = node("btn-reload-cfg");
   const edit = node("btn-enum-editor");
@@ -114,7 +114,6 @@ export function createLibrarySettings({ root, library, canSave, onSaved, setStat
     catch (error) { return setStatus(error.message, true); }
     if (!edits.length) return setStatus("枚举没有变化。", false);
     if (baseline !== source) return setStatus("枚举配置已变化，请核对草稿后取消编辑并重新打开枚举管理。", true);
-    if (!canSave()) return setStatus("作品表格有未保存的修改或正在写入。请先完成表格编辑，再保存枚举。", true);
     busy = true;
     syncButtons();
     setStatus("保存枚举中…", false);
@@ -131,8 +130,7 @@ export function createLibrarySettings({ root, library, canSave, onSaved, setStat
       // Never re-submit a successful write when only the refresh failed.
       ready = false;
       closeEditor();
-      try { await library.reload(); }
-      finally { if (!disposed) await onSaved(); }
+      await library.reload();
       const count = data.data_writes?.length || 0;
       if (!disposed) setStatus("枚举已保存" + (count ? "，同步更新 " + count + " 个 YAML。" : "。"), false);
     } catch (error) {

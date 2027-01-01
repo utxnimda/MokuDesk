@@ -187,7 +187,7 @@ class WorkspaceMCPTests(unittest.TestCase):
 
     def test_yande_sync_via_active_owner_checks_files_and_registers_once(self):
         import hashlib
-        from image_manager import yande_sync
+        from site_collection import originals as routing
         from media_manager_app.ai_tools import ToolSession
 
         self.hold()
@@ -206,7 +206,7 @@ class WorkspaceMCPTests(unittest.TestCase):
         directory.mkdir()
         originals = {1: b"local fixture", 2: b"missing fixture"}
         (directory / "yande.re 1.jpg").write_bytes(originals[1])
-        with patch.object(yande_sync, "YandeSource", autospec=True) as source:
+        with patch.object(routing, "YandeSource", autospec=True) as source:
             remote = source.return_value
             remote.pool.return_value = {"id": 42, "name": "Fixture", "posts": [
                 {"id": key, "status": "active", "rating": "s", "file_ext": "jpg", "file_size": len(data),
@@ -218,6 +218,7 @@ class WorkspaceMCPTests(unittest.TestCase):
             remote.download.assert_not_called()
             applied = call("apply_yande_sync", plan_id=plan["plan_id"], summary=plan["summary"])
             self.assertEqual(applied["downloaded_ids"], [2])
+            source.assert_called_with(progress=None, original_opener_factory=routing.original_opener)
             self.assertEqual(call("inspect_yande_collection", pool_id=42)["items"][0]["album_id"], applied["album_id"])
             self.assertEqual(call("preview_yande_sync", pool_id=42)["status"], "no_changes")
             remote.download.assert_called_once()

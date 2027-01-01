@@ -107,7 +107,6 @@
 .im-version-sources { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-block: 9px; }
 .im-source-pages { flex-basis: 100%; margin-block: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.im-view.im-data { padding: 0 0 16px; min-width: 0; }
 
 @media (max-width: 510px) {
   .im-grid { grid-template-columns: minmax(0, 1fr); }

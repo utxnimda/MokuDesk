@@ -72,6 +72,69 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(self.preview("mark_checked", number=63, kind="post")["status"], "no_changes")
         self.assertLess(next(ledger.root().glob("*.json")).stat().st_size, 4096)
 
+    def test_pool_download_filters_are_consistent_across_pages_details_and_grid(self):
+        self.album()
+        ledger.legacy_path().write_text("[0042] Old\n", encoding="utf-8")
+        self.apply("import_legacy")
+        self.apply("decision", number=43, decision="collect")
+        self.apply("mark_checked", number=44)
+        outcomes = {
+            41: ["missing"], 45: ["missing", "missing"], 46: ["present", "missing"],
+            47: ["unregistered"], 48: ["offline"], 49: ["conflict"], 50: ["unavailable"],
+            51: ["failed"], 52: ["present"], 53: ["missing"], 54: [],
+        }
+        for number, statuses in outcomes.items():
+            items = [dict(post_id=i, status=s) for i, s in enumerate(statuses, 1)]
+            row = service.yande._summary(number, f"Gallery {number}", items)
+            with patch.object(service.yande, "scan", return_value=[row]):
+                self.apply("scan", number=number)
+        self.apply("decision", number=55, kind="post", decision="collect")
+        stats = self.get()["stats"]
+        self.assertEqual((stats["undownloaded_pools"], stats["unlinked_pools"]), (2, 2))
+        grid = self.get("progress", kind="pool", start_id=41)["items"]
+        for state, expected in (("undownloaded", [45, 53]), ("unlinked_pool", [42, 43])):
+            with self.subTest(state=state):
+                rows = self.get("resources", state=state)["items"]
+                self.assertEqual([r["number"] for r in rows], expected)
+                self.assertTrue(all(r[state] is True for r in rows))
+                self.assertEqual([r["number"] for r in grid if r[state]], expected)
+                self.assertTrue(self.get("detail", number=expected[0])["resource"][state])
+                self.assertFalse(self.get("detail", number=44)["resource"][state])
+                page = self.get("resources", state=state, page_size=1, page=2, order="desc")
+                self.assertEqual((page["total"], page["items"][0]["number"]), (2, expected[0]))
+                with self.assertRaisesRegex(ValueError, "Pool"):
+                    self.get("resources", state=state, kind="post")
+
+    def test_exact_pool_lookup_only_matches_local_rows_and_refreshes_after_registration(self):
+        self.apply("decision", number=41, decision="collect")
+        self.apply("decision", number=43, decision="follow")
+        self.apply("decision", number=42, kind="post", decision="collect")
+        args = dict(view="resources", kind="pool", numbers=[43, 41, 42, 44], page_size=20)
+        with patch.object(service.yande, "scan") as scan:
+            rows = self.get(**args)
+            self.assertEqual([r["number"] for r in rows["items"]], [41, 43])
+            self.assertEqual(rows["stats"]["unlinked_pools"], 2)
+            self.album()
+            after = self.get(**args, order="desc")
+            self.assertEqual([r["number"] for r in after["items"]], [43, 41])
+            self.assertTrue(after["items"][1]["registered"])
+            self.assertFalse(after["items"][1]["unlinked_pool"])
+            self.assertEqual(after["stats"]["unlinked_pools"], 1)
+            self.assertEqual(self.get(**args, state="unlinked_pool")["total"], 1)
+            self.assertEqual(self.get("resources", numbers=list(range(1, 21)))["total"], 0)
+            scan.assert_not_called()
+
+    def test_exact_pool_lookup_rejects_wrong_scopes_and_invalid_numbers(self):
+        for values in (None, "1", [], [0], [-1], ["1"], [True], [1.5], [{}], [1, 1], [2147483648],
+                       list(range(1, 22))):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.get("resources", numbers=values)
+        for view, kind in (("resources", "post"), ("progress", "pool"), ("overview", "pool"),
+                           ("pending", "pool"), ("detail", "pool"), ("history", "pool")):
+            with self.subTest(view=view, kind=kind), self.assertRaisesRegex(ValueError, "numbers"):
+                self.get(view, kind=kind, numbers=[1])
+        self.assertFalse(ledger.root().exists())
+
     def test_import_and_index_derived_from_live_catalog_without_writing_albums(self):
         self.album()
         before = albums.list_albums({})

@@ -9,10 +9,10 @@ import time
 from image_manager import album_layout, auto_covers, service as albums, yande_sync
 from image_manager.yande_catalog import check_directory, loose_title, shared_match
 from image_manager.yande_local import inspect_local
-from image_manager.yande_source import YandeNotFound, YandeSource
+from image_manager.yande_source import YandeNotFound
 from . import index, ledger, service, yande
 from .download_queue import DownloadPaused
-from .originals import original_opener
+from .originals import workspace_source
 
 
 def _stopped(cancelled):
@@ -57,6 +57,8 @@ def _target(kind, number, root, records):
     if kind == "pool":
         owned = [row for row in records if any(s["platform"] == "yande.re" and s["kind"] == "pool"
                  and s["externalId"] == str(number) for s in row["sources"])]
+        if len(owned) > 1:
+            return None, "同一 Pool 关联了多个图集，请先核对归属"
         if owned:
             row, = owned
             if len(row["variants"]) != 1:
@@ -183,7 +185,7 @@ class DownloadProcessor:
         _stopped(cancelled)
         report(message=f"核对 {kind.title()} #{number} 的来源与本地版本")
         if self.source is None:
-            self.source = YandeSource(progress=tick, original_opener=original_opener())
+            self.source = workspace_source(progress=tick)
         else:
             self.source._progress = tick
         selector = dict(pool_id=number) if kind == "pool" else dict(post_ids=[number])

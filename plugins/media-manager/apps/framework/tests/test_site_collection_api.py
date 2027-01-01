@@ -1,4 +1,5 @@
 """Real router, request queue, per-application plan isolation and response reporting."""
+import asyncio
 import json
 from hashlib import md5
 from io import BytesIO
@@ -6,7 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from PIL import Image
@@ -15,6 +16,13 @@ from image_manager import service as albums
 from image_manager.yande_source import YandeSource
 from test_api_runtime import request
 from work_catalog_yaml.jp_tv.browse_app import build_jp_tv_browse_app
+
+
+def original_response(data):
+    response = BytesIO(data)
+    response.status = 200
+    response.headers = {"Content-Type": "image/png"}
+    return response
 
 
 class SiteApiTest(unittest.IsolatedAsyncioTestCase):
@@ -92,23 +100,74 @@ class SiteApiTest(unittest.IsolatedAsyncioTestCase):
             id=111, status="active", rating="s", md5=digest, file_size=len(data), width=8, height=6,
             file_ext="png", file_url=f"https://files.yande.re/image/{digest}/fixture.png")])
         with (patch.object(YandeSource, "_json", return_value=metadata),
-              patch.object(YandeSource, "_get", side_effect=lambda url, stream, **kw: stream.write(data)) as transfer):
+              patch("image_manager.yande_source.build_opener") as direct,
+              patch("site_collection.originals.original_opener") as route):
+            direct.return_value.open.side_effect = AssertionError("unexpected direct request")
+            route.return_value.open.return_value = original_response(data)
             _, scan = await self.post("preview", action="scan", number=42)
             self.assertEqual(scan["items"][0]["state"], "missing")
             self.assertEqual((await self.post("apply", plan_id=scan["plan_id"], summary=scan["summary"]))[0], 200)
             status, sync = await self.post("sync-preview", pool_id=42, album_id=existing["id"], variant_index=0)
             self.assertEqual((status, sync["status"], sync["downloads"]), (200, "ready", 1))
-            transfer.assert_not_called()
+            route.assert_not_called()
             self.assertFalse(list(directory.iterdir()))
             args = dict(plan_id=sync["plan_id"], summary=sync["summary"])
             self.assertEqual((await self.post("apply", **args))[0], 400)
             self.assertEqual((await self.post("sync-apply", **args))[1]["downloaded_ids"], [111])
             self.assertEqual((await self.post("sync-apply", **args))[1]["downloaded_ids"], [111])
-            transfer.assert_called_once()
+            route.assert_called_once_with()
+            route.return_value.open.assert_called_once()
+            self.assertEqual(route.return_value.open.call_args.args[0].full_url, metadata["posts"][0]["file_url"])
+            direct.return_value.open.assert_not_called()
             self.assertEqual((directory / "yande.re 111.png").read_bytes(), data)
             _, check = await self.post("preview", action="scan", number=42)
             self.assertEqual(check["items"][0]["state"], "complete")
             self.assertEqual((await self.post("inspect"))[1]["stats"]["unique_posts"], 1)
+
+    async def test_download_resume_reloads_original_route_without_direct_fallback(self):
+        async def finished():
+            async with asyncio.timeout(8):
+                while True:
+                    code, row = await request(self.app, "/api/site-collection/download-status")
+                    self.assertEqual(code, 200)
+                    if row["state"] != "running":
+                        return row
+                    await asyncio.sleep(.02)
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "Albums"
+        book = root / "A" / "Alpha"
+        book.mkdir(parents=True)
+        albums.save(dict(revision=albums.list_albums({})["revision"], album={
+            "title": "Alpha", "variants": [{"label": "Original", "path": str(book)}]}))
+        image = BytesIO()
+        Image.new("RGB", (8, 6), "blue").save(image, format="PNG")
+        data = image.getvalue()
+        digest = md5(data, usedforsecurity=False).hexdigest()
+        post = dict(id=11003, status="active", rating="s", md5=digest, file_size=len(data), width=8,
+                    height=6, file_ext="png", file_url=f"https://files.yande.re/image/{digest}/fixture.png")
+        opener = Mock()
+        opener.open.return_value = original_response(data)
+        with (patch.object(YandeSource, "_json", return_value=[post]),
+              patch("image_manager.yande_source.build_opener") as direct,
+              patch("site_collection.originals.original_opener",
+                    side_effect=[ValueError("原图连接设置无效"), opener]) as route):
+            direct.return_value.open.side_effect = AssertionError("unexpected direct request")
+            code, _ = await self.post("download", action="start", kind="post", root=str(root),
+                                      start_id=11003, end_id=11003)
+            self.assertEqual(code, 200)
+            row = await finished()
+            self.assertEqual((row["state"], row["done"]), ("failed", 0))
+            self.assertIn("原图连接设置无效", row["message"])
+            self.assertFalse(list(root.parent.rglob("*.part")))
+            self.assertEqual((await self.post("download", action="resume"))[0], 200)
+            row = await finished()
+            self.assertEqual((row["state"], row["downloaded"]), ("completed", 1), row)
+            self.assertEqual(route.call_count, 2)
+            opener.open.assert_called_once()
+            direct.return_value.open.assert_not_called()
+        destination = root.parent / "Singles" / "Yande" / "0010000-0019999" / "yande.re 11003.png"
+        self.assertEqual(destination.read_bytes(), data)
+        self.assertEqual((await self.post("inspect"))[1]["stats"]["unique_posts"], 1)
 
 
 if __name__ == "__main__":

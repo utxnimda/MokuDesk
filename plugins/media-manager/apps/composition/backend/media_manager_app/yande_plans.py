@@ -9,6 +9,7 @@ from threading import RLock
 import time
 
 from image_manager import yande_sync
+from site_collection.originals import workspace_source
 
 
 _PAGE_SIZE = 16
@@ -46,7 +47,7 @@ class YandeSession:
                 if name == "inspect_yande_collection":
                     return yande_sync.inspect_collection(args)
                 if name == "preview_yande_sync":
-                    public, proposal = yande_sync.preview(args)
+                    public, proposal = yande_sync.preview(args, source=workspace_source())
                     if len(self.plans) >= 16:
                         self.plans.popitem(last=False)
                     plan_id = "yande_" + secrets.token_hex(16)
@@ -70,7 +71,7 @@ class YandeSession:
                 raise ValueError("此图集预览不可执行，请先核对收集情况及目标目录")
             # A failed call can have published files. Never retry an ambiguous write.
             del self.plans[plan_id]
-            plan.result = yande_sync.apply(plan.proposal)
+            plan.result = yande_sync.apply(plan.proposal, source=workspace_source())
             plan.proposal = None
             plan.expires = time.monotonic() + _TTL
             self.plans[plan_id] = plan

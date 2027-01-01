@@ -61,19 +61,40 @@ def _roots():
     return roots
 
 
+def _selection(values):
+    if not isinstance(values, list) or not 1 <= len(values) <= 100:
+        raise ValueError("请选择 1 至 100 个编号")
+    ids = sorted((integer(value, "所选编号") for value in values), reverse=True)
+    if len(set(ids)) != len(ids):
+        raise ValueError("所选编号不能重复")
+    return ids
+
+
+def _number_at(row, done):
+    # A completed job still displays the final processed number.
+    offset = min(done, row["total"] - 1)
+    return row["ids"][offset] if "ids" in row else row["start_id"] - offset
+
+
 def _start(args, roots):
-    require_fields(args, {"action", "kind", "start_id", "end_id", "root", "replace"})
+    require_fields(args, {"action", "kind", "start_id", "end_id", "ids", "root", "replace"})
     kind = args.get("kind")
     if kind not in ledger.KINDS or type(args.get("replace", False)) is not bool:
         raise ValueError("请选择 Pool 或 Post，并确认是否替换任务")
-    start = integer(args.get("start_id"), "起始编号")
-    end = integer(args.get("end_id"), "结束编号", high=start)
+    if "ids" in args:
+        if "start_id" in args or "end_id" in args:
+            raise ValueError("所选编号和连续范围不能同时指定")
+        ids = _selection(args["ids"])
+        scope = dict(ids=ids, start_id=ids[0], end_id=ids[-1], total=len(ids))
+    else:
+        start = integer(args.get("start_id"), "起始编号")
+        end = integer(args.get("end_id"), "结束编号", high=start)
+        scope = dict(start_id=start, end_id=end, total=start - end + 1)
     root = Path(text(args.get("root"), "收藏根目录", 500))
     selected = next((value for value in roots if Path(value) == root), None)
     if not selected:
         raise ValueError("请选择已登记图集所在的本地图库目录，并检查磁盘是否在线")
-    return dict(_IDLE, kind=kind, root=selected, start_id=start, end_id=end,
-                current_id=start, total=start - end + 1)
+    return dict(_IDLE, kind=kind, root=selected, current_id=scope["start_id"], **scope)
 
 
 def _read(path):
@@ -85,17 +106,27 @@ def _read(path):
     try:
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=ledger._unique)
         row = doc["job"]
+        version = doc["schema_version"]
+        expected_fields = _IDLE.keys() | {"ids"} if version == 2 else _IDLE.keys()
         if (len(raw) > 16_384 or set(doc) != {"schema_version", "job"}
-                or type(doc["schema_version"]) is not int or doc["schema_version"] != 1
-                or not isinstance(row, dict) or row.keys() != _IDLE.keys()
+                or type(version) is not int or version not in (1, 2)
+                or not isinstance(row, dict) or row.keys() != expected_fields
                 or any(type(row[k]) is not type(v) for k, v in _IDLE.items())
                 or row["kind"] not in ledger.KINDS or row["state"] not in (*_BUSY, *_RESUMABLE, "completed")
                 or not 1 <= row["end_id"] <= row["start_id"] <= ledger.MAX_ID
-                or not 0 <= row["done"] <= row["total"] == row["start_id"] - row["end_id"] + 1
+                or not 0 <= row["done"] <= row["total"]
                 or (row["state"] == "completed") != (row["done"] == row["total"])
-                or row["current_id"] != max(row["end_id"], row["start_id"] - row["done"])
                 or not 0 <= row["item_downloaded"] <= row["downloaded"]
                 or min(row[k] for k in (*_COUNTS, *_FILE)) < 0 or not Path(row["root"]).is_absolute()):
+            raise ValueError
+        if version == 2:
+            ids = _selection(row["ids"])
+            if (ids != row["ids"] or row["start_id"] != ids[0] or row["end_id"] != ids[-1]
+                    or row["total"] != len(ids)):
+                raise ValueError
+        elif row["total"] != row["start_id"] - row["end_id"] + 1:
+            raise ValueError
+        if row["current_id"] != _number_at(row, row["done"]):
             raise ValueError
     except (KeyError, TypeError, ValueError, RecursionError) as exc:
         raise ValueError("下载断点损坏或版本不兼容，请检查 downloads/state.json") from exc
@@ -118,16 +149,23 @@ class DownloadQueue:
         self._unsaved = False
         self._detail = ""
 
-    def _save(self, **changes):
-        row = {**self._job, **changes, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        data = ledger.encode(dict(schema_version=1, job=row)).encode("utf-8")
+    def _save(self, *, job=None, **changes):
+        # Starting a range must not inherit the previous job's explicit IDs.
+        row = dict(self._job if job is None else job, **changes)
+        row["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        # Existing range files stay on v1. Old readers reject v2 instead of
+        # treating a sparse selection's bounds as a continuous download.
+        data = ledger.encode(dict(schema_version=2 if "ids" in row else 1, job=row)).encode("utf-8")
         atomic_write_bytes(ledger.plain(self._path), data)
         self._job = row
         self._unsaved = False
         self._last_save = time.monotonic()
 
     def _snapshot(self):
-        return dict(self._job, roots=self._roots.copy())
+        result = dict(self._job, roots=self._roots.copy())
+        if "ids" in result:
+            result["ids"] = result["ids"].copy()
+        return result
 
     def call(self, body):
         if not isinstance(body, dict) or body.get("action") not in ("status", "start", "pause", "resume"):
@@ -177,7 +215,7 @@ class DownloadQueue:
                     raise ValueError("原图库目录已离线或不再关联图集")
                 row = dict(self._job, **_FILE)
             self._cancel.clear()
-            self._save(**dict(row, state="running", message="准备核对下载目标"))
+            self._save(job=row, state="running", message="准备核对下载目标")
             _ACTIVE[path] = self
             try:
                 self._thread = threading.Thread(target=self._run, name="yande-download", daemon=True)
@@ -248,7 +286,7 @@ class DownloadQueue:
                         self._save(state="completed", done=done, message=self._summary())
                         del _ACTIVE[self._path]
                         return
-                    self._save(done=done, current_id=job["current_id"] - 1, item_downloaded=0,
+                    self._save(done=done, current_id=_number_at(job, done), item_downloaded=0,
                                message="准备核对下一编号", title="", directory="", **_FILE)
         except DownloadPaused:
             self._finish("paused", "已暂停，继续时将重新核对当前编号")

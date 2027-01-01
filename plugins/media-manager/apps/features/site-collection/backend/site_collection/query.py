@@ -11,6 +11,16 @@ _PENDING = """decision NOT IN ('ignore','later') AND (
     state IN ('partial','missing','offline','conflict','unregistered','failed') OR
     (legacy AND NOT registered AND state='unknown' AND NOT covered(kind,number)) OR
     (decision IN ('collect','follow') AND state!='complete') OR variants>0)"""
+# A legacy entry or a collection preference proves only that we know the Pool.
+# "unregistered" is a separate scan outcome: files exist without a Pool link.
+_POOL_FILTERS = {
+    "undownloaded": ("kind='pool' AND NOT registered AND state='missing' "
+                     "AND total>0 AND verified=0 AND missing=total"),
+    "unlinked_pool": "kind='pool' AND NOT registered AND state='unknown'",
+}
+RESOURCE_SELECT = f"""SELECT *,
+    ({_POOL_FILTERS['undownloaded']}) undownloaded,
+    ({_POOL_FILTERS['unlinked_pool']}) unlinked_pool FROM resources"""
 _FILTERS = {
     "legacy_only": "legacy AND NOT registered",
     "variants": "variants>0",
@@ -18,7 +28,8 @@ _FILTERS = {
     "pending": _PENDING,
     "updated": "added + removed + changed > 0",
 }
-_FIELDS = {"view", "kind", "site", "state", "decision", "query", "page", "page_size", "number", "start_id", "end_id", "order"}
+_FIELDS = {"view", "kind", "site", "state", "decision", "query", "page", "page_size",
+           "number", "numbers", "start_id", "end_id", "order"}
 
 
 def validate(body, fields):
@@ -39,6 +50,8 @@ def _resource(idx, kind, number, row=None, *, detail=False, small=False):
     result = dict(kind=kind, number=number, decision=r.get("decision", "undecided"),
                   state=r.get("state", "unknown"), registered=bool(r.get("registered")),
                   legacy=bool(r.get("legacy")), checked=idx.checked(kind, number))
+    if kind == "pool":
+        result.update(undownloaded=bool(r.get("undownloaded")), unlinked_pool=bool(r.get("unlinked_pool")))
     if small:
         return result
     owners = idx.owners.get((kind, number), {})
@@ -64,7 +77,11 @@ def _filter(body, kind, pending):
         parts.append(_PENDING)
     if "state" in body:
         value = text(body["state"], "状态")
-        if value in _FILTERS:
+        if value in _POOL_FILTERS:
+            if kind != "pool":
+                raise ValueError("此筛选只适用于 Pool")
+            parts.append(_POOL_FILTERS[value])
+        elif value in _FILTERS:
             parts.append(_FILTERS[value])
         elif value in log.STATES:
             parts.append("state=?")
@@ -80,6 +97,15 @@ def _filter(body, kind, pending):
         q = text(body["query"], "检索内容")
         parts.append("(instr(lower(title),lower(?)) OR instr(CAST(number AS TEXT),?) OR instr(note,?))")
         params.extend((q, q.lstrip("#"), q))
+    if "numbers" in body:
+        values = body["numbers"]
+        if not isinstance(values, list) or not 1 <= len(values) <= 20:
+            raise ValueError("请提供 1 至 20 个 Pool 编号")
+        numbers = [integer(value, "Pool 编号") for value in values]
+        if len(set(numbers)) != len(numbers):
+            raise ValueError("Pool 编号不能重复")
+        parts.append("number IN (" + ",".join("?" for _ in numbers) + ")")
+        params.extend(numbers)
     start = integer(body.get("start_id", 1), "起始编号")
     end = integer(body.get("end_id", log.MAX_ID), "结束编号", low=start)
     parts.append("number BETWEEN ? AND ?")
@@ -96,8 +122,12 @@ def inspect(idx, body):
     offset = (p - 1) * size
     if view != "detail" and "number" in body:
         raise ValueError("仅查看详情时使用 number")
+    if "numbers" in body and (view != "resources" or kind != "pool"):
+        raise ValueError("仅查询 Pool 资源列表时使用 numbers")
     stats = idx.db.execute(f"""SELECT count(*) FILTER(WHERE legacy) legacy,
         count(*) FILTER(WHERE legacy AND NOT registered) legacy_only,
+        count(*) FILTER(WHERE {_POOL_FILTERS['undownloaded']}) undownloaded_pools,
+        count(*) FILTER(WHERE {_POOL_FILTERS['unlinked_pool']}) unlinked_pools,
         count(*) FILTER(WHERE {_PENDING}) pending,
         count(*) FILTER(WHERE added+removed+changed>0) updates,
         count(*) FILTER(WHERE state='failed') failed,
@@ -111,7 +141,7 @@ def inspect(idx, body):
         data.update(total=len(history), items=history[offset:offset+size])
     elif view == "detail":
         n = integer(body.get("number"), "资源编号")
-        row = idx.db.execute("SELECT * FROM resources WHERE kind=? AND number=?", (kind, n)).fetchone()
+        row = idx.db.execute(RESOURCE_SELECT + " WHERE kind=? AND number=?", (kind, n)).fetchone()
         result = _resource(idx, kind, n, row, detail=True)
         raw = idx.db.execute("SELECT items FROM fact WHERE kind=? AND number=?", (kind, n)).fetchone()
         members = json.loads(raw[0]) if raw else []
@@ -120,15 +150,15 @@ def inspect(idx, body):
         start = integer(body.get("start_id", idx.progress[kind]["first"] or 1), "起始编号")
         end = min(start + 99, log.MAX_ID)
         rows = {r["number"]: r for r in idx.db.execute(
-            "SELECT * FROM resources WHERE kind=? AND number BETWEEN ? AND ?", (kind, start, end))}
+            RESOURCE_SELECT + " WHERE kind=? AND number BETWEEN ? AND ?", (kind, start, end))}
         cells = [_resource(idx, kind, n, rows.get(n), small=True) for n in range(start, end + 1)]
         data.update(total=len(cells), page=1, page_size=len(cells), start_id=start, end_id=end, items=cells)
     elif view in ("resources", "pending"):
         where, args = _filter(body, kind, view == "pending")
-        base = " FROM resources WHERE " + where
-        total = idx.db.execute("SELECT count(*)" + base, args).fetchone()[0]
+        total = idx.db.execute("SELECT count(*) FROM resources WHERE " + where, args).fetchone()[0]
         sort = " DESC" if order == "desc" else " ASC"
-        rows = idx.db.execute("SELECT *" + base + " ORDER BY number" + sort + " LIMIT ? OFFSET ?", (*args, size, offset))
+        rows = idx.db.execute(RESOURCE_SELECT + " WHERE " + where + " ORDER BY number" + sort + " LIMIT ? OFFSET ?",
+                              (*args, size, offset))
         data.update(total=total, items=[_resource(idx, kind, r["number"], r) for r in rows])
     else:
         raise ValueError("未知站点视图")

@@ -29,6 +29,7 @@ class DownloadQueueTest(unittest.TestCase):
                          album=dict(title="A", variants=[dict(path=str(folder), label="A")])))
         self.path = ledger.root() / "downloads" / "state.json"
         self.args = dict(action="start", kind="pool", start_id=13, end_id=11, root=str(self.root))
+        self.selection = dict(action="start", kind="pool", ids=[1, ledger.MAX_ID, 43], root=str(self.root))
 
     def make(self, processor):
         job = queue.DownloadQueue(processor)
@@ -80,6 +81,82 @@ class DownloadQueueTest(unittest.TestCase):
         row = self.finished(job, "completed")
         self.assertEqual((calls[-1], row["total"], row["done"]), (("post", 13, self.root), 1, 1))
         self.assertEqual(row["downloaded"], 1)
+
+    def test_selection_rejects_ambiguous_invalid_or_duplicate_numbers_without_writing(self):
+        process = Mock()
+        job = self.make(process)
+        for changes in (dict(ids=[]), dict(ids="1,3"), dict(ids=None), dict(ids=[1, 1]),
+                        dict(ids=list(range(1, 102))), dict(ids=[False]), dict(ids=[True]), dict(ids=[{}]),
+                        dict(ids=[1, 2.0]), dict(ids=["3"]), dict(ids=[0]), dict(ids=[ledger.MAX_ID + 1]),
+                        dict(start_id=9), dict(end_id=1), dict(start_id=9, end_id=1), dict(root="X:/other")):
+            with self.subTest(changes), self.assertRaises(ValueError):
+                job.call(dict(self.selection, **changes))
+        process.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_only_selected_ids_are_processed_and_range_replacement_restores_v1(self):
+        process = Mock()
+        job = self.make(process)
+        status = job.call(self.selection)
+        expected = [ledger.MAX_ID, 43, 1]
+        self.assertEqual(status["ids"], expected)
+        self.assertEqual((status["start_id"], status["end_id"], status["total"]), (ledger.MAX_ID, 1, 3))
+        status["ids"].clear()
+        self.selection["ids"].clear()
+        end = self.finished(job, "completed")
+        self.assertEqual((end["ids"], end["done"], end["current_id"]), (expected, 3, 1))
+        self.assertEqual([c.args[1] for c in process.call_args_list], expected)
+        self.assertEqual(self.make(process).call(dict(action="status")), end)
+        self.assertEqual(json.loads(self.path.read_bytes())["schema_version"], 2)
+        job.call(self.args)
+        self.assertNotIn("ids", self.finished(job, "completed"))
+        self.assertEqual(json.loads(self.path.read_bytes())["schema_version"], 1)
+        self.assertEqual([c.args[1] for c in process.call_args_list][3:], [13, 12, 11])
+
+    def test_sparse_checkpoint_retries_only_current_number_across_pause_failure_and_reopen(self):
+        process = Mock(side_effect=[None, queue.DownloadPaused, TimeoutError(), None, None])
+        job = self.make(process)
+        job.call(dict(self.selection, kind="post"))
+        paused = self.finished(job, "paused")
+        self.assertEqual((paused["current_id"], paused["done"]), (43, 1))
+        restart = self.make(process)
+        self.assertEqual(restart.call(dict(action="status")), paused)
+        with self.assertRaisesRegex(ValueError, "替换"):
+            restart.call(self.args)
+        restart.call(dict(action="resume"))
+        failed = self.finished(restart, "failed")
+        self.assertEqual((failed["current_id"], failed["done"], failed["failed"]), (43, 1, 1))
+        resumed = self.make(process)
+        resumed.call(dict(action="resume"))
+        self.assertEqual(self.finished(resumed, "completed")["done"], 3)
+        self.assertEqual([c.args[:2] for c in process.call_args_list],
+                         [("post", n) for n in (ledger.MAX_ID, 43, 43, 43, 1)])
+
+    def test_invalid_selection_checkpoint_never_falls_back_to_a_range(self):
+        job = self.make(Mock(side_effect=queue.DownloadPaused))
+        job.call(self.selection)
+        self.finished(job, "paused")
+        original = json.loads(self.path.read_bytes())
+        for changes in (dict(ids=None), dict(ids=[]), dict(ids=[1, 43, ledger.MAX_ID]),
+                        dict(ids=[ledger.MAX_ID, 43, True]), dict(ids=[ledger.MAX_ID, 43, 43]),
+                        dict(start_id=49), dict(end_id=2), dict(done=1), dict(current_id=43),
+                        dict(total=ledger.MAX_ID), dict(extra=4), dict(version=1)):
+            with self.subTest(changes):
+                doc = dict(schema_version=changes.pop("version", 2), job=dict(original["job"], **changes))
+                raw = json.dumps(doc).encode()
+                self.path.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, "断点"):
+                    self.make(Mock()).call(dict(action="resume"))
+                self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_single_and_maximum_selection_sizes(self):
+        for count in (1, 100):
+            ids = list(range(1, 10 * count, 10))
+            job = self.make(Mock())
+            job.call(dict(self.selection, ids=ids))
+            status = self.finished(job, "completed")
+            self.assertEqual((status["done"], status["ids"]), (count, ids[::-1]))
+            self.assertEqual(self.make(Mock()).call(dict(action="status")), status)
 
     def test_live_progress_and_cooperative_pause_never_advance_an_incomplete_number(self):
         waiting, leave = threading.Event(), threading.Event()

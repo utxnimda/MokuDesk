@@ -5,8 +5,10 @@ const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const source = fs.readFileSync(path.resolve(__dirname, "../frontend/view.js"));
-const viewModule = import("data:text/javascript;base64," + source.toString("base64"));
+const asModule = source => "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+const coversUrl = asModule(fs.readFileSync(path.resolve(__dirname, "../frontend/pool-covers.js")));
+const source = fs.readFileSync(path.resolve(__dirname, "../frontend/view.js"), "utf8");
+const viewModule = import(asModule(source.replace(/\.\/pool-covers\.js\?v=\d+/, coversUrl)));
 const tick = fn => Promise.resolve().then(fn);
 const progress = { pool: { next: 30 }, post: { next: 100 } };
 const album = { album_id: "original", title: "Waves", variants: [{ variant_index: 1, label: "印刷版" }] };
@@ -62,10 +64,12 @@ test("checked ranges do not imply complete files; progress and selection never r
   const { vm, calls } = await setup();
   await vm.go("progress", "post");
   await vm.jump(430);
-  assert.deepEqual(calls.at(-1).payload, { view: "progress", page: 1, kind: "post", start_id: 430 });
+  assert.deepEqual(calls.at(-1).payload, { view: "progress", page: 1, kind: "post", start_id: 400 });
+  assert.equal(vm.focusNumber, 430);
   assert.equal(vm.markOf({ checked: true }), "checked");
   assert.equal(vm.markOf({ state: "failed", checked: true }), "abnormal");
   assert.equal(vm.markOf({ state: "complete", decision: "ignore" }), "ignored");
+  assert.equal(vm.markOf({ undownloaded: true, decision: "later" }), "ignored");
   vm.openForm("scan");
   assert.equal(vm.form.number, 100);
   vm.form.end = 200;
@@ -79,6 +83,202 @@ test("checked ranges do not imply complete files; progress and selection never r
   assert.deepEqual(vm.buildPayload(), { action: "scan", kind: "pool", number: 30 });
   vm.form.number = "1e4";
   assert.throws(() => vm.buildPayload(), /整数编号/);
+});
+
+test("the number map aligns to decimal boundaries and keeps sparse Pool and Post picks separate", async () => {
+  const { vm, calls } = await setup((_, p) => {
+    if (p.view !== "progress") return;
+    const items = Array.from({length: Math.min(100, 2147483648 - p.start_id)}, (_, i) => ({number:p.start_id + i}));
+    return {...inspect(p), start_id:p.start_id, items};
+  });
+  await vm.go("progress", "pool");
+  assert.equal(vm.cells.length, 99);
+  assert.deepEqual(vm.segments[0], {from:1, to:99});
+  await vm.jump(405);
+  assert.equal(vm.position, 405);
+  assert.equal(vm.segmentEnd, 499);
+  vm.selectCell({ctrlKey:true}, vm.cells[5]);
+  vm.selectCell({ctrlKey:true}, vm.cells[1]);
+  await vm.jump(1159);
+  assert.equal(vm.thousand, 1000);
+  assert.deepEqual(vm.segments[1], {from:1100, to:1199});
+  vm.toggleIds(vm.pageIds);
+  assert.match(vm.pickError, /100/);
+  assert.deepEqual(vm.selectedIds, [405,401]);
+  vm.selectRange(1136,1137);
+  vm.addRange();
+  assert.deepEqual(vm.selectedIds,[1137,1136,405,401]);
+  await vm.go("progress","post");
+  assert.deepEqual(vm.selectedIds, []);
+  vm.toggleIds([401]);
+  vm.accepted("pool",[405,401]);
+  assert.deepEqual(vm.selectedIds, [401]);
+  assert.deepEqual(vm.picked.pool,[1137,1136]);
+  await vm.jump(2147483647);
+  assert.equal(vm.cells.at(-1).number, 2147483647);
+  assert.equal(vm.segments.at(-1).to, 2147483647);
+  assert.ok(calls.every(call => call.endpoint === "inspect"));
+});
+
+test("directory pages are opt-in and use fresh local status on filtering, re-entry and layout changes", async () => {
+  let collected = false;
+  const {vm,feature,ctx,calls} = await setup((endpoint,p) => {
+    if (endpoint === "pool-directory") return {status:"ok",page:p.page,has_more:false,
+      items:[420,419,418].map(number => ({kind:"pool",number,title:"Title "+number,directory_total:5}))};
+    if (!p.numbers) return;
+    return {...inspect(p),items:[
+      {number:420,registered:collected,undownloaded:!collected,total:4,verified:collected?4:0},
+      {number:419,registered:true,state:"partial"}]};
+  });
+  await vm.go("pool","pool",{state:"undownloaded"});
+  assert.equal(calls.at(-1).payload.state, "undownloaded");
+  await vm.browseDirectory(1);
+  assert.deepEqual(calls.at(-1).payload, {view:"resources", kind:"pool", numbers:[420,419,418],page_size:20});
+  assert.equal(vm.result.items[0].total,4);
+  assert.equal(vm.result.items[0].directory_total,5);
+  assert.equal(vm.labelFor(vm.result.items[2]),"未登记 · 待核对");
+  await vm.filterPool("unlinked_pool");
+  assert.deepEqual(vm.pageIds,[418]);
+  await vm.filterPool("undownloaded");
+  assert.deepEqual(vm.pageIds,[420]);
+  vm.toggleIds(vm.pageIds);
+  await vm.changeLayout(false);
+  vm.density=0;
+  await vm.changeLayout(true);
+  assert.equal(vm.pageSize,12);
+  assert.deepEqual(vm.selectedIds,[420]);
+  feature.deactivate();
+  collected=true;
+  await feature.activate(ctx);
+  assert.equal(vm.result.total,0);
+  assert.deepEqual(calls.filter(c=>c.endpoint!=="inspect"),[{endpoint:"pool-directory",payload:{page:1}}]);
+});
+
+test("leaving a remote directory request behind cannot reopen Pool or replace the current selection", async () => {
+  let release;
+  const {vm} = await setup(endpoint=>endpoint==="pool-directory" ? new Promise(resolve=>{ release=resolve; }) : null);
+  const request=vm.browseDirectory(1);
+  await vm.go("post");
+  release({status:"ok",page:1,has_more:false,items:[]});
+  await request;
+  assert.equal(vm.tab,"post");
+  assert.equal(vm.directory,null);
+  assert.equal(vm.directoryBusy,false);
+});
+
+test("Pool thumbnails are grid-only, opt-in locally and automatic for an explicitly requested directory", async () => {
+  const row = {kind:"pool", number:901, directory_total:5};
+  const {vm, feature, ctx, calls} = await setup(e=>e==="pool-directory" ?
+    {status:"ok",page:1,has_more:false,items:[row]} : null);
+  await vm.go("pool","pool",{state:"undownloaded"});
+  assert.equal(vm.previewPool(row),false);
+  vm.togglePreviews();
+  assert.equal(vm.previewPool(row),true);
+  const existing = {...row, cover_url:"/api/site-collection/thumbnail/pool/901"};
+  assert.equal(vm.previewPool(existing),false);
+  vm.coverErrors[existing.cover_url] = true;
+  assert.equal(vm.previewPool(existing),true);
+  assert.equal(vm.previewPool({...row, directory_total:0}),false);
+  assert.equal(vm.previewPool({...row, kind:"post"}),false);
+  vm.togglePreviews();
+  await vm.browseDirectory(1);
+  assert.equal(vm.previewPool(row),true);
+  await vm.changeLayout(false);
+  assert.equal(vm.previewPool(row),false);
+  await vm.changeLayout(true);
+  assert.equal(vm.previewPool(row),true);
+  vm.togglePreviews();
+  await vm.browseDirectory(1);
+  assert.equal(vm.previewPool(row),false);
+  vm.togglePreviews();
+  feature.deactivate();
+  await feature.activate(ctx);
+  assert.equal(vm.previewPool(row),false);
+  assert.ok(calls.every(c=>["inspect","pool-directory"].includes(c.endpoint)));
+});
+
+async function previewFixture(t) {
+  const {createPoolPreviews} = await import(coversUrl);
+  const previews = createPoolPreviews();
+  const requests = [], results = [], elements = new Map();
+  const doc = new EventTarget();
+  let intersect;
+  const originals = { document: global.document, IntersectionObserver: global.IntersectionObserver, fetch: global.fetch };
+  global.document = doc;
+  global.IntersectionObserver = class {
+    constructor(callback) { intersect = callback; }
+    observe(element) { elements.set(element.id, element); }
+    unobserve(element) { elements.delete(element.id); }
+    disconnect() { elements.clear(); }
+  };
+  global.fetch = (path, opts) => new Promise((resolve, reject) => {
+    requests.push({path, opts, resolve, reject});
+    opts.signal.addEventListener("abort", () => reject(new Error("cancelled")));
+  });
+  t.after(() => {
+    previews.dispose();
+    for (const [key, value] of Object.entries(originals)) {
+      if (value === undefined) delete global[key];
+      else global[key] = value;
+    }
+  });
+  return { previews, doc, requests, results,
+    watch: id => previews.watch({id}, id, (blob, error) => results.push({id,blob,error})),
+    visible: (ids, isIntersecting=true) => intersect(ids.map(id => ({target:elements.get(id), isIntersecting}))),
+    flush: () => new Promise(resolve => setImmediate(resolve)) };
+}
+
+test("only visible Pool cards get thumbnail requests, with two slots and no queue or original URLs", async t => {
+  const {doc,requests,results,watch,visible,flush,previews} = await previewFixture(t);
+  doc.hidden = true;
+  const stops = [10,11,12,13].map(watch);
+  visible([10,11,12,13]);
+  visible([12],false);
+  assert.equal(requests.length,0);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(requests.length,2);
+  const jpeg = new Blob(["thumbnail"], {type:"image/jpeg"});
+  requests[0].resolve({status:200,headers:new Headers({"Content-Type":"image/jpeg"}),blob:async()=>jpeg});
+  await flush();
+  assert.equal(requests.length,3);
+  for (const [i, id] of [10,11,13].entries()) {
+    const {path,opts}=requests[i];
+    assert.equal(path,"/api/site-collection/pool-cover");
+    assert.deepEqual(JSON.parse(opts.body),{pool_id:id});
+    assert.equal(opts.method,"POST");
+    assert.equal(opts.cache,"no-store");
+    assert.equal(opts.redirect,"error");
+  }
+  stops[1]();
+  assert.equal(requests[1].opts.signal.aborted,true);
+  requests[2].resolve(new Response(null,{status:204}));
+  await flush();
+  assert.deepEqual(results.map(r=>[r.id,r.blob?.size,r.error]),[[10,jpeg.size,undefined],[13,undefined,undefined]]);
+  stops[0]();stops[3]();
+  watch(10);watch(13);
+  assert.equal(results.length,4);
+  assert.equal(requests.length,3);
+  visible([12]);
+  previews.dispose();
+  await flush();
+  assert.equal(requests[3].opts.signal.aborted,true);
+  assert.equal(results.length,4);
+});
+
+test("preview failures are retryable and unexpected formats never become object URLs", async t => {
+  const {requests,results,watch,visible,flush}=await previewFixture(t);
+  for (const response of [new Response("wrong type"), new Response(null,{status:502}),
+    new Response(new Blob([],{type:"image/jpeg"}))]) {
+    const stop=watch(5);
+    visible([5]);
+    requests.at(-1).resolve(response);
+    await flush();
+    stop();
+    assert.equal(results.at(-1).blob,null);
+    assert.ok(results.at(-1).error);
+  }
+  assert.equal(requests.length,3);
 });
 
 test("dragging selects an inclusive range without saving or starting a scan", async () => {
@@ -238,6 +438,26 @@ async function panel(t, getState, post) {
   return { vm,sent,events,reads };
 }
 
+test("selected IDs are sent only after confirmation and never expanded into a continuous range", async t => {
+  const {vm,sent,events} = await panel(t,()=>snapshot, p=>({...snapshot, state:"running",ids:p.ids,
+    start_id:405,end_id:401,done:0,total:2}));
+  await vm.update();
+  vm.open({kind:"pool",ids:[405,405]});
+  await vm.launch();
+  assert.match(vm.hint,/不重复/);
+  vm.invalidateSelection("pool");
+  assert.equal(vm.draft,null);
+  const ids = [405,401];
+  vm.open({kind:"pool",ids});
+  ids.push(400);
+  assert.deepEqual(sent,[]);
+  await vm.launch();
+  assert.deepEqual(sent,[{action:"start",root:"X:/Packages",kind:"pool",ids:[405,401]}]);
+  assert.deepEqual(events,["accepted"]);
+  assert.equal(vm.draft,null);
+  assert.equal(vm.running,true);
+});
+
 test("downloads require a valid root and descending scope, and no network write runs when preparing a row", async t => {
   const {vm,sent} = await panel(t,()=>snapshot,p=>({...snapshot,state:"running",kind:p.kind}));
   await vm.update();
@@ -304,4 +524,60 @@ test("missing receipts do not start a second download and invalid status does no
   await vm.update();
   assert.match(vm.fault,/不完整/);
   assert.equal(vm.state,"idle");
+});
+
+test("library navigation opens a one-shot draft after a local status read only", async t => {
+  const { feature, vm: site, ctx, calls } = await setup();
+  feature.deactivate();
+  feature.requestDownload("post", 205);
+  await feature.activate(ctx);
+  assert.deepEqual(site.downloadRequest, { kind: "post", number: 205 });
+  assert.ok(calls.every(call => call.endpoint === "inspect"));
+  const { vm, sent } = await panel(t, () => snapshot);
+  vm._pendingOpen = site.downloadRequest;
+  await vm.update();
+  assert.equal(vm.draft.kind, "post");
+  assert.equal(vm.draft.start, 205);
+  vm.draft.start = "206";
+  await vm.update();
+  assert.equal(vm.draft.start, "206");
+  feature.deactivate();
+  await feature.activate(ctx);
+  assert.equal(site.downloadRequest, null);
+  assert.equal(sent.length, 0);
+});
+
+test("a delayed progress response preserves a selected range and a paused job needs consent", async t => {
+  const { vm, sent } = await panel(t, () => ({ ...snapshot, state: "paused" }));
+  vm._pendingOpen = { kind: "pool", number: null };
+  await vm.update();
+  assert.equal(vm.draft, null);
+  vm.task = null;
+  vm.open({ kind: "post", number: 1004, end_id: 1000 });
+  await vm.update();
+  assert.deepEqual(vm.scope, { kind: "post", start_id: 1004, end_id: 1000 });
+  await vm.launch();
+  assert.match(vm.hint, /替换/);
+  assert.equal(sent.length, 0);
+});
+
+test("a pasted source only supplies the kind and number, never a network address", async t => {
+  const { vm, sent } = await panel(t, () => snapshot, p => ({ ...snapshot, state:"running", kind:p.kind }));
+  await vm.update();
+  vm.open();
+  for (const link of ["https://yande.re.fake/post/show/2", "https://yande.re@fake/post/show/2",
+    "https://yande.re/post/show/0", "https://yande.re/pool/show/123bad", "file:///pool/show/123"]) {
+    vm.draft.start = link;
+    await vm.launch();
+    assert.ok(vm.hint);
+  }
+  vm.draft.start = "https://yande.re/post/show/445566/sample?pool_id=789#tag";
+  vm.readSource();
+  assert.equal(vm.draft.kind, "post");
+  assert.equal(vm.draft.start, "445566");
+  vm.draft.start = "https://yande.re/pool/show/42";
+  assert.deepEqual(vm.scope, { kind:"pool", start_id:42, end_id:42 });
+  assert.equal(sent.length, 0);
+  await vm.launch();
+  assert.deepEqual(sent, [{ action:"start", kind:"pool", root:"X:/Packages", start_id:42, end_id:42 }]);
 });

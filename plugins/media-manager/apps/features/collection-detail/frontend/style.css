@@ -94,71 +94,8 @@
   outline-offset: 2px;
 }
 
-.collection-detail-subpanel[hidden],
-#collection-detail-list-panel > [hidden] {
+.collection-detail-subpanel[hidden] {
   display: none !important;
-}
-
-#collection-detail-list-panel {
-  min-width: 0;
-  max-width: 100%;
-}
-
-#collection-detail-table-tools {
-  margin: 0 0 .65rem;
-}
-
-#collection-detail-table-tools .yaml-file-block {
-  max-width: 100%;
-}
-
-#collection-detail-table-tools .edit-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: .3rem;
-  padding-inline: .3rem;
-  cursor: pointer;
-}
-
-#collection-detail-table-tools #file-meta {
-  overflow-wrap: anywhere;
-}
-
-#collection-detail-table-tools #file-meta:empty {
-  display: none;
-}
-
-#collection-detail-table-tools .db-catalog-popover {
-  left: 0;
-  right: auto;
-  width: min(400px, calc(100vw - 3rem));
-}
-
-table.sheet .sheet-album-credit {
-  display: block;
-  color: var(--muted);
-  font-size: .9em;
-  white-space: normal;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-
-table.sheet .sheet-album-summary {
-  display: inline-block;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-  text-align: left;
-}
-
-table.sheet .sheet-album-summary > span {
-  display: inline-block;
-  max-width: 100%;
-}
-
-body.nimda-ui .sheet-album-row .sheet-work-name-link {
-  color: var(--ui-accent-ink);
 }
 
 .link-index-panel {

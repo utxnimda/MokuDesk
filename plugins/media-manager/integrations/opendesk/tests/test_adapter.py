@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from types import SimpleNamespace
 
 from starlette.applications import Starlette
@@ -345,18 +345,18 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "TOOL_REJECTED")
             preview.assert_not_called()
             plan = call("nimda.get.plan", {"post_ids": "5,7", "limit": 2})
-            preview.assert_called_once_with({"post_ids": [5, 7], "limit": 2})
+            preview.assert_called_once_with({"post_ids": [5, 7], "limit": 2}, source=ANY)
             self.assertEqual(call("nimda.get.plan", {"plan_id": plan["plan_id"]}), plan)
             args = {"plan_id": plan["plan_id"], "summary": plan["summary"]}
             with self.assertRaises(ProtocolError):
                 call("nimda.apply.collection", dict(args, summary="wrong"))
             apply.assert_not_called()
             self.assertEqual(call("nimda.apply.collection", args), {"status": "applied"})
-            apply.assert_called_once_with(private)
+            apply.assert_called_once_with(private, source=ANY)
             call("nimda.get.plan", {"post_ids": "variants:101"})
-            preview.assert_called_with({"variant_of": 101})
+            preview.assert_called_with({"variant_of": 101}, source=ANY)
             call("nimda.get.plan", {"post_ids": "variants:101, 201,202"})
-            preview.assert_called_with({"variant_of": 101, "post_ids": [201, 202]})
+            preview.assert_called_with({"variant_of": 101, "post_ids": [201, 202]}, source=ANY)
             with self.assertRaises(ProtocolError):
                 call("nimda.get.plan", {"post_ids": "variants:101,?"})
 

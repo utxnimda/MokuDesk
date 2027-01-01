@@ -15,18 +15,16 @@ const good = (albums, revision = "rev1") => ({ res: { ok: true }, data: { ok: tr
 const documentOf = candidates => ({ kind: "image-inventory", schemaVersion: 1, root: "D:/Art", candidates });
 const candidate = (album, match = "id") => ({ match, album, warnings: ["请核对"], origin: match === "ledger" ? "ledger" : "folder" });
 
-async function createView(dataMode = false) {
+async function createView() {
   const { default: view } = await viewModule;
   const editor = { showModal() { this.open = true; }, close() { this.open = false; } };
-  const emitted = [];
-  const vm = { ...view.data(), ...view.methods, dataMode, $refs: { editor }, $nextTick: tick,
-    $emit(name, result) { emitted.push([name, result]); }, emitted };
+  const vm = { ...view.data(), ...view.methods, $refs: { editor }, $nextTick: tick };
   for (const [name, get] of Object.entries(view.computed)) Object.defineProperty(vm, name, { get });
   return { vm, editor };
 }
 
-async function setup(albums = [item], save, context = {}, dataMode = false) {
-  const { vm, editor } = await createView(dataMode);
+async function setup(albums = [item], save, context = {}) {
+  const { vm, editor } = await createView();
   const calls = [];
   await vm.feature().activate({ ...context, async fetchJson(url, options) {
     assert.equal(options.method, "POST");
@@ -71,111 +69,49 @@ test("albums share the library domain navigation and can return to work results 
   assert.equal(backs, 2);
 });
 
-test("the album table reuses the current sort and filters across all pages and releases its host before leaving", async t => {
+test("albums fall back to cards for a retired table preference and keep filters and pages when switching to list", async t => {
   const { default: view } = await viewModule;
-  const calls = [], preferences = new Map([["nimda.catalog-library.view", "table"]]);
+  const key = "nimda.catalog-library.view";
+  const preferences = new Map([[key, "table"]]);
   const original = globalThis.NimdaCommon;
-  globalThis.NimdaCommon = { readPreference: key => preferences.get(key), writePreference: (key, value) => preferences.set(key, value) };
+  globalThis.NimdaCommon = { readPreference: k => preferences.get(k), writePreference: (k, value) => preferences.set(k, value) };
   t.after(() => { if (original) globalThis.NimdaCommon = original; else delete globalThis.NimdaCommon; });
   const albums = Array.from({ length: 32 }, (_, i) => ({ ...item, id: String(i), title: "测试图册 " + i, code: String(32 - i) }));
   albums.push({ ...item, id: "hidden", title: "B" });
-  const rows = albums.map(row => ({ name: row.title, album_id: row.id }));
-  const { vm } = await createView();
-  vm.$refs.sheet = {};
-  const watch = () => view.watch.tableScope.handler.call(vm, vm.tableScope);
-  const feature = vm.feature();
-  await feature.activate({
-    collectionTable: {
-      show(container, scope) { assert.equal(container, vm.$refs.sheet); calls.push(scope); },
-      hide(container) { assert.equal(container, vm.$refs.sheet); calls.push("hidden"); },
-    },
-    async fetchJson() {
-      const result = good(albums);
-      result.data.album_rows = rows;
-      return result;
-    },
-  });
-  assert.equal(vm.mode, "table");
-  vm.searchDraft = "测试图册 ";
+  const { vm, calls } = await setup(albums);
+  assert.equal(vm.mode, "cards");
+  assert.equal(preferences.get(key), "table");
+  assert.match(view.template, />卡片<\/button>[\s\S]*>列表<\/button>/);
+  assert.doesNotMatch(view.template, /表格|collectionTable|dataMode/);
+  vm.searchDraft = "测试图册";
   vm.search();
   vm.sort = "code";
   vm.turnPage(2);
-  watch();
-  assert.equal(calls[0].kind, "albums");
-  assert.equal(calls[0].sort, "code");
-  assert.equal(calls[0].rows, rows);
-  assert.deepEqual(calls[0].ids, Array.from({ length: 32 }, (_, i) => String(31 - i)));
+  const ids = vm.visible.map(row => row.key);
+  assert.deepEqual(ids, ["7", "6", "5", "4", "3", "2", "1", "0"]);
   vm.display("mode", "list");
-  watch();
-  assert.equal(calls[1], "hidden");
+  assert.equal(vm.mode, "list");
   assert.equal(vm.page, 2);
-  assert.equal(preferences.get("nimda.catalog-library.view"), "list");
-  vm.display("mode", "table");
-  vm.query = "no matches";
-  watch();
-  assert.deepEqual(calls[2].ids, []);
-  vm.showPreview(true);
-  watch();
-  assert.equal(vm.tableScope, null);
-  assert.equal(vm.displayMode, "cards");
-  assert.equal(preferences.get("nimda.catalog-library.view"), "table");
-  assert.equal(calls[3], "hidden");
-  vm.showPreview(false);
-  watch();
-  await vm.openDetail(vm.visible[0].key);
-  watch();
-  assert.equal(calls[5], "hidden");
-  await vm.back();
-  watch();
-  feature.deactivate();
-  watch();
-  assert.equal(calls[7], "hidden");
-  assert.equal(calls.length, 8);
-});
-
-test("collection rows open only the requested album or its versions and keep edits across tab changes", async () => {
-  const { default: view } = await viewModule;
-  assert.doesNotMatch(view.template, /im-table|图集收集列表/);
-  assert.match(view.template, /v-if="!dataMode"[^>]+class="library-browse"/);
-  const albums = Array.from({ length: 30 }, (_, i) => ({ ...item, id: String(i), title: "画集 " + i }));
-  let backs = 0;
-  const { vm, editor, calls } = await setup(albums, null, {
-    openAlbumId: "29", openAlbumVersions: true, backToWorks() { backs++; },
-  }, true);
-  assert.equal(vm.panel, "resources");
-  assert.equal(vm.inDetail, true);
-  assert.equal(vm.detail.id, "29");
-  assert.equal(vm.tableScope, null);
-  assert.equal(vm.page, 1);
-  vm.read(0);
-  assert.equal(vm.reader.record.id, "29");
-  vm.closeReading();
-  await vm.edit(vm.detail);
-  vm.draft.title = "未保存的草稿";
+  assert.equal(preferences.get(key), "list");
+  assert.deepEqual(vm.visible.map(row => row.key), ids);
+  assert.equal(calls.length, 1);
   const feature = vm.feature();
   feature.deactivate();
-  assert.equal(editor.open, false);
   await feature.activate(vm._context);
-  assert.equal(calls.length, 1);
-  assert.equal(editor.open, true);
-  assert.equal(vm.draft.title, "未保存的草稿");
-  vm.closeEditor();
-  await vm.back();
-  assert.equal(backs, 1);
-  assert.equal(vm.current, undefined);
-  await feature.activate({ ...vm._context, openAlbumId: "1", openAlbumVersions: false });
-  assert.equal(vm.panel, "overview");
-  assert.equal(vm.detail.id, "1");
+  assert.equal(vm.mode, "list");
+  assert.deepEqual(vm.visible.map(row => row.key), ids);
+  vm.display("mode", "cards");
+  assert.equal(preferences.get(key), "cards");
 });
 
-test("missing or unreadable albums do not expose other works and can return to the collection sheet", async () => {
-  const { vm } = await createView(true);
+test("missing or unreadable albums can be retried or return to works", async () => {
+  const { vm } = await createView();
   const feature = vm.feature();
   let backs = 0;
   const ctx = { openAlbumId: "gone", backToWorks() { backs++; }, fetchJson: async () => good([item]) };
   await feature.activate(ctx);
-  assert.match(vm.error, /未找到.*返回表格/);
-  assert.equal(vm.current, undefined);
+  assert.match(vm.error, /未找到.*返回作品库/);
+  assert.equal(vm.inDetail, false);
   await vm.back();
   assert.equal(backs, 1);
   let failed = true;
@@ -184,51 +120,32 @@ test("missing or unreadable albums do not expose other works and can return to t
     return good([item]);
   } });
   assert.equal(vm.error, "无法读取图集");
-  assert.equal(vm.current, undefined);
+  assert.equal(vm.inDetail, false);
   failed = false;
   await vm.reload();
   assert.equal(vm.detail.id, item.id);
+  vm.read(0);
+  assert.equal(vm.reader.record.id, item.id);
+  feature.deactivate();
+  assert.equal(vm.reader, null);
+  await feature.activate(vm._context);
   await vm.back();
   assert.equal(backs, 2);
-  await feature.activate({ ...ctx, openAlbumId: "" });
-  assert.match(vm.error, /缺少图集编号/);
-  await vm.back();
-  assert.equal(backs, 3);
 });
 
-test("both album entry points forward verified save summaries and leave failed writes out of the sheet", async () => {
-  for (const dataMode of [true, false]) {
-    const updates = [];
-    const rows = [{ album_id: item.id, domain: "image", name: "已修改" }];
-    const { vm } = await setup([item], ({ album }) => {
-      const reply = good(album.title === "已修改" ? [album] : [], "rev2");
-      reply.data.album_rows = rows;
-      return reply;
-    }, { openAlbumId: item.id, onAlbumsChanged: summary => updates.push(summary) }, dataMode);
-    await vm.edit(vm.detail);
-    await vm.save();
-    assert.match(vm.editError, /缺少该图集/);
-    assert.deepEqual(updates, []);
-    assert.deepEqual(vm.emitted, []);
-    vm.draft.title = "已修改";
-    await vm.save();
-    assert.equal(vm.detail.title, "已修改");
-    assert.deepEqual(updates, [rows]);
-    assert.equal(vm.draft, null);
-    if (dataMode) {
-      const { vm: library } = await setup();
-      const [event, change] = vm.emitted[0];
-      assert.equal(event, "album-library-change");
-      library.query = "原图集";
-      library.mode = "table";
-      library.applyLibraryChange(change);
-      assert.equal(library.revision, "rev2");
-      assert.deepEqual(library.tableScope.ids, []);
-      assert.deepEqual(library.tableScope.rows, rows);
-      library.reset();
-      assert.equal(library.visible[0].album.title, "已修改");
-    } else assert.deepEqual(vm.emitted, []);
-  }
+test("album edits reject an incomplete response and update the current detail after verified save", async () => {
+  const { vm } = await setup([item], ({ album }) => good(album.title === "已修改" ? [album] : [], "rev2"),
+    { openAlbumId: item.id });
+  await vm.edit(vm.detail);
+  await vm.save();
+  assert.match(vm.editError, /缺少该图集/);
+  assert.equal(vm.revision, "rev1");
+  assert.equal(vm.detail.title, item.title);
+  vm.draft.title = "已修改";
+  await vm.save();
+  assert.equal(vm.revision, "rev2");
+  assert.equal(vm.detail.title, "已修改");
+  assert.equal(vm.draft, null);
 });
 
 test("search drafts, combined chips, sorting and paging stay in place on normal detail return", async () => {

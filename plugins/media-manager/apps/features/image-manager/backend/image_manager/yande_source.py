@@ -19,10 +19,13 @@ from PIL import Image
 
 _MAX_POSTS = 2000
 _MAX_PAGES = 100
+POOL_DIRECTORY_SIZE = 20
 _BATCH = 50
 _MAX_RELATED_GROUPS = 20
 _RELATED_PAGE = 100
 _JSON_BYTES = 8 * 1024**2
+_PREVIEW_BYTES = 256 * 1024
+_PREVIEW_EDGE = 512
 _IMAGE_BYTES = 128 * 1024**2
 _PIXELS = 80_000_000
 RATING_RESTRICTION = "仅支持明确标为 safe 的图片"
@@ -54,6 +57,30 @@ def _id(value):
     return value
 
 
+def _pool_name(value):
+    if not isinstance(value, str) or len(value) > 512 or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", value):
+        raise YandeError("Pool 名称无效")
+    return value
+
+
+def _unavailable(data):
+    if data.get("is_held") or data.get("is_pending"):
+        return "图片仍在暂缓发布或审核中"
+    if data.get("status") != "active" or data.get("unavailable"):
+        return "图片状态不可用"
+    if data.get("rating") != "s":
+        return RATING_RESTRICTION
+    return None
+
+
+def _original_reference(url):
+    match = None
+    if isinstance(url, str) and len(url) <= 4096 and url.isascii() and url.isprintable():
+        match = _ORIGINAL.fullmatch(url)
+    filename = unquote(match[2]) if match else ""
+    return match, filename, re.match(r"yande\.re ([0-9]+)\b", filename)
+
+
 def _post(data: dict) -> dict:
     if not isinstance(data, dict):
         raise YandeError("yande.re 返回的图片记录格式错误")
@@ -71,19 +98,13 @@ def _post(data: dict) -> dict:
         post[key] = data[key] if isinstance(data.get(key), str) else ""
     post["md5"] = post["md5"].lower()
     url = post["file_url"]
-    match = _ORIGINAL.fullmatch(url) if len(url) <= 4096 and url.isascii() and url.isprintable() else None
+    match, filename, named_id = _original_reference(url)
     # pool/show.json can omit file_ext. Only the original URL may supply it.
     if match and not post["file_ext"]:
         post["file_ext"] = match[3]
     post["file_ext"] = post["file_ext"].lower()
-    filename = unquote(match[2]) if match else ""
-    named_id = re.match(r"yande\.re ([0-9]+)\b", filename)
-    if data.get("is_held") or data.get("is_pending"):
-        post["unavailable"] = "图片仍在暂缓发布或审核中"
-    elif post["status"] != "active" or data.get("unavailable"):
-        post["unavailable"] = "图片状态不可用"
-    elif post["rating"] != "s":
-        post["unavailable"] = RATING_RESTRICTION
+    if reason := _unavailable(data):
+        post["unavailable"] = reason
     elif (not match or match[1] != post["md5"] or match[3] != post["file_ext"] or " " in url
           or re.search(r"[/\\\x00-\x1f\x7f]", filename) or (named_id and named_id[1] != str(post_id))):
         post["unavailable"] = "原图地址、编号、格式或 MD5 无效"
@@ -94,6 +115,43 @@ def _post(data: dict) -> dict:
     if "unavailable" in post:
         post["file_url"] = ""
     return post
+
+
+def _preview_url(row):
+    # Only the site's exact, digest-sharded JPEG path is allowed. No fallback
+    # to original/sample URLs, redirects, or arbitrary URLs from the caller.
+    digest = row.get("md5")
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{32}", digest):
+        raise YandeError("Pool 预览图片标识无效")
+    # The preview path itself has no numeric ID. Cross-check the site's
+    # filename hint when supplied, without ever fetching the original.
+    match, _, named_id = _original_reference(row.get("file_url"))
+    if (match and match[1] != digest) or (named_id and named_id[1] != str(row["id"])):
+        raise YandeError("Pool 预览与图片编号不符")
+    url = f"https://assets.yande.re/data/preview/{digest[:2]}/{digest[2:4]}/{digest}.jpg"
+    if row["preview_url"] != url:
+        raise YandeError("Pool 预览地址与站点记录不符")
+    return url
+
+
+def _cover_jpeg(stream, size):
+    try:
+        stream.seek(0)
+        with Image.open(stream, formats=["JPEG"]) as image:
+            if image.size != size:
+                raise YandeError("Pool 预览尺寸与站点记录不符")
+            image.load()
+            clean = image.convert("RGB")
+            clean.info.clear()
+            output = io.BytesIO()
+            clean.save(output, format="JPEG", quality=86)
+            if output.tell() > _PREVIEW_BYTES:
+                raise YandeError("Pool 预览超过大小限制")
+            return output.getvalue()
+    except YandeError:
+        raise
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+        raise YandeError("Pool 预览无法完整解码或格式不符") from exc
 
 
 def _verify_image(stream, post):
@@ -124,9 +182,12 @@ def _verify_image(stream, post):
 
 
 class YandeSource:
-    def __init__(self, *, progress=None, original_opener=None):
+    def __init__(self, *, progress=None, original_opener=None, original_opener_factory=None,
+                 preview_opener_factory=None):
         self._opener = build_opener(_NoRedirects())
         self._original_opener = original_opener
+        self._original_opener_factory = original_opener_factory
+        self._preview_opener_factory = preview_opener_factory
         self._next_request = 0.0
         self._progress = progress
 
@@ -134,43 +195,84 @@ class YandeSource:
         if self._progress is not None:
             self._progress(post, transferred)
 
-    def _get(self, url, stream, *, post=None):
-        """Retry only idempotent reads. Reset the sink after any partial response."""
-        mime = "image/" + _FORMATS[post["file_ext"]].lower() if post else "application/json"
-        limit = post["file_size"] if post else _JSON_BYTES
-        request = Request(url, headers={"User-Agent": _AGENT, "Accept": mime, "Accept-Encoding": "identity"})
-        # Larger lossless scans can still be making progress after two minutes.
-        # Keep a short idle timeout and a bounded total transfer budget.
-        budget = max(120, min(600, limit / (192 * 1024))) if post else 60
-        deadline = time.monotonic() + budget
-        for attempt in range(3):
-            self._notify(post, 0)
+    def _get(self, url, stream, *, post=None, preview=False, deadline=None):
+        """Only originals can resume, and only within this one verified transfer."""
+        if post:
+            mime, limit = "image/" + _FORMATS[post["file_ext"]].lower(), post["file_size"]
+        elif preview:
+            mime, limit = "image/jpeg", _PREVIEW_BYTES
+        else:
+            mime, limit = "application/json", _JSON_BYTES
+        request_headers = {"User-Agent": _AGENT, "Accept": mime, "Accept-Encoding": "identity"}
+        # Resolve the workspace route once per original, including after a pause.
+        # Metadata, local-only registration and previews never need that route.
+        opener = self._opener
+        if post:
+            route = self._original_opener_factory() if self._original_opener_factory else self._original_opener
+            opener = route or opener
+        elif preview and self._preview_opener_factory:
+            try:
+                opener = self._preview_opener_factory() or opener
+            except (ValueError, OSError) as exc:
+                raise YandeError("无法读取 Pool 预览连接设置") from exc
+        # Allow slow originals down to 3 KiB/s plus connection and retry overhead.
+        # All attempts share one budget. Metadata and previews keep their short limits.
+        attempts, idle = 2, 8
+        if deadline is None:
+            budget = min(14 * 3600, 120 + limit / (3 * 1024)) if post else 60
+            deadline = time.monotonic() + budget
+            attempts, idle = 3, 45 if post else 15
+        digest = None
+        for attempt in range(attempts):
+            offset = stream.tell() if post and digest is not None else 0
+            if offset == limit:
+                offset = 0
+            request = Request(url, headers=request_headers)
+            if offset:
+                request.add_header("Range", f"bytes={offset}-")
+            self._notify(post, offset)
+            if self._next_request >= deadline:
+                raise YandeError("yande.re 读取超时")
             wait = self._next_request - time.monotonic()
             while wait > 0:
                 delay = min(wait, .25) if self._progress is not None else wait
                 time.sleep(delay)
-                self._notify(post, 0)
+                self._notify(post, offset)
                 wait -= delay
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise YandeError("yande.re 读取超时")
             self._next_request = time.monotonic() + 1
-            stream.seek(0)
-            stream.truncate()
             try:
-                opener = self._original_opener if post and self._original_opener else self._opener
-                with opener.open(request, timeout=min(15, remaining)) as response:
-                    if response.status != 200:
-                        raise YandeError(f"yande.re 返回异常 HTTP {response.status}")
+                with opener.open(request, timeout=min(idle, remaining)) as response:
                     headers = response.headers
+                    length = headers.get("Content-Length")
+                    if response.status == 206 and offset and digest is not None:
+                        if (headers.get("Content-Range") != f"bytes {offset}-{limit - 1}/{limit}"
+                                or length != str(limit - offset)):
+                            raise YandeError("原图续传范围或长度与请求不符")
+                    elif response.status == 200:
+                        if post and headers.get("Content-Range") is not None:
+                            raise YandeError("原图完整响应包含异常范围")
+                        # The server may ignore Range and send the entire file.
+                        if offset:
+                            self._notify(post, 0)
+                        offset = 0
+                        stream.seek(0)
+                        stream.truncate()
+                        digest = hashlib.md5(usedforsecurity=False)
+                    else:
+                        raise YandeError(f"yande.re 返回异常 HTTP {response.status}")
+                    if preview and getattr(response, "url", url) != url:
+                        raise YandeError("Pool 预览不允许重定向")
                     if headers.get("Content-Type", "").partition(";")[0].strip().lower() != mime:
                         raise YandeError("yande.re 响应类型与请求不符")
                     if headers.get("Content-Encoding", "identity").lower() != "identity":
                         raise YandeError("yande.re 响应编码不受支持")
-                    length = headers.get("Content-Length")
                     if length is not None and (not re.fullmatch(r"[0-9]{1,10}", length) or not 0 < int(length) <= limit):
                         raise YandeError("yande.re 响应字节数无效或超过限制")
-                    digest = hashlib.md5(usedforsecurity=False)
+                    if post and length is not None and int(length) != limit - offset:
+                        raise YandeError("yande.re 响应字节数不符")
                     while True:
                         chunk = response.read1(min(128 * 1024, limit + 1 - stream.tell()))
                         if time.monotonic() > deadline:
@@ -182,7 +284,10 @@ class YandeSource:
                         stream.write(chunk)
                         digest.update(chunk)
                         self._notify(post, stream.tell())
-                    if (length is not None and int(length) != stream.tell()) or (post and stream.tell() != limit):
+                    if post and length is not None and stream.tell() < limit:
+                        # read1() can report a clean EOF on a dropped connection.
+                        raise HTTPException("incomplete original")
+                    if (length is not None and int(length) != stream.tell() - offset) or (post and stream.tell() != limit):
                         raise YandeError("yande.re 响应字节数不符")
                     if post and digest.hexdigest() != post["md5"]:
                         raise YandeError("原图 MD5 与站点记录不符")
@@ -192,18 +297,24 @@ class YandeSource:
                 if exc.code == 404:
                     raise YandeNotFound("yande.re 返回 HTTP 404，未找到资源") from None
                 retry = (exc.headers or {}).get("Retry-After", "")
-                if (attempt == 2 or exc.code not in (408, 429, 500, 502, 503, 504)
+                restart = bool(offset and exc.code == 416)
+                if (attempt + 1 == attempts or (not restart and exc.code not in (408, 429, 500, 502, 503, 504))
                         or (retry and (not re.fullmatch(r"[0-9]{1,2}", retry) or int(retry) > 10))):
                     raise YandeError(f"yande.re 返回 HTTP {exc.code}，请稍后重试") from None
+                if restart:
+                    digest = None
                 self._next_request = time.monotonic() + max(2 ** attempt, int(retry or 0))
             except (URLError, TimeoutError, ConnectionError, HTTPException):
-                if attempt == 2:
+                if attempt + 1 == attempts:
+                    if preview:
+                        raise YandeError("无法连接 assets.yande.re，请检查预览网络后重试") from None
                     raise YandeError("无法连接 yande.re，请检查网络后重试") from None
                 self._next_request = time.monotonic() + 2 ** attempt
 
-    def _json(self, endpoint, **params):
+    def _json(self, endpoint, *, _deadline=None, **params):
         stream = io.BytesIO()
-        self._get(f"https://yande.re/{endpoint}.json?{urlencode(params)}", stream)
+        options = {} if _deadline is None else {"deadline": _deadline}
+        self._get(f"https://yande.re/{endpoint}.json?{urlencode(params)}", stream, **options)
         try:
             return json.loads(stream.getvalue().decode("utf-8"))
         except (ValueError, RecursionError) as exc:
@@ -281,6 +392,59 @@ class YandeSource:
                 raise YandeError("关联查询超过页数限制，请缩小编号范围")
         return [dict(post, related_to=anchor) for anchor, post in candidates.values()]
 
+    def pool_directory(self, page: int) -> list[dict]:
+        """Read a single Moebooru index page without requesting any Pool members."""
+        rows = self._json("pool", page=_id(page), order="id")
+        if not isinstance(rows, list) or len(rows) > POOL_DIRECTORY_SIZE:
+            raise YandeError("yande.re Pool 目录格式或每页数量错误")
+        result = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise YandeError("yande.re Pool 目录项格式错误")
+            number = _id(row.get("id"))
+            if result and result[-1]["id"] <= number:
+                raise YandeError("yande.re Pool 目录编号重复或顺序异常，请重新读取")
+            count = row.get("post_count")
+            if type(count) is not int or not 0 <= count <= 2_147_483_647:
+                raise YandeError("yande.re Pool 目录图片数量无效")
+            result.append(dict(id=number, name=_pool_name(row.get("name")), post_count=count))
+        return result
+
+    def pool_cover(self, pool_id: int) -> bytes | None:
+        """Fetch only the first safe thumbnail on page one, in Pool order."""
+        pool_id = _id(pool_id)
+        # Share a single short budget between the metadata and JPEG requests.
+        deadline = time.monotonic() + 22
+        data = self._json("pool/show", id=pool_id, page=1, _deadline=deadline)
+        if not isinstance(data, dict) or _id(data.get("id")) != pool_id:
+            raise YandeError("yande.re Pool 预览编号不符")
+        rows, count = data.get("posts"), data.get("post_count")
+        if (not isinstance(rows, list) or type(count) is not int
+                or not len(rows) <= count <= 2_147_483_647 or len(rows) > _MAX_POSTS):
+            raise YandeError("yande.re Pool 预览列表错误")
+        if data.get("is_public", True) is not True:
+            return None
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or _id(row.get("pool_id", pool_id)) != pool_id:
+                raise YandeError("Pool 预览记录无效")
+            post_id = _id(row.get("id"))
+            if post_id in seen:
+                raise YandeError("Pool 预览图片编号重复")
+            seen.add(post_id)
+        for row in rows:
+            if _unavailable(row) or not row.get("preview_url"):
+                continue
+            url = _preview_url(row)
+            # preview_width/height are CSS sizes. The JPEG can be twice as large.
+            size = row.get("actual_preview_width"), row.get("actual_preview_height")
+            if not all(type(n) is int and 0 < n <= _PREVIEW_EDGE for n in size):
+                raise YandeError("Pool 预览尺寸无效或超过限制")
+            stream = io.BytesIO()
+            self._get(url, stream, preview=True, deadline=deadline)
+            return _cover_jpeg(stream, size)
+        return None
+
     def pool(self, pool_id: int) -> dict:
         pool_id = _id(pool_id)
         seen = set()
@@ -291,11 +455,9 @@ class YandeSource:
             if not isinstance(data, dict) or _id(data.get("id")) != pool_id or not isinstance(data.get("posts"), list):
                 raise YandeError("yande.re Pool 返回编号或列表错误")
             count = data.get("post_count")
-            name = data.get("name")
+            name = _pool_name(data.get("name"))
             if type(count) is not int or not 0 <= count <= _MAX_POSTS:
                 raise YandeError(f"Pool 总数无效或超过 {_MAX_POSTS} 张")
-            if not isinstance(name, str) or len(name) > 512 or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", name):
-                raise YandeError("Pool 名称无效")
             version = (name, count, data.get("updated_at"))
             if initial is None:
                 initial = version

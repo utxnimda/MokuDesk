@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from test_mcp_stdio import server  # Set up the same backend imports as the stdio command.
 from image_manager import yande_sync
@@ -45,7 +45,7 @@ class YandeToolsTest(unittest.TestCase):
     def test_handle_only_pages_of_preview_and_idempotent_receipt(self):
         body = {"start_id": 1, "end_id": 21, "album_id": "fixture", "variant_index": 0, "limit": 21}
         plan = self.call("preview_yande_sync", body)
-        self.preview.assert_called_once_with(body)
+        self.preview.assert_called_once_with(body, source=ANY)
         json.dumps(plan)  # Private plan objects cannot cross the wire.
         self.assertIn("用户确认", plan["confirmation_instructions"])
         self.assertEqual((plan["page"], plan["page_size"], plan["total"]), (1, 16, 21))
@@ -66,7 +66,7 @@ class YandeToolsTest(unittest.TestCase):
         self.apply.assert_not_called()
         for _ in range(2):
             self.assertEqual(self.call("apply_yande_sync", args), {"status": "applied"})
-        self.apply.assert_called_once_with(self.private)
+        self.apply.assert_called_once_with(self.private, source=ANY)
         receipt = self.call("get_plan", {"plan_id": plan["plan_id"]})
         self.assertEqual(receipt["result"], {"status": "applied"})
         self.assertEqual(receipt["new_entries"], [])
@@ -102,7 +102,7 @@ class YandeToolsTest(unittest.TestCase):
             self.call("apply_yande_sync", args)
         with self.assertRaises(ValueError):
             self.call("apply_yande_sync", args)
-        self.apply.assert_called_once_with(self.private)
+        self.apply.assert_called_once_with(self.private, source=ANY)
 
 
 if __name__ == "__main__":

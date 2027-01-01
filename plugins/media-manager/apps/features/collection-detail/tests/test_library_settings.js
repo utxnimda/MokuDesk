@@ -34,7 +34,7 @@ function setup() {
   };
   const listener = new Set();
   const app = {
-    requests: [], notices: [], changes: 0, modifiable: true,
+    requests: [], notices: [], reloads: 0,
     config, node, listener,
     edit(action, enumKey, index, value) {
       const type = action === "enum-input" ? "input" : "click";
@@ -47,13 +47,13 @@ function setup() {
     context: { config },
     subscribe(fn) { listener.add(fn); return () => listener.delete(fn); },
     async reload() {
+      app.reloads++;
       if (app.failRead) throw new Error("read failed");
       listener.forEach(fn => fn(config));
     },
   };
   const controls = create({
     root: { querySelector: id => node(id.slice(1)) }, library,
-    canSave: () => app.modifiable, onSaved() { app.changes++; },
     setStatus(text, error) { app.notices.push({ text, error }); },
     async fetchJson(url, opts) {
       app.requests.push([url, opts.method, JSON.parse(opts.body)]);
@@ -65,7 +65,7 @@ function setup() {
   return Object.assign(app, { library, controls });
 }
 
-test("library paths and enum editing work without loading the table and dispose cleanly", async () => {
+test("library paths and enum editing work independently and dispose cleanly", async () => {
   const { node, controls, listener, requests, library, config } = setup();
   await library.reload();
   assert.equal(node("cfg-used-path").value, "config.yaml");
@@ -90,7 +90,7 @@ test("library paths and enum editing work without loading the table and dispose 
   }
 });
 
-test("blocked or rejected enum writes retain the pending edits and success refreshes once", async () => {
+test("invalid or rejected enum writes retain the pending edits and success refreshes once", async () => {
   const app = setup();
   const { node, edit, notices, requests } = app;
   await app.library.reload();
@@ -104,16 +104,12 @@ test("blocked or rejected enum writes retain the pending edits and success refre
   edit("enum-delete", "press_group", 1);
   edit("enum-add", "press_group");
   edit("enum-input", "press_group", 2, "JSUM");
-  app.modifiable = false;
-  await node("btn-enum-save").click();
-  assert.match(notices.at(-1).text, /请先完成表格编辑/);
   assert.equal(requests.length, 0);
-  app.modifiable = true;
   app.failWrite = true;
   await node("btn-enum-save").click();
   assert.equal(node("enum-editor-panel").hidden, false);
   assert.match(notices.at(-1).text, /write failed/);
-  assert.equal(app.changes, 0);
+  assert.equal(app.reloads, 1);
   app.failWrite = false;
   await Promise.all([node("btn-enum-save").click(), node("btn-enum-save").click()]);
   assert.equal(requests.length, 2);
@@ -122,7 +118,7 @@ test("blocked or rejected enum writes retain the pending edits and success refre
     { enum_key: "press_group", action: "delete", value: 'A" < B' },
     { enum_key: "press_group", action: "add", new_value: "JSUM" },
   ] }]);
-  assert.equal(app.changes, 1);
+  assert.equal(app.reloads, 2);
   assert.equal(node("enum-editor-panel").hidden, true);
   assert.match(notices.at(-1).text, /同步更新 1 个 YAML/);
 });
@@ -148,7 +144,7 @@ test("changed configuration stops a stale draft and a failed post-write refresh 
   assert.equal(node("btn-enum-editor").disabled, true);
   await node("btn-enum-save").click();
   assert.equal(requests.length, 1);
-  assert.equal(app.changes, 1);
+  assert.equal(app.reloads, 3);
   app.failRead = false;
   await node("btn-reload-cfg").click();
   assert.equal(node("btn-enum-editor").disabled, false);

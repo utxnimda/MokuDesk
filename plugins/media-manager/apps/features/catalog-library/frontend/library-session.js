@@ -1,5 +1,5 @@
 // One configuration owner for the mounted workspace. Loading the config must
-// never require opening a directory panel or fetching an editable work sheet.
+// never require opening a directory panel.
 export function createLibrarySession({ fetchJson, setStatus, host }) {
   let pending, disposed = false;
   const listeners = new Set();
@@ -34,34 +34,5 @@ export function createLibrarySession({ fetchJson, setStatus, host }) {
       browseEnumDisplay: (key, value) => config.enum_labels[key]?.[value] || value || "—",
       browseEnumOptions: () => config.enum_options },
     dispose() { disposed = true; listeners.clear(); },
-  };
-}
-
-// One persistent editable sheet. Both library layouts provide explicit mount
-// points, so no feature has to look up another feature's DOM or copy drafts.
-export function createTablePort({ root, table, detail, getContext }) {
-  let owner;
-  return {
-    show(container, scope) {
-      if (!container) return;
-      if (container !== owner) {
-        if (owner) detail.deactivate();
-        owner = container;
-        container.appendChild(root);
-        root.hidden = false;
-      }
-      root.setAttribute("data-scope", scope.kind);
-      table.show(scope);
-      detail.activate(getContext());
-    },
-    hide(container) {
-      if (!owner || container !== owner) return;
-      detail.deactivate();
-      table.hide();
-      root.hidden = true;
-      owner = null;
-    },
-    invalidate: table.invalidate,
-    dispose() { detail.dispose(); owner = null; },
   };
 }

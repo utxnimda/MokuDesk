@@ -8,6 +8,8 @@ from work_catalog_yaml.common.http import RecordResponse, error_response
 from .service import SiteSession
 from .download_queue import DownloadQueue
 from .download import DownloadProcessor
+from . import pool_directory
+from .pool_cover import pool_cover
 from .thumbnail import thumbnail
 
 
@@ -66,6 +68,8 @@ def routes(sync, downloads):
         Route("/site-collection/thumbnail/{kind}/{number:int}", endpoint=thumbnail, methods=["GET"], name="site-thumbnail"),
         Route("/site-collection/download-status", endpoint=download_status, methods=["GET"], name="site-download-status"),
         endpoint("download", downloads.call),
+        Route("/site-collection/pool-cover", endpoint=pool_cover, methods=["POST"], name="site-pool-cover"),
+        endpoint("pool-directory", pool_directory.browse, network=True),
         endpoint("inspect", lambda b: site.call("inspect_site_collection", b)),
         endpoint("preview", lambda b: site.call("preview_site_change", b), network=True),
         endpoint("apply", lambda b: site.call("apply_site_change", b)),

@@ -69,6 +69,17 @@ class TransferTests(unittest.TestCase):
         plan = self.site.call("preview_site_change", dict(action="decision", kind=kind, number=number, decision="later"))
         self.site.call("apply_site_change", dict(plan_id=plan["plan_id"], summary=plan["summary"]))
 
+    def test_selected_posts_preserve_decisions_and_never_check_gaps(self):
+        self.items.extend(picture(n) for n in (6, 8))
+        self.decide("post", 6)
+        result = self.run_until(dict(action="start", kind="post", root=str(self.root), ids=[2, 6, 8]))
+        self.assertEqual((result["ids"], result["done"], result["total"]), ([8, 6, 2], 3, 3))
+        self.assertEqual((result["downloaded"], result["skipped"], result["failed"]), (2, 1, 0))
+        self.assertEqual(self.calls, [8, 2])
+        self.assertEqual([call.kwargs["tags"] for call in self.http.call_args_list], ["id:8", "id:2"])
+        rows = self.site.call("inspect_site_collection", dict(view="resources", kind="post"))["items"]
+        self.assertEqual([(r["number"], r["checked"]) for r in rows], [(2, True), (6, False), (8, True)])
+
     def test_new_pool_recheck_skip_unsafe_and_preserve_existing_identity(self):
         result = self.run_until(self.body)
         self.assertEqual((result["downloaded"], result["skipped"], result["failed"]), (2, 1, 0))
@@ -138,6 +149,14 @@ class TransferTests(unittest.TestCase):
         self.run_until(dict(self.body, kind="post", start_id=3, end_id=2))
         self.assertEqual(self.calls, [3])
         self.assertEqual(len(albums.list_albums({})["albums"]), 2)
+
+    def test_ambiguous_pool_is_not_assigned_to_an_arbitrary_owner(self):
+        source = dict(platform="yande.re", kind="pool", externalId="45")
+        rows = [dict(id=key, sources=[source]) for key in ("first", "second")]
+        target, reason = _target("pool", 45, self.root, rows)
+        self.assertIsNone(target)
+        self.assertIn("核对归属", reason)
+        self.assertFalse((self.root / "Incoming").exists())
 
     def test_posts_reuse_legacy_bucket_and_respect_descending_order(self):
         old = self.root / "Other" / "yande.re Post 0000000-0000999"
@@ -331,6 +350,7 @@ class TransferTests(unittest.TestCase):
 
     def test_local_routes_use_only_explicit_valid_configuration(self):
         self.assertIsNone(originals.original_opener())
+        self.assertIsNone(originals.preview_opener())
         path = self.ws / "config/features/site-collection/providers.local.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("schema_version: 1\nyande_originals:\n  address: 127.0.0.1\n  proxy_port: 8112\n")
@@ -340,6 +360,13 @@ class TransferTests(unittest.TestCase):
         opener = originals.original_opener()
         with self.assertRaises(ValueError):
             opener.open("https://example.invalid/file")
+        with self.assertRaises(ValueError):
+            opener.open("https://assets.yande.re/data/preview/a.jpg")
+        preview = originals.preview_opener()
+        for url in ("https://files.yande.re/image/a.jpg", "https://assets.yande.re/image/a.jpg",
+                    "https://assets.yande.re/data/sample/a.jpg", "https://example.invalid/data/preview/a.jpg"):
+            with self.assertRaises(ValueError):
+                preview.open(url)
 
 
 if __name__ == "__main__":

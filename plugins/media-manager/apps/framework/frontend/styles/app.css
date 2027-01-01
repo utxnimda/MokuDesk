@@ -1377,23 +1377,6 @@ html[data-theme="sakura"] .db-catalog-load-select {
   max-width: 100%;
 }
 
-#collection-detail-list-panel[data-scope="albums"] #collection-detail-table-tools,
-#catalog-library-view.is-sheet-detail .library-browse > :not(.library-browse-layout),
-#catalog-library-view.is-sheet-detail .library-browse-main > :not(.library-table-host),
-#catalog-library-view.is-sheet-detail .library-browse-sidebar {
-  display: none;
-}
-
-#catalog-library-view.is-sheet-detail .library-browse-layout {
-  display: block;
-}
-
-#viewport {
-  padding: 0;
-  margin: 0 auto;
-  max-width: 100%;
-}
-
 .profile-wrap {
   margin-top: 0.5rem;
 }

@@ -592,6 +592,18 @@
     ]
   },
   {
+    "path": "/site-collection/pool-cover",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/site-collection/pool-directory",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/site-collection/preview",
     "methods": [
       "POST"
