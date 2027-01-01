@@ -4,6 +4,7 @@
 
 - **官方静态插件库索引（自动更新）**：[`https://utxnimda.github.io/MokuDesk/catalog.json`](https://utxnimda.github.io/MokuDesk/catalog.json)（[在线概览页](https://utxnimda.github.io/MokuDesk/) · [Raw 回退地址](https://raw.githubusercontent.com/utxnimda/MokuDesk/gh-pages/catalog.json)）。MokuDesk `1.7.0+` 内置此官方索引，启动后可在「功能管理 → 插件库」直接按需下载并校验安装，亦可随时在设置中关闭联网检测回归纯离线模式。
 - 宿主安装包与便携包默认不随附业务页签，请从客户端内置插件库或下方链接按需导入 `.ndpkg` 插件启用。
+- 2027-01-02 已从 GitHub 下载作品管理器 0.22.2 的 4 个附件，大小与 SHA-256 均与发布清单一致。官方主索引和回退索引均已收录，旧版可检测到更新。作品库保留卡片和列表，站点收集支持浏览最新 Pool、在线封面和跨页选取编号。慢速原图下载会按文件大小调整时限，在服务端支持时可从临时断线处续传。
 - 2026-12-30 已从 GitHub 下载作品管理器 0.20.1 的 4 个附件，大小与 SHA-256 均与发布清单一致。官方主索引和回退索引均已收录，旧版可检测到更新。收集列表已并入作品库表格，新增图集多版本管理和站点收集，资源库默认跳过 Windows 盘根的系统保护目录。
 - 2026-12-27 已从 GitHub 下载作品管理器 0.13.1 的 4 个附件，逐一核对大小与 SHA-256。新增 yande.re 图集查缺和同图多版本补收，支持通过 MCP 或 DSH 预览并确认执行。
 - 2026-12-27 已从 GitHub 回下载游戏资源库 0.3.2 的 4 个附件，文件大小和 SHA-256 均与本地发布清单一致。首次公开版支持浏览本地资源、预览带贴图的模型、自动关联动作和切换播放。
@@ -61,7 +62,7 @@
 |---|---|---|---|---|
 | **游戏资源库** (`game-assets`) | [0.3.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fgame-assets%2Fv0.3.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fgame-assets%2Fv0.3.2/game-assets-0.3.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fgame-assets%2Fv0.3.2/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [游戏资源库](game-assets.md) · [UE 预览导出](game-assets-unreal.md) |
 | **T3 Code** (`t3-code`) | [0.4.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Ft3-code%2Fv0.4.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/t3-code-0.4.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Ft3-code%2Fv0.4.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `mobile: webapp-proxy` | [T3 Code 说明](t3-code.md) |
-| **作品管理器** (`nimda-workspace`) | [0.20.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.20.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.20.1/nimda-workspace-0.20.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.20.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
+| **作品管理器** (`nimda-workspace`) | [0.22.2](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fnimda-workspace%2Fv0.22.2) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.22.2/nimda-workspace-0.22.2.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fnimda-workspace%2Fv0.22.2/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `dataSchema: 1` | [作品管理器](media-manager.md) · [MCP 与技能](../plugins/media-manager/AI-WORKFLOWS.md) |
 | **虚拟伙伴** (`virtual-partner`) | [1.13.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fvirtual-partner%2Fv1.13.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/virtual-partner-1.13.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fvirtual-partner%2Fv1.13.1/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 2` · `mobile: dedicated` | [虚拟伙伴](virtual-partner.md) |
 | **桌宠工坊** (`companion-studio`) | [0.5.3](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fcompanion-studio%2Fv0.5.3) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.5.3/companion-studio-0.5.3.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fcompanion-studio%2Fv0.5.3/SHA256SUMS.txt) | `hostApi: 1` · `dataSchema: 1` | [桌宠资源](companion-assets.md) |
 | **DeepSeek Harness** (`deepseek-harness`) | [0.7.1](https://github.com/utxnimda/MokuDesk/releases/tag/modules%2Fdeepseek-harness%2Fv0.7.1) | [页签包](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.7.1/deepseek-harness-0.7.1.ndpkg) · [SHA256](https://github.com/utxnimda/MokuDesk/releases/download/modules%2Fdeepseek-harness%2Fv0.7.1/SHA256SUMS.txt) | `hostApi: 2` · `webApp: true` · `mobile: webapp-proxy` | [DSH 说明](deepseek-harness.md) |
@@ -71,7 +72,7 @@
 
 - `game-assets-0.3.2.ndpkg`（`16,725,132 B`） · `9dfb198b6af703e85622f33b24e1926f3e2be9ebf74839d3b55edd0e6eb6d973`
 - `t3-code-0.4.1.ndpkg`（`15,122,078 B`） · `54865895c060f438a187ab6016554bfbd41da2ff2ca8d3027d9e91cae52fceb2`
-- `nimda-workspace-0.20.1.ndpkg`（`26,099,686 B`） · `5898f916adbb5810d7219b08aab3052eb01670acb344d9e5b50cbf2bcdce9378`
+- `nimda-workspace-0.22.2.ndpkg`（`26,116,375 B`） · `77d2e9dbf6f55a6eee2c30c95b31b67b8c18a829c4b8955127ff1bc94357d64d`
 - `virtual-partner-1.13.1.ndpkg`（`11,152,108 B`） · `2fc6d0d541ffe0937b94c2bd092c7fb5ca459fd8ad59cf2222fc37f6eea9dd50`
 - `companion-studio-0.5.3.ndpkg`（`16,165,952 B`） · `091f341d905090201000ef056208473b48cf0fe4bac6cf1639ea6c7422c10ccf`
 - `deepseek-harness-0.7.1.ndpkg`（`15,104,345 B`） · `8dc2ea75254993a26f82483ea13265b0b2e9b1ca98e13f48fcc1c91d0e93c355`
